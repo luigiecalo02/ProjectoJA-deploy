@@ -210,8 +210,9 @@ final class ClubesPresupuestoService
     {
         return $items
             ->filter(fn (ClubesEventoPresupuestoItem $item) => $this->aplicaAlBloque((string) $item->destinatario, $destinatario))
-            ->map(fn (ClubesEventoPresupuestoItem $item) => $this->itemPayload($item, $cantidad))
+            ->sortBy(fn (ClubesEventoPresupuestoItem $item) => [(int) $item->orden, (int) $item->id])
             ->values()
+            ->map(fn (ClubesEventoPresupuestoItem $item) => $this->itemPayload($item, $cantidad))
             ->all();
     }
 
