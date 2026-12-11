@@ -1,6 +1,6 @@
 import { api } from '@/services/api'
 import type { ApiEnvelope } from '@/types/api'
-import type { PublicFormOptions } from '@/services/clubInscripcionService'
+import type { PublicFormSettings } from '@/services/clubInscripcionService'
 
 export const publicFormSettingsService = {
   async get(): Promise<PublicFormOptions> {

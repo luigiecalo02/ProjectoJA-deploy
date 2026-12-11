@@ -18,6 +18,10 @@ export const accountMailService = {
     await api.post('/api/v1/auth/email/verify', { id, hash })
   },
 
+  async confirmAccount(email: string, identificacion: string): Promise<void> {
+    await api.post('/api/v1/auth/email/confirm', { email, identificacion })
+  },
+
   async verifyCode(email: string, code: string): Promise<void> {
     await api.post('/api/v1/auth/email/verify-code', { email, code })
   },

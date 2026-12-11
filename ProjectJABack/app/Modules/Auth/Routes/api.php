@@ -10,6 +10,7 @@ Route::prefix('auth')->group(function () {
     Route::post('password/forgot', [AccountMailController::class, 'forgot'])->middleware('throttle:5,1');
     Route::post('password/reset', [AccountMailController::class, 'reset'])->middleware('throttle:5,1');
     Route::post('email/verify', [AccountMailController::class, 'verify'])->middleware('throttle:10,1');
+    Route::post('email/confirm', [AccountMailController::class, 'confirmPending'])->middleware('throttle:10,1');
     Route::post('email/verify-code', [AccountMailController::class, 'verifyCode'])->middleware('throttle:10,1');
     Route::post('email/resend', [AccountMailController::class, 'resend'])->middleware('throttle:5,1');
     Route::post('email/recover', [AccountMailController::class, 'recover'])->middleware('throttle:5,1');

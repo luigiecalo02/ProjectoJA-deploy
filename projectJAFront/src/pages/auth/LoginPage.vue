@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
@@ -218,43 +218,6 @@ async function completeRegistration(): Promise<void> {
       </label>
       <button type="button" class="forgot" @click="router.push({ name: 'auth.forgot' })">
         {{ t('auth.forgot') }}
-      </button>
-    </div>
-
-    <Button
-      type="submit"
-      :label="t('auth.submit')"
-      icon="pi pi-arrow-right"
-      icon-pos="right"
-      :loading="loading"
-      class="login-form__submit"
-    />
-
-    <div class="login-divider">
-      <span>{{ t('auth.orContinue') }}</span>
-    </div>
-
-    <div class="oauth-row">
-      <Button
-        type="button"
-        outlined
-        severity="secondary"
-        class="oauth-btn"
-        icon="pi pi-google"
-        :label="t('auth.googleContinue')"
-      />
-      <Button
-        type="button"
-        class="oauth-btn oauth-btn--facebook"
-        icon="pi pi-facebook"
-        :label="t('auth.facebookContinue')"
-      />
-    </div>
-
-    <div class="login-alt-actions">
-      <Button
-        type="button"
-        text
         :label="t('auth.registrationOpen')"
         @click="switchMode('register')"
       />
@@ -395,13 +358,6 @@ async function completeRegistration(): Promise<void> {
       <small>{{ t('validation.passwordStrong') }}</small>
     </template>
 
-    <Button
-      type="submit"
-      :label="
-        registrationStep === 'identify'
-          ? t('auth.registrationSendCode')
-          : registrationStep === 'otp'
-            ? t('auth.registrationVerifyCode')
             : t('auth.registrationFinish')
       "
       :loading="loading"
@@ -498,22 +454,6 @@ async function completeRegistration(): Promise<void> {
   font-size: 0.85rem;
 }
 
-.remember {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  color: #475569;
-  cursor: pointer;
-}
-
-.forgot {
-  color: var(--pj-navy);
-  opacity: 0.85;
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  font: inherit;
 }
 
 .login-form__submit {
@@ -523,22 +463,6 @@ async function completeRegistration(): Promise<void> {
   border-color: var(--pj-navy) !important;
   border-radius: 0.8rem !important;
   font-weight: 600;
-}
-
-.login-divider {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 0.75rem;
-  color: #94a3b8;
-  font-size: 0.82rem;
-}
-
-.login-divider::before,
-.login-divider::after {
-  content: '';
-  height: 1px;
-  background: #e2e8f0;
 }
 
 .login-alt-actions {

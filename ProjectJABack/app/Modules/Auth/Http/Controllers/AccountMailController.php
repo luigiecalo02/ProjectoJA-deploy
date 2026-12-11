@@ -61,6 +61,18 @@ final class AccountMailController
         return ApiResponse::success(null, 'Cuenta confirmada.');
     }
 
+    public function confirmPending(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            'identificacion' => ['required', 'string', 'max:80'],
+        ]);
+
+        $this->accountMail->confirmPending($data['email'], $data['identificacion']);
+
+        return ApiResponse::success(null, 'Cuenta confirmada.');
+    }
+
     public function verifyCode(Request $request): JsonResponse
     {
         $data = $request->validate([

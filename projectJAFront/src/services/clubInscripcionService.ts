@@ -34,6 +34,10 @@ export type PublicFormOptions = {
   allow_request_club: boolean
 }
 
+export type PublicFormSettings = PublicFormOptions & {
+  access_code: string
+}
+
 export type UbicacionOption = {
   id: number
   nombre: string
@@ -88,48 +92,62 @@ export type ClubInscripcionPayload = {
   }
 }
 
+let accessCode = ''
+
+function withAccess(params: Record<string, unknown> = {}): Record<string, unknown> {
+  return { acceso: accessCode || undefined, ...params }
+}
+
 export const clubInscripcionService = {
+  useAccess(code: string): void {
+    accessCode = code.trim()
+  },
+
   async options(): Promise<PublicFormOptions> {
-    const { data } = await api.get<ApiEnvelope<PublicFormOptions>>('/api/v1/public/club-inscripcion/opciones')
+    const { data } = await api.get<ApiEnvelope<PublicFormOptions>>('/api/v1/public/club-inscripcion/opciones', {
+      params: withAccess(),
+    })
     return data.data
   },
 
   async catalogClubes(iglesiaId?: number | null): Promise<CatalogClub[]> {
     const { data } = await api.get<ApiEnvelope<CatalogClub[]>>('/api/v1/public/club-inscripcion/clubes', {
-      params: { iglesia_id: iglesiaId || undefined },
+      params: withAccess({ iglesia_id: iglesiaId || undefined }),
     })
     return data.data ?? []
   },
 
   async catalog(tipoId: number, padreId?: number | null): Promise<CatalogOrg[]> {
     const { data } = await api.get<ApiEnvelope<CatalogOrg[]>>('/api/v1/public/club-inscripcion/catalogo', {
-      params: {
+      params: withAccess({
         tipo_organizacion_id: tipoId,
         organizacion_padre_id: padreId || undefined,
-      },
+      }),
     })
     return data.data ?? []
   },
 
   async paises(): Promise<UbicacionOption[]> {
-    const { data } = await api.get<ApiEnvelope<UbicacionOption[]>>('/api/v1/public/club-inscripcion/paises')
+    const { data } = await api.get<ApiEnvelope<UbicacionOption[]>>('/api/v1/public/club-inscripcion/paises', {
+      params: withAccess(),
+    })
     return data.data ?? []
   },
 
   async departamentos(paisId?: number | null): Promise<UbicacionOption[]> {
     const { data } = await api.get<ApiEnvelope<UbicacionOption[]>>(
       '/api/v1/public/club-inscripcion/departamentos',
-      { params: { pais_id: paisId || undefined } },
+      { params: withAccess({ pais_id: paisId || undefined }) },
     )
     return data.data ?? []
   },
 
   async ciudades(departamentoId?: number | null, departamentoIds?: number[]): Promise<UbicacionOption[]> {
     const { data } = await api.get<ApiEnvelope<UbicacionOption[]>>('/api/v1/public/club-inscripcion/ciudades', {
-      params: {
+      params: withAccess({
         departamento_id: departamentoId || undefined,
         departamento_ids: departamentoIds?.length ? departamentoIds : undefined,
-      },
+      }),
     })
     return data.data ?? []
   },
@@ -138,6 +156,7 @@ export const clubInscripcionService = {
     const { data } = await api.post<ApiEnvelope<{ organizacion_id: number; club_id: number }>>(
       '/api/v1/public/club-inscripcion',
       payload,
+      { params: withAccess() },
     )
     return data.data
   },

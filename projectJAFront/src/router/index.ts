@@ -22,7 +22,7 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/pages/auth/LoginPage.vue'),
       },
       {
-        path: '/registrar-club',
+        path: '/registrar-club/:acceso?',
         name: 'club.inscripcion',
         component: () => import('@/pages/auth/ClubInscripcionPage.vue'),
         meta: { guest: true, wide: true },
@@ -175,6 +175,12 @@ const routes: RouteRecordRaw[] = [
         name: 'events',
         component: () => import('@/pages/events/EventsListPage.vue'),
         meta: { permission: 'events.view', titleKey: 'events.title' },
+      },
+      {
+        path: 'campamentos',
+        name: 'campamentos',
+        component: () => import('@/pages/events/EventsListPage.vue'),
+        meta: { permissionsAny: ['campamentos.view', 'events.view'], titleKey: 'campamentos.title' },
       },
       {
         path: 'events/catalogos',

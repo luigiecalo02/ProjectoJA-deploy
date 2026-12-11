@@ -822,7 +822,7 @@ function startBed(room: CabanaRoom, bed: CabanaBed, event: PointerEvent): void {
     return
   }
   if (!isBedSelected(bed)) selectedBedIds.value = [bed.id]
-  selection.value = { kind: 'bed', room, bed }
+    selection.value = { kind: 'bed', room, bed }
   drawOrientation.value = bedOrientation(bed)
   drawAngle.value = normalizeAngle(bed.rotacion ?? 0)
   if (props.readonly) return
@@ -1241,7 +1241,7 @@ function save(): void {
       })),
     })),
   })
-}
+  }
 </script>
 
 <template>
@@ -1334,18 +1334,18 @@ function save(): void {
             <span>{{ floor.nombre }}</span>
           </button>
           <div v-if="expandedFloors.includes(floor.id)" class="tree-floor__rooms">
-            <button
+        <button
               v-for="room in floor.cuartos"
               :key="room.id"
-              type="button"
+          type="button"
               :class="{ active: activeRoomId === room.id }"
               @click="selectRoom(room, floor.id)"
               @contextmenu="openRoomMenu(room, floor.id, $event)"
-            >
+        >
               <i class="pi pi-th-large" />
               {{ roomCaption(room) }}
-            </button>
-          </div>
+        </button>
+      </div>
         </div>
         <Button
           v-if="!readonly"
@@ -1370,22 +1370,22 @@ function save(): void {
             <Button
               v-if="!priceMode && !activeRoom"
               label="Cuadrada"
-              icon="pi pi-stop"
-              size="small"
+          icon="pi pi-stop"
+          size="small"
               :outlined="tool !== 'draw-square'"
               :disabled="readonly"
               @click="tool = 'draw-square'"
-            />
-            <Button
+        />
+        <Button
               v-if="!priceMode && !activeRoom"
               label="Circular"
-              icon="pi pi-circle"
-              size="small"
+          icon="pi pi-circle"
+          size="small"
               :outlined="tool !== 'draw-circle'"
               :disabled="readonly"
               @click="tool = 'draw-circle'"
             />
-            <Button
+      <Button
               v-if="!priceMode && !activeRoom"
               label="Polígono"
               icon="pi pi-share-alt"
@@ -1422,18 +1422,18 @@ function save(): void {
             <Button
               v-if="!priceMode"
               label="Borrar"
-              icon="pi pi-trash"
+        icon="pi pi-trash"
               size="small"
               :outlined="tool !== 'erase'"
               :disabled="readonly"
-              severity="danger"
+        severity="danger"
               @click="tool = 'erase'"
             />
             <template v-if="!priceMode && selection?.kind === 'door'">
               <Button
                 label="Horizontal"
                 icon="pi pi-arrows-h"
-                size="small"
+        size="small"
                 :outlined="drawOrientation !== 'horizontal'"
                 :disabled="readonly"
                 @click="setDrawOrientation('horizontal')"
@@ -1492,29 +1492,29 @@ function save(): void {
             <Button icon="pi pi-plus" text rounded size="small" @click="zoom = Math.min(1.8, zoom + 0.1)" />
             <Button icon="pi pi-window-maximize" text rounded size="small" @click="zoom = 1" />
           </div>
-        </div>
+    </div>
 
         <div ref="canvasWrapRef" class="canvas-wrap">
-          <svg
-            v-if="activeFloor"
-            class="layout-canvas"
-            :class="`tool-${tool}`"
+      <svg
+        v-if="activeFloor"
+        class="layout-canvas"
+        :class="`tool-${tool}`"
             :viewBox="viewBox"
             :style="canvasStyle"
             preserveAspectRatio="xMidYMid meet"
-            role="application"
-            aria-label="Editor del croquis de la cabaña"
-            @pointerdown="startCanvas"
-            @pointermove="onPointerMove"
-            @pointerup="finishInteraction"
-            @pointercancel="finishInteraction"
+        role="application"
+        aria-label="Editor del croquis de la cabaña"
+        @pointerdown="startCanvas"
+        @pointermove="onPointerMove"
+        @pointerup="finishInteraction"
+        @pointercancel="finishInteraction"
             @dblclick="tool === 'draw-polygon' ? closePolygon() : undefined"
-          >
-            <defs>
+      >
+        <defs>
               <pattern id="cabana-grid" width="20" height="20" patternUnits="userSpaceOnUse">
                 <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#c5d0e0" stroke-width="0.8" />
-              </pattern>
-            </defs>
+          </pattern>
+        </defs>
             <rect class="canvas-bg" :x="viewOrigin.x" :y="viewOrigin.y" :width="viewWidth" :height="viewHeight" fill="url(#cabana-grid)" />
 
             <template v-if="activeRoom">
@@ -1527,7 +1527,7 @@ function save(): void {
                 :y="activeRoom.y + activeRoom.alto / 2"
               >
                 {{ pxToMeters(activeRoom.alto).toFixed(2) }} m
-              </text>
+          </text>
               <ellipse
                 v-if="roomShape(activeRoom) === 'circle'"
                 class="room-wall"
@@ -1567,12 +1567,12 @@ function save(): void {
                 :transform="rotateTransform(door)"
                 @pointerdown.stop="startDoor(activeRoom, door, $event)"
               >
-                <rect
+          <rect
                   :x="doorRect(door).x"
                   :y="doorRect(door).y"
                   :width="doorRect(door).width"
                   :height="doorRect(door).height"
-                  rx="3"
+            rx="3"
                 />
                 <g v-if="!readonly && selection?.kind === 'door' && selection.door.id === door.id">
                   <line
@@ -1619,9 +1619,9 @@ function save(): void {
                   :cy="unit.anchor.y + bedVisualBoxHeight(unit.anchor, unit.mode)"
                   r="6"
                   @pointerdown="startResizeBed(activeRoom, unit.anchor, $event)"
-                />
-              </g>
-              <rect
+          />
+        </g>
+        <rect
                 v-if="!readonly && selectionBounds"
                 class="bed-outline"
                 :x="selectionBounds.x"
@@ -1683,13 +1683,13 @@ function save(): void {
               />
               <rect
                 v-else-if="draftRoom"
-                class="draft-room"
-                :x="draftRoom.x"
-                :y="draftRoom.y"
-                :width="draftRoom.ancho"
-                :height="draftRoom.alto"
-                rx="8"
-              />
+          class="draft-room"
+          :x="draftRoom.x"
+          :y="draftRoom.y"
+          :width="draftRoom.ancho"
+          :height="draftRoom.alto"
+          rx="8"
+        />
               <g v-if="draftPolygon.length" class="draft-polygon">
                 <polyline
                   :points="draftPolygon.map((point) => `${point.x},${point.y}`).join(' ')"
@@ -1704,7 +1704,7 @@ function save(): void {
                 />
               </g>
             </template>
-          </svg>
+      </svg>
           <p v-if="!activeRoom" class="canvas-hint">
             {{
               readonly
@@ -1723,7 +1723,7 @@ function save(): void {
           <p v-else-if="tool === 'select' && !readonly" class="canvas-hint">
             Ctrl+clic o arrastra para seleccionar varias camas. Clic derecho en la habitación para eliminarla.
           </p>
-        </div>
+    </div>
 
         <footer class="stage-footer">
           <ul class="legend">
@@ -1751,7 +1751,7 @@ function save(): void {
             </div>
             <Button v-if="!readonly" icon="pi pi-trash" text rounded severity="danger" @click="removeSelection" />
           </header>
-          <label>
+        <label>
             Ancho
             <InputNumber v-model="selection.door.ancho" :min="24" :max="160" suffix=" px" :disabled="readonly" />
           </label>
@@ -1885,12 +1885,12 @@ function save(): void {
           </label>
           <label>
             Tipo de cama
-            <Select
+          <Select
               :model-value="bedTypeValue(selectedBed)"
               :options="bedTypeOptions"
-              option-label="label"
-              option-value="value"
-              :disabled="readonly"
+            option-label="label"
+            option-value="value"
+            :disabled="readonly"
               @update:model-value="setBedType(selectedBed, $event)"
             />
           </label>
@@ -1903,9 +1903,9 @@ function save(): void {
               option-value="value"
               :disabled="readonly"
               @update:model-value="setBunkLevel(selectedBed, $event)"
-            />
-          </label>
-          <label>
+          />
+        </label>
+        <label>
             Precio sugerido {{ selectedBed.tipo === 'camarote' ? (selectedBed.nivel_camarote === 'arriba' ? 'arriba' : 'abajo') : '' }}
             <InputNumber
               v-model="selectedBed.precio_sugerido"
@@ -1914,7 +1914,7 @@ function save(): void {
               prefix="$ "
               :disabled="readonly"
             />
-          </label>
+        </label>
           <label v-if="selectedBed.tipo === 'camarote' && bunkSibling(selection.room, selectedBed)">
             Precio sugerido {{ selectedBed.nivel_camarote === 'arriba' ? 'abajo' : 'arriba' }}
             <InputNumber
@@ -2004,7 +2004,7 @@ function save(): void {
             />
           </div>
           <p class="tip">Izquierda / Derecha voltea la imagen para que mire al lado opuesto.</p>
-          </template>
+      </template>
         </template>
 
         <template v-else-if="!priceMode && selectedRoom">
@@ -2017,7 +2017,7 @@ function save(): void {
           <p v-if="!readonly" class="tip">Clic derecho sobre la habitación para eliminarla.</p>
           <label>Nombre<InputText v-model="selectedRoom.nombre" :disabled="readonly" /></label>
           <label>Código<InputText v-model="selectedRoom.codigo" :disabled="readonly" /></label>
-          <label>
+        <label>
             Forma
             <Select
               :model-value="roomShape(selectedRoom)"
@@ -2031,7 +2031,7 @@ function save(): void {
               :disabled="readonly"
               @update:model-value="selectedRoom.forma = $event"
             />
-          </label>
+        </label>
           <div class="doors-box">
             <strong>Puertas ({{ (selectedRoom.puertas ?? []).length }})</strong>
             <button
@@ -2082,7 +2082,7 @@ function save(): void {
             </label>
           </div>
           <p class="tip">Pulsa Agregar puerta y toca el muro. Luego coloca las camas dentro de la forma.</p>
-        </template>
+      </template>
 
         <template v-else>
           <header>
@@ -2091,7 +2091,7 @@ function save(): void {
               <small>Elige o crea una habitación para editar el croquis.</small>
             </div>
           </header>
-        </template>
+      </template>
       </aside>
     </div>
     <button

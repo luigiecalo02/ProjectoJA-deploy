@@ -34,6 +34,118 @@ class EventsApiTest extends TestCase
         $this->seed(OrganizacionCatalogSeeder::class);
     }
 
+    public function test_list_filters_active_campamento_and_camporee(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $this->seed(TipoEventoSeeder::class);
+        $union = $this->createOrg('Unión Campamentos');
+
+        $ids = TipoEvento::query()->whereIn('slug', ['camporee', 'campamento', 'congreso'])->pluck('id', 'slug');
+
+        $this->postJson('/api/v1/events', [
+            'name' => 'Camporee activo',
+            'starts_at' => '2026-12-01 08:00:00',
+            'ends_at' => '2026-12-05 18:00:00',
+            'organizacion_id' => $union->id,
+            'tipo_evento_id' => (int) $ids['camporee'],
+        ])->assertCreated();
+        $this->postJson('/api/v1/events', [
+            'name' => 'Campamento en curso',
+            'starts_at' => '2026-11-01 08:00:00',
+            'ends_at' => '2026-11-03 18:00:00',
+            'organizacion_id' => $union->id,
+            'tipo_evento_id' => (int) $ids['campamento'],
+        ])->assertCreated();
+        $this->postJson('/api/v1/events', [
+            'name' => 'Camporee borrador',
+            'starts_at' => '2026-12-10 08:00:00',
+            'ends_at' => '2026-12-12 18:00:00',
+            'organizacion_id' => $union->id,
+            'tipo_evento_id' => (int) $ids['camporee'],
+        ])->assertCreated();
+        $this->postJson('/api/v1/events', [
+            'name' => 'Congreso publicado',
+            'starts_at' => '2026-12-20 08:00:00',
+            'ends_at' => '2026-12-21 18:00:00',
+            'organizacion_id' => $union->id,
+            'tipo_evento_id' => (int) $ids['congreso'],
+        ])->assertCreated();
+
+        Event::query()->where('name', 'Camporee activo')->update(['estado' => Event::ESTADO_PUBLICADO]);
+        Event::query()->where('name', 'Campamento en curso')->update(['estado' => Event::ESTADO_EN_PROCESO]);
+        Event::query()->where('name', 'Congreso publicado')->update(['estado' => Event::ESTADO_PUBLICADO]);
+
+        $names = collect($this->getJson('/api/v1/events?tipo_slugs=campamento,camporee&estados=publicado,en_proceso&solo_raiz=1')
+            ->assertOk()
+            ->json('data'))->pluck('name')->all();
+
+        $this->assertEqualsCanonicalizing(['Camporee activo', 'Campamento en curso'], $names);
+
+        $upcoming = collect($this->getJson('/api/v1/events?tipo_slugs=campamento,camporee&estados=publicado,en_proceso&solo_raiz=1&fecha=proximos')
+            ->assertOk()
+            ->json('data'))->pluck('name')->all();
+        $this->assertSame([], $upcoming);
+
+        $past = collect($this->getJson('/api/v1/events?tipo_slugs=campamento,camporee&estados=publicado,en_proceso&solo_raiz=1&fecha=pasados')
+            ->assertOk()
+            ->json('data'))->pluck('name')->all();
+        $this->assertEqualsCanonicalizing(['Camporee activo', 'Campamento en curso'], $past);
+    }
+
+    public function test_campamentos_list_follows_active_club_ministry(): void
+    {
+        $this->seed(TipoEventoSeeder::class);
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        $clubOrg = $this->createOrg('Club Aventureros del Valle', null, Organizacion::TIPO_CLUB);
+        Club::query()->create([
+            'organizacion_id' => $clubOrg->id,
+            'nombre' => 'Aventureros del Valle',
+            'tipos' => ['aventureros'],
+            'is_active' => true,
+        ]);
+        $tipoIds = TipoEvento::query()->whereIn('slug', ['camporee', 'campamento'])->pluck('id', 'slug');
+        $aventureros = TipoOrganizacion::query()->where('nombre', 'like', '%Aventurer%')->firstOrFail();
+        $conquistadores = TipoOrganizacion::query()->where('nombre', 'like', '%Conquistador%')->firstOrFail();
+
+        foreach ([
+            'Camporee aventureros' => [(int) $tipoIds['camporee'], (int) $aventureros->id],
+            'Camporee conquistadores' => [(int) $tipoIds['camporee'], (int) $conquistadores->id],
+            'Camporee libre' => [(int) $tipoIds['camporee'], null],
+            'Campamento aventureros' => [(int) $tipoIds['campamento'], (int) $aventureros->id],
+        ] as $name => [$tipoId, $audienceId]) {
+            $this->postJson('/api/v1/events', [
+                'name' => $name,
+                'starts_at' => '2026-08-01 08:00:00',
+                'ends_at' => '2026-08-03 18:00:00',
+                'organizacion_id' => $clubOrg->id,
+                'tipo_evento_id' => $tipoId,
+            ])->assertCreated();
+            $event = Event::query()->where('name', $name)->firstOrFail();
+            $event->update(['estado' => Event::ESTADO_PUBLICADO]);
+            if ($audienceId) {
+                $event->tiposOrganizacion()->sync([$audienceId]);
+            }
+        }
+
+        $admin->forceFill(['active_organizacion_id' => $clubOrg->id])->save();
+        Sanctum::actingAs($admin->fresh());
+        $forClub = collect($this->getJson('/api/v1/events?campamentos=1&solo_raiz=1')->assertOk()->json('data'))
+            ->pluck('name')
+            ->all();
+        $this->assertEqualsCanonicalizing(['Camporee aventureros'], $forClub);
+
+        $admin->forceFill(['active_organizacion_id' => null])->save();
+        Sanctum::actingAs($admin->fresh());
+        $forPlatform = collect($this->getJson('/api/v1/events?campamentos=1&solo_raiz=1')->assertOk()->json('data'))
+            ->pluck('name')
+            ->all();
+        $this->assertEqualsCanonicalizing(
+            ['Camporee aventureros', 'Camporee conquistadores', 'Camporee libre'],
+            $forPlatform,
+        );
+    }
+
     private function admin(): User
     {
         $user = User::factory()->create(['email' => 'events-admin@test.local']);

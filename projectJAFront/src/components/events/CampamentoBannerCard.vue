@@ -1,0 +1,616 @@
+<script setup lang="ts">
+import { computed, toRef } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { pad2, useEventCountdown } from '@/composables/useEventCountdown'
+
+let clipSequence = 0
+
+const props = defineProps<{
+  name: string
+  bannerUrl?: string | null
+  logoUrl?: string | null
+  statusLabel: string
+  statusCss?: string
+  tipoLabel: string
+  placeLabel: string
+  clubsCount: string
+  inscriptionLabel: string
+  startsAt?: Date | string | null
+  endsAt?: Date | string | null
+  showEnroll?: boolean
+  enrollLabel?: string
+  showParticipate?: boolean
+  participateLabel?: string
+}>()
+
+const clipId = `campamento-banner-clip-${++clipSequence}`
+const mediaClip = `url(#${clipId})`
+
+defineEmits<{
+  enroll: []
+  participate: []
+}>()
+
+const { t } = useI18n()
+const { state: countdown } = useEventCountdown(toRef(props, 'startsAt'), toRef(props, 'endsAt'))
+
+const datesLabel = computed(() => {
+  if (!props.startsAt || !props.endsAt) return '—'
+  const start = new Date(props.startsAt)
+  const end = new Date(props.endsAt)
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return '—'
+  const opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }
+  const startText = start.toLocaleDateString('es-ES', opts).replace(/\./g, '')
+  const endText = end.toLocaleDateString('es-ES', opts).replace(/\./g, '')
+  return `${startText} - ${endText}`
+})
+
+const countdownText = computed(() => {
+  const current = countdown.value
+  if (!current) return '—'
+  if (current.expired) return t('events.countdownEnded')
+  return `${current.days} d ${pad2(current.hours)} h ${pad2(current.minutes)} m ${pad2(current.seconds)} s`
+})
+
+const phase = computed(() => {
+  const current = countdown.value
+  if (!current) return { label: props.statusLabel, css: 'is-upcoming' }
+  if (current.expired) return { label: t('events.countdownEnded'), css: 'is-ended' }
+  if (current.running) return { label: t('events.countdownRunning'), css: 'is-running' }
+  return { label: t('campamentos.upcoming'), css: 'is-upcoming' }
+})
+</script>
+
+<template>
+  <article class="campamento-card">
+    <svg class="campamento-card__clip-defs" aria-hidden="true" focusable="false">
+      <defs>
+        <clipPath :id="clipId" clipPathUnits="objectBoundingBox">
+          <path
+            d="M0,0 H1 V0.84
+               C0.92,0.96 0.84,0.72 0.75,0.84
+               C0.66,0.96 0.58,0.72 0.50,0.84
+               C0.42,0.96 0.34,0.72 0.25,0.84
+               C0.16,0.96 0.08,0.72 0,0.84 Z"
+          />
+        </clipPath>
+      </defs>
+    </svg>
+    <div class="campamento-card__media" :style="{ clipPath: mediaClip, WebkitClipPath: mediaClip }">
+      <img v-if="bannerUrl" :src="bannerUrl" :alt="name" />
+      <div v-else class="campamento-card__placeholder">
+        <i class="pi pi-image" />
+      </div>
+      <div class="campamento-card__status">
+        <slot name="status">
+          <span class="campamento-card__pill" :class="statusCss">
+            <i />
+            {{ statusLabel }}
+          </span>
+        </slot>
+      </div>
+      <div class="campamento-card__menu">
+        <slot name="menu" />
+      </div>
+    </div>
+    <img v-if="logoUrl" class="campamento-card__logo" :src="logoUrl" :alt="name" />
+    <div v-else class="campamento-card__logo campamento-card__logo--empty" aria-hidden="true">
+      <i class="pi pi-shield" />
+    </div>
+
+    <div class="campamento-card__body">
+      <h3>{{ name }}</h3>
+      <span class="campamento-card__tipo">
+        <i class="pi pi-users" />
+        {{ tipoLabel }}
+      </span>
+      <div class="campamento-card__facts">
+        <span>
+          <i class="pi pi-calendar" />
+          {{ datesLabel }}
+        </span>
+        <span>
+          <i class="pi pi-map-marker" />
+          {{ placeLabel }}
+        </span>
+      </div>
+
+      <div class="campamento-card__time">
+        <span class="campamento-card__time-label">
+          <i class="pi pi-clock" />
+          {{ t('campamentos.timeLeft') }}
+        </span>
+        <strong v-if="!countdown || countdown.expired">{{ countdownText }}</strong>
+        <div v-else class="campamento-card__clock">
+          <span><b>{{ countdown.days }}</b><small>d</small></span>
+          <span><b>{{ pad2(countdown.hours) }}</b><small>h</small></span>
+          <span><b>{{ pad2(countdown.minutes) }}</b><small>m</small></span>
+          <span><b>{{ pad2(countdown.seconds) }}</b><small>s</small></span>
+        </div>
+      </div>
+
+      <div class="campamento-card__stats">
+        <div class="campamento-card__tile campamento-card__tile--plain campamento-card__tile--price">
+          <span class="campamento-card__ico campamento-card__ico--price"><i class="pi pi-wallet" /></span>
+          <span>
+            <small>{{ t('events.enrollmentValue') }}</small>
+            <strong>{{ inscriptionLabel }}</strong>
+          </span>
+        </div>
+        <div class="campamento-card__tile campamento-card__tile--plain">
+          <span class="campamento-card__ico campamento-card__ico--clubs"><i class="pi pi-users" /></span>
+          <span>
+            <small>{{ t('campamentos.clubsEnrolled') }}</small>
+            <strong>{{ clubsCount }}</strong>
+          </span>
+        </div>
+        <div class="campamento-card__tile campamento-card__tile--plain">
+          <span class="campamento-card__ico campamento-card__ico--medal"><i class="pi pi-star" /></span>
+          <span>
+            <small>{{ t('campamentos.state') }}</small>
+            <em class="campamento-card__phase" :class="phase.css">{{ phase.label }}</em>
+          </span>
+        </div>
+      </div>
+
+      <div v-if="$slots.extra" class="campamento-card__extra">
+        <slot name="extra" />
+      </div>
+
+      <div v-if="showEnroll || showParticipate" class="campamento-card__actions">
+        <button
+          v-if="showEnroll"
+          type="button"
+          class="campamento-card__btn campamento-card__btn--outline"
+          @click="$emit('enroll')"
+        >
+          <i class="pi pi-user-plus" />
+          {{ enrollLabel }}
+        </button>
+        <button
+          v-if="showParticipate"
+          type="button"
+          class="campamento-card__btn campamento-card__btn--solid"
+          @click="$emit('participate')"
+        >
+          <i class="pi pi-play" />
+          {{ participateLabel }}
+        </button>
+      </div>
+    </div>
+  </article>
+</template>
+
+<style scoped>
+.campamento-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 28px;
+  background: #fff;
+  color: #071e48;
+  border: none;
+  box-shadow: none;
+}
+
+.campamento-card__clip-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.campamento-card__media {
+  position: relative;
+  z-index: 1;
+  height: 14.5rem;
+  background: #0b2f6b;
+}
+
+.campamento-card__media > img:not(.campamento-card__logo),
+.campamento-card__placeholder {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.campamento-card__placeholder {
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 1.6rem;
+  background: linear-gradient(160deg, #1d4ed8, #0b2f6b 55%, #f59e0b);
+}
+
+.campamento-card__status,
+.campamento-card__menu {
+  position: absolute;
+  top: 0.75rem;
+  z-index: 3;
+}
+
+.campamento-card__status {
+  left: 0.75rem;
+}
+
+.campamento-card__menu {
+  right: 0.75rem;
+}
+
+.campamento-card__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.32rem 0.8rem 0.32rem 0.55rem;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #fff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+}
+
+.campamento-card__pill i {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.campamento-card__pill.status--en-proceso {
+  background: #1d4ed8;
+}
+
+.campamento-card__pill.status--borrador {
+  background: #d97706;
+}
+
+.campamento-card__pill.status--cerrado,
+.campamento-card__pill.status--cancelado,
+.campamento-card__pill.status--default {
+  background: #475569;
+}
+
+.campamento-card__status :deep(.event-estado-select) {
+  min-width: 0;
+  border: none;
+  border-radius: 999px;
+  background: #16a34a;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+}
+
+.campamento-card__status :deep(.event-estado-select .p-select-label),
+.campamento-card__status :deep(.event-estado-select .p-select-dropdown) {
+  color: #fff;
+  font-weight: 700;
+}
+
+.campamento-card__status :deep(.event-estado-select.is-en_proceso) {
+  background: #1d4ed8;
+}
+
+.campamento-card__status :deep(.event-estado-select.is-borrador) {
+  background: #d97706;
+}
+
+.campamento-card__status :deep(.event-estado-select.is-cerrado),
+.campamento-card__status :deep(.event-estado-select.is-cancelado) {
+  background: #475569;
+}
+
+.campamento-card__menu :deep(.p-button) {
+  width: 2.35rem;
+  height: 2.35rem;
+  border: none;
+  border-radius: 999px;
+  background: #1e293b;
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.28);
+}
+
+.campamento-card__menu :deep(.p-button .p-button-icon) {
+  color: #fff;
+  font-size: 0.95rem;
+}
+
+.campamento-card__logo {
+  position: absolute;
+  z-index: 2;
+  top: 11rem;
+  left: 1.15rem;
+  width: 5.35rem;
+  height: 5.35rem;
+  max-width: 5.35rem;
+  object-fit: cover;
+  border-radius: 18px;
+  border: 4px solid #fff;
+  background: #fff;
+  box-shadow: 0 10px 22px rgba(15, 23, 42, 0.22);
+}
+
+.campamento-card__logo--empty {
+  display: grid;
+  place-items: center;
+  color: #0b2f6b;
+  font-size: 1.7rem;
+}
+
+.campamento-card__body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 2.85rem 1.2rem 1.15rem;
+  background: #fff;
+}
+
+.campamento-card__body h3 {
+  position: relative;
+  margin: 0;
+  color: #0b2f6b;
+  font-size: 1.28rem;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.campamento-card__tipo {
+  position: relative;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.75rem;
+  border-radius: 999px;
+  background: #e7f0ff;
+  color: #1d4ed8;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.campamento-card__facts {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.65rem;
+  color: #1e3a8a;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.campamento-card__facts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.campamento-card__facts span:last-child {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.campamento-card__facts i {
+  color: #1d4ed8;
+}
+
+.campamento-card__time {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 16px;
+  background: #f7f9fc;
+  color: #0b2f6b;
+}
+
+.campamento-card__time-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #5b6b82;
+}
+
+.campamento-card__time-label i {
+  color: #0b2f6b;
+}
+
+.campamento-card__time > strong {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #0b2f6b;
+}
+
+.campamento-card__clock {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.campamento-card__clock span {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.45rem 0.2rem;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.campamento-card__clock b {
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1;
+  color: #0b2f6b;
+  font-variant-numeric: tabular-nums;
+}
+
+.campamento-card__clock small {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #5b6b82;
+}
+
+.campamento-card__stats {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1fr;
+  gap: 0.65rem;
+}
+
+.campamento-card__tile {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  border-radius: 16px;
+  padding: 0.55rem 0.55rem;
+}
+
+.campamento-card__tile small {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.campamento-card__tile strong {
+  display: block;
+  margin-top: 0.12rem;
+  font-size: 0.92rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.campamento-card__tile--price strong {
+  font-size: 1.2rem;
+}
+
+.campamento-card__tile--plain {
+  background: linear-gradient(180deg, #fff, #f8fbff);
+  border: 1px solid #e6eef8;
+}
+
+.campamento-card__tile--plain small {
+  color: #5b6b82;
+}
+
+.campamento-card__tile--plain strong {
+  color: #0b2f6b;
+  font-size: 1.15rem;
+}
+
+.campamento-card__ico {
+  flex: 0 0 auto;
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: #fff;
+  color: #0b2f6b;
+  box-shadow: none;
+}
+
+.campamento-card__ico--price {
+  border-radius: 12px;
+  background: #eef3f8;
+  color: #0b2f6b;
+  box-shadow: none;
+}
+
+.campamento-card__ico--clubs {
+  border-radius: 12px;
+  background: #e8f1ff;
+  color: #1d4ed8;
+  box-shadow: none;
+}
+
+.campamento-card__ico--medal {
+  border-radius: 12px;
+  background: #fff7e6;
+  color: #d97706;
+  box-shadow: none;
+}
+
+.campamento-card__phase {
+  display: inline-flex;
+  margin-top: 0.18rem;
+  padding: 0.12rem 0.55rem;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.campamento-card__phase.is-ended {
+  background: #dcfce7;
+  color: #16a34a;
+}
+
+.campamento-card__phase.is-running {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.campamento-card__phase.is-upcoming {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.campamento-card__extra {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.campamento-card__actions {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.campamento-card__actions:has(.campamento-card__btn:only-child) {
+  grid-template-columns: 1fr;
+}
+
+.campamento-card__btn {
+  appearance: none;
+  min-height: 2.85rem;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.7rem;
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.campamento-card__btn--outline {
+  background: #fff;
+  color: #0b2f6b;
+  border: 1.5px solid #c5d4ea;
+}
+
+.campamento-card__btn--solid {
+  border: none;
+  color: #fff;
+  background: linear-gradient(180deg, #2f6fed, #1d4ed8);
+  box-shadow: 0 8px 16px rgba(29, 78, 216, 0.28);
+}
+
+</style>

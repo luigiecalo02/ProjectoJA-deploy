@@ -4,6 +4,7 @@ namespace App\Modules\Events\Services;
 
 use App\Models\User;
 use App\Modules\Cabanas\Models\EventoCabana;
+use App\Modules\Clubs\Models\Club;
 use App\Modules\Events\Models\Event;
 use App\Modules\Events\Models\TipoEvento;
 use App\Modules\Lugares\Models\Lugar;
@@ -59,6 +60,21 @@ final class EventService
             }
         }
 
+        $campamentos = $this->isCampamentosListing($actor, $filters);
+        if ($campamentos) {
+            $filters['q'] = null;
+            $filters['estado'] = null;
+            $filters['estados'] = [Event::ESTADO_PUBLICADO, Event::ESTADO_EN_PROCESO];
+            $filters['fecha'] = null;
+            $filters['audiencia'] = null;
+            $filters['tipo_slugs'] = ['camporee'];
+            $filters['tipo_evento_id'] = null;
+            $filters['desde'] = null;
+            $filters['hasta'] = null;
+            $filters['proximos'] = null;
+            $filters['is_active'] = null;
+        }
+
         if (! empty($filters['q'])) {
             $q = trim((string) $filters['q']);
             $query->where('name', 'like', "%{$q}%");
@@ -68,12 +84,30 @@ final class EventService
             $query->where('is_active', filter_var($filters['is_active'], FILTER_VALIDATE_BOOLEAN));
         }
 
-        if (! empty($filters['estado'])) {
+        $estados = $this->filterTokens($filters['estados'] ?? null);
+        if ($estados !== []) {
+            $allowed = [
+                Event::ESTADO_BORRADOR,
+                Event::ESTADO_PUBLICADO,
+                Event::ESTADO_EN_PROCESO,
+                Event::ESTADO_CERRADO,
+                Event::ESTADO_CANCELADO,
+            ];
+            $estados = array_values(array_intersect($estados, $allowed));
+            if ($estados !== []) {
+                $query->whereIn('estado', $estados);
+            }
+        } elseif (! empty($filters['estado'])) {
             $query->where('estado', (string) $filters['estado']);
         }
 
         if (! empty($filters['tipo_evento_id'])) {
             $query->where('tipo_evento_id', (int) $filters['tipo_evento_id']);
+        }
+
+        $tipoSlugs = $this->filterTokens($filters['tipo_slugs'] ?? null);
+        if ($tipoSlugs !== []) {
+            $query->whereHas('tipoEvento', fn (Builder $tipo) => $tipo->whereIn('slug', $tipoSlugs));
         }
 
         $desde = $this->parseFilterDate($filters['desde'] ?? null, false);
@@ -89,6 +123,12 @@ final class EventService
         $hasta = $this->parseFilterDate($filters['hasta'] ?? null, true);
         if ($hasta) {
             $query->where('starts_at', '<=', $hasta);
+        }
+
+        $this->applyFechaFilter($query, (string) ($filters['fecha'] ?? ''));
+        $this->applyAudienciaFilter($query, (string) ($filters['audiencia'] ?? ''));
+        if ($campamentos) {
+            $this->applyOrganizationMinistries($query, $actor);
         }
 
         if (! empty($filters['evento_padre_id'])) {
@@ -131,6 +171,161 @@ final class EventService
             ->when($proximos, fn (Builder $inner) => $inner->orderBy('starts_at'))
             ->when(! $proximos, fn (Builder $inner) => $inner->orderByDesc('starts_at'))
             ->paginate($perPage);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function filterTokens(mixed $value): array
+    {
+        if (is_array($value)) {
+            $parts = $value;
+        } elseif (is_string($value)) {
+            $parts = explode(',', $value);
+        } else {
+            return [];
+        }
+
+        return array_values(array_unique(array_filter(array_map(
+            static fn ($token) => is_string($token) ? trim($token) : '',
+            $parts,
+        ))));
+    }
+
+    private function applyFechaFilter(Builder $query, string $fecha): void
+    {
+        if ($fecha === 'proximos') {
+            $query->where(function (Builder $inner) {
+                $inner->whereNull('ends_at')->orWhere('ends_at', '>=', now());
+            });
+        }
+
+        if ($fecha === 'pasados') {
+            $query->whereNotNull('ends_at')->where('ends_at', '<', now());
+        }
+    }
+
+    private function applyAudienciaFilter(Builder $query, string $audiencia): void
+    {
+        if ($audiencia === 'libre') {
+            $query->whereDoesntHave('tiposOrganizacion');
+
+            return;
+        }
+
+        $needles = $this->audienceNeedles($audiencia);
+        if ($needles === []) {
+            return;
+        }
+
+        $query->whereHas('tiposOrganizacion', function (Builder $tipo) use ($needles) {
+            $tipo->where(function (Builder $inner) use ($needles) {
+                foreach ($needles as $needle) {
+                    $inner->orWhere('nombre', 'like', '%'.$needle.'%');
+                }
+            });
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     */
+    private function isCampamentosListing(User $actor, array $filters): bool
+    {
+        if (filter_var($filters['campamentos'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            return true;
+        }
+
+        return ! $actor->hasPermission('events.view')
+            && $actor->hasPermission('campamentos.view');
+    }
+
+    private function applyOrganizationMinistries(Builder $query, User $actor): void
+    {
+        $needles = [];
+        foreach ($this->ministriesForActiveOrganization($actor) as $ministry) {
+            $needles = array_merge($needles, $this->audienceNeedles($ministry));
+        }
+        if ($needles === []) {
+            return;
+        }
+
+        $query->whereHas('tiposOrganizacion', function (Builder $tipo) use ($needles) {
+            $tipo->where(function (Builder $inner) use ($needles) {
+                foreach ($needles as $needle) {
+                    $inner->orWhere('nombre', 'like', '%'.$needle.'%');
+                }
+            });
+        });
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function ministriesForActiveOrganization(User $actor): array
+    {
+        $orgId = (int) ($actor->active_organizacion_id ?? 0);
+        if ($orgId === 0) {
+            return [];
+        }
+
+        $org = Organizacion::query()->with('tipo:id,nombre')->find($orgId);
+        if (! $org) {
+            return [];
+        }
+
+        $tipoId = (int) $org->tipo_organizacion_id;
+        $clubLike = in_array($tipoId, [
+            Organizacion::TIPO_CLUB,
+            Organizacion::TIPO_AVENTUREROS,
+            Organizacion::TIPO_CONQUISTADORES,
+            Organizacion::TIPO_GUIAS_MAYORES,
+        ], true);
+        if (! $clubLike) {
+            return [];
+        }
+
+        $fromTipo = match ($tipoId) {
+            Organizacion::TIPO_AVENTUREROS => [Club::MINISTRY_AVENTUREROS],
+            Organizacion::TIPO_CONQUISTADORES => [Club::MINISTRY_CONQUISTADORES],
+            Organizacion::TIPO_GUIAS_MAYORES => [Club::MINISTRY_GUIAS],
+            default => [],
+        };
+        $club = Club::query()->where('organizacion_id', $orgId)->first(['tipos']);
+        $fromClub = array_values(array_intersect(
+            Club::MINISTRIES,
+            array_map('strval', is_array($club?->tipos) ? $club->tipos : []),
+        ));
+        $ministries = array_values(array_unique([...$fromTipo, ...$fromClub]));
+        if ($ministries !== []) {
+            return $ministries;
+        }
+
+        $nombre = strtolower(trim((string) ($org->tipo?->nombre ?? '').' '.$org->nombre));
+        if (str_contains($nombre, 'aventurer')) {
+            $ministries[] = Club::MINISTRY_AVENTUREROS;
+        }
+        if (str_contains($nombre, 'conquistador')) {
+            $ministries[] = Club::MINISTRY_CONQUISTADORES;
+        }
+        if (str_contains($nombre, 'guia') || str_contains($nombre, 'guía')) {
+            $ministries[] = Club::MINISTRY_GUIAS;
+        }
+
+        return array_values(array_unique($ministries));
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function audienceNeedles(string $audiencia): array
+    {
+        return match ($audiencia) {
+            'conquistadores', Club::MINISTRY_CONQUISTADORES => ['conquistador'],
+            'aventureros', Club::MINISTRY_AVENTUREROS => ['aventurero'],
+            'guias_mayores', Club::MINISTRY_GUIAS => ['guia', 'guía'],
+            default => [],
+        };
     }
 
     private function parseFilterDate(mixed $value, bool $endOfDay): ?Carbon

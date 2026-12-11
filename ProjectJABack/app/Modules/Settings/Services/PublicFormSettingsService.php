@@ -13,7 +13,8 @@ final class PublicFormSettingsService
      *     allow_request_asociacion: bool,
      *     allow_request_distrito: bool,
      *     allow_request_iglesia: bool,
-     *     allow_request_club: bool
+     *     allow_request_club: bool,
+     *     access_code: string
      * }
      */
     public function defaults(): array
@@ -24,7 +25,28 @@ final class PublicFormSettingsService
             'allow_request_distrito' => true,
             'allow_request_iglesia' => true,
             'allow_request_club' => true,
+            'access_code' => '',
         ];
+    }
+
+    /**
+     * @return array{
+     *     enabled: bool,
+     *     allow_request_asociacion: bool,
+     *     allow_request_distrito: bool,
+     *     allow_request_iglesia: bool,
+     *     allow_request_club: bool,
+     *     access_code: string
+     * }
+     */
+    public function get(): array
+    {
+        $flags = $this->flags();
+        if ($flags['access_code'] === '') {
+            $flags['access_code'] = $this->persistAccessCode(bin2hex(random_bytes(8)));
+        }
+
+        return $flags;
     }
 
     /**
@@ -36,7 +58,59 @@ final class PublicFormSettingsService
      *     allow_request_club: bool
      * }
      */
-    public function get(): array
+    public function publicFlags(): array
+    {
+        $flags = $this->flags();
+        unset($flags['access_code']);
+
+        return $flags;
+    }
+
+    public function matchesAccess(?string $code): bool
+    {
+        $stored = $this->flags()['access_code'];
+        $given = $this->normalizeAccessCode((string) $code);
+
+        return $stored !== '' && $given !== '' && hash_equals($stored, $given);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, bool|string>
+     */
+    public function update(array $data, User $actor): array
+    {
+        $code = $this->normalizeAccessCode((string) ($data['access_code'] ?? ''));
+        if ($code === '') {
+            $code = $this->flags()['access_code'] ?: bin2hex(random_bytes(8));
+        }
+
+        $settings = AppSetting::current();
+        $settings->public_form = [
+            'enabled' => (bool) ($data['enabled'] ?? false),
+            'allow_request_asociacion' => (bool) ($data['allow_request_asociacion'] ?? false),
+            'allow_request_distrito' => (bool) ($data['allow_request_distrito'] ?? false),
+            'allow_request_iglesia' => (bool) ($data['allow_request_iglesia'] ?? false),
+            'allow_request_club' => (bool) ($data['allow_request_club'] ?? false),
+            'access_code' => $code,
+        ];
+        $settings->updated_by = $actor->id;
+        $settings->save();
+
+        return $this->get();
+    }
+
+    /**
+     * @return array{
+     *     enabled: bool,
+     *     allow_request_asociacion: bool,
+     *     allow_request_distrito: bool,
+     *     allow_request_iglesia: bool,
+     *     allow_request_club: bool,
+     *     access_code: string
+     * }
+     */
+    private function flags(): array
     {
         $stored = AppSetting::current()->public_form ?? [];
         $defaults = $this->defaults();
@@ -60,27 +134,27 @@ final class PublicFormSettingsService
             'allow_request_club' => array_key_exists('allow_request_club', $stored)
                 ? (bool) $stored['allow_request_club']
                 : $defaults['allow_request_club'],
+            'access_code' => $this->normalizeAccessCode((string) ($stored['access_code'] ?? '')),
         ];
     }
 
-    /**
-     * @param  array<string, mixed>  $data
-     * @return array<string, bool>
-     */
-    public function update(array $data, User $actor): array
+    private function persistAccessCode(string $code): string
     {
         $settings = AppSetting::current();
-        $settings->public_form = [
-            'enabled' => (bool) ($data['enabled'] ?? false),
-            'allow_request_asociacion' => (bool) ($data['allow_request_asociacion'] ?? false),
-            'allow_request_distrito' => (bool) ($data['allow_request_distrito'] ?? false),
-            'allow_request_iglesia' => (bool) ($data['allow_request_iglesia'] ?? false),
-            'allow_request_club' => (bool) ($data['allow_request_club'] ?? false),
-        ];
-        $settings->updated_by = $actor->id;
+        $stored = is_array($settings->public_form) ? $settings->public_form : [];
+        $stored['access_code'] = $code;
+        $settings->public_form = $stored;
         $settings->save();
 
-        return $this->get();
+        return $code;
+    }
+
+    private function normalizeAccessCode(string $code): string
+    {
+        $code = strtolower(trim($code));
+        $code = preg_replace('/[^a-z0-9-]/', '', $code) ?? '';
+
+        return substr($code, 0, 64);
     }
 
     public function allows(string $key): bool

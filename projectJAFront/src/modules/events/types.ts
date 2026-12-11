@@ -803,6 +803,7 @@ export interface ClubEvent {
   criterios?: EventoCriterioAsignado[]
   inscrito?: boolean
   inscritos_count?: number
+  clubes_inscritos_count?: number
   archivos?: EventoArchivoMaterial[]
   created_by: number | null
   juez_ids?: number[]
@@ -844,10 +845,15 @@ export interface EventListParams {
   search?: string
   is_active?: boolean | null
   estado?: string | null
+  estados?: string | null
   tipo_evento_id?: number | null
+  tipo_slugs?: string | null
   evento_padre_id?: number | null
   solo_raiz?: boolean
   incluir_hijos?: boolean
+  fecha?: string | null
+  audiencia?: string | null
+  campamentos?: boolean
 }
 
 export interface EventFormPayload {

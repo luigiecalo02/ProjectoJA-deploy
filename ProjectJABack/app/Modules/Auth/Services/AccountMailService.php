@@ -254,6 +254,25 @@ final class AccountMailService
         return $user;
     }
 
+    public function confirmPending(string $email, string $identificacion): User
+    {
+        $user = $this->findUserByEmail($email);
+        $persona = $user?->persona;
+        $given = $this->normalizeIdentificacion($identificacion);
+        $stored = $persona ? $this->normalizeIdentificacion((string) $persona->identificacion) : '';
+        if (! $user || ! $persona || $given === '' || ! hash_equals($stored, $given)) {
+            throw ValidationException::withMessages([
+                'email' => ['No pudimos confirmar la cuenta. Revisa el correo y la identificación.'],
+            ]);
+        }
+
+        if (! $user->email_verified_at) {
+            $this->markVerified($user);
+        }
+
+        return $user->fresh() ?? $user;
+    }
+
     public function verifyCode(string $email, string $code): User
     {
         $user = User::query()->where('email', $email)->first();

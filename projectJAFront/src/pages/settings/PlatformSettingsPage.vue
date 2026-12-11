@@ -50,6 +50,7 @@ const publicForm = reactive({
   allow_request_distrito: true,
   allow_request_iglesia: true,
   allow_request_club: true,
+  access_code: '',
 })
 const mail = reactive({
   host: '',
@@ -104,6 +105,22 @@ async function saveMail(): Promise<void> {
     toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 4000 })
   } finally {
     saving.value = false
+  }
+}
+
+const publicFormLink = computed(() => {
+  const code = publicForm.access_code.trim()
+  if (!code) return ''
+  return `${window.location.origin}/registrar-club/${code}`
+})
+
+async function copyPublicFormLink(): Promise<void> {
+  if (!publicFormLink.value) return
+  try {
+    await navigator.clipboard.writeText(publicFormLink.value)
+    toast.add({ severity: 'success', summary: t('common.success'), detail: t('settings.publicFormLinkCopied'), life: 2000 })
+  } catch {
+    toast.add({ severity: 'error', summary: t('common.error'), detail: t('settings.publicFormLinkCopyError'), life: 3000 })
   }
 }
 
@@ -212,6 +229,22 @@ async function sendTest(): Promise<void> {
             <Message v-if="!publicForm.enabled" severity="warn" :closable="false">
               {{ t('settings.publicFormDisabledHint') }}
             </Message>
+            <div class="field">
+              <label for="public-form-code">{{ t('settings.publicFormAccessCode') }}</label>
+              <InputText
+                id="public-form-code"
+                v-model="publicForm.access_code"
+                fluid
+                :disabled="!canUpdate"
+                autocomplete="off"
+                maxlength="64"
+              />
+              <small class="pj-muted">{{ t('settings.publicFormLinkHint') }}</small>
+            </div>
+            <div v-if="publicFormLink" class="link-row">
+              <InputText :model-value="publicFormLink" fluid readonly />
+              <Button type="button" outlined icon="pi pi-copy" :label="t('settings.publicFormLinkCopy')" @click="copyPublicFormLink" />
+            </div>
             <label class="check">
               <Checkbox v-model="publicForm.allow_request_asociacion" binary :disabled="!canUpdate || !publicForm.enabled" />
               <span>{{ t('settings.allowRequestAsociacion') }}</span>
@@ -259,6 +292,8 @@ async function sendTest(): Promise<void> {
 .field label { font-weight: 600; font-size: 0.82rem; }
 .field :deep(.p-password) { width: 100%; }
 .mail-actions { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; }
+.link-row { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; }
+.link-row :deep(.p-inputtext) { flex: 1; min-width: 16rem; color: #071e48; }
 .check { display: flex; align-items: center; gap: 0.55rem; font-weight: 600; }
 .check--main { font-size: 1rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--pj-border); margin-bottom: 0.25rem; }
 .pj-muted { color: var(--pj-text-muted); font-size: 0.85rem; }

@@ -86,6 +86,17 @@ class RolePermissionSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'campamentos',
+                'name' => 'Campamentos',
+                'route_name' => 'campamentos',
+                'icon' => 'pi pi-compass',
+                'sort_order' => 41,
+                'description' => 'Campamentos y camporees activos',
+                'permissions' => [
+                    ['action' => 'view', 'display_name' => 'Ver campamentos', 'sort_order' => 1],
+                ],
+            ],
+            [
                 'key' => 'asistencia',
                 'name' => 'Asistencia',
                 'route_name' => 'asistencia',
@@ -393,6 +404,7 @@ class RolePermissionSeeder extends Seeder
         $directorPermissions = Permission::query()->whereIn('name', [
             'dashboard.view',
             'events.view',
+                'campamentos.view',
             'events.create_organization',
             'seguros_consulta.view',
             'productos_servicios.view',
@@ -428,6 +440,7 @@ class RolePermissionSeeder extends Seeder
             Permission::query()->whereIn('name', [
                 'dashboard.view',
                 'events.view',
+                'campamentos.view',
                 'seguros_consulta.view',
                 'productos_servicios.view',
                 'clubs.view',
@@ -457,6 +470,7 @@ class RolePermissionSeeder extends Seeder
             Permission::query()->whereIn('name', [
                 'dashboard.view',
                 'events.view',
+                'campamentos.view',
                 'seguros_consulta.view',
                 'productos_servicios.view',
                 'clubs.view',
@@ -482,6 +496,7 @@ class RolePermissionSeeder extends Seeder
             Permission::query()->whereIn('name', [
                 'dashboard.view',
                 'events.view',
+                'campamentos.view',
                 'seguros_consulta.view',
                 'productos_servicios.view',
                 'clubs.view',
@@ -501,6 +516,7 @@ class RolePermissionSeeder extends Seeder
             Permission::query()->whereIn('name', [
                 'dashboard.view',
                 'events.view',
+                'campamentos.view',
                 'seguros_consulta.view',
                 'productos_servicios.view',
                 'clubs.view',
@@ -518,6 +534,7 @@ class RolePermissionSeeder extends Seeder
             Permission::query()->whereIn('name', [
                 'dashboard.view',
                 'events.view',
+                'campamentos.view',
                 'seguros_consulta.view',
                 'productos_servicios.view',
                 'abonos.view',
@@ -532,6 +549,7 @@ class RolePermissionSeeder extends Seeder
             Permission::query()->whereIn('name', [
                 'dashboard.view',
                 'events.view',
+                'campamentos.view',
                 'mi_club.view',
                 'asistencia.view',
                 'mis_abonos.view',
@@ -544,6 +562,7 @@ class RolePermissionSeeder extends Seeder
             Permission::query()->whereIn('name', [
                 'dashboard.view',
                 'events.view',
+                'campamentos.view',
                 'seguros_consulta.view',
                 'productos_servicios.view',
                 'events.evaluate',
@@ -555,6 +574,7 @@ class RolePermissionSeeder extends Seeder
             Permission::query()->whereIn('name', [
                 'dashboard.view',
                 'events.view',
+                'campamentos.view',
                 'seguros_consulta.view',
                 'productos_servicios.view',
                 'events.view_scores',

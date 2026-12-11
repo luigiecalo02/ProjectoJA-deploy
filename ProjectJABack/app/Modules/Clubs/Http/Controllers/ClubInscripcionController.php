@@ -21,13 +21,21 @@ final class ClubInscripcionController
         private readonly PublicFormSettingsService $publicForm,
     ) {}
 
-    public function options(): JsonResponse
+    public function options(Request $request): JsonResponse
     {
-        return ApiResponse::success($this->publicForm->get());
+        if ($denied = $this->denyUnlessAccess($request)) {
+            return $denied;
+        }
+
+        return ApiResponse::success($this->publicForm->publicFlags());
     }
 
     public function clubes(Request $request): JsonResponse
     {
+        if ($denied = $this->denyUnlessAccess($request)) {
+            return $denied;
+        }
+
         $iglesiaId = $request->filled('iglesia_id') ? (int) $request->integer('iglesia_id') : null;
 
         return ApiResponse::success($this->inscripcion->catalogClubes($iglesiaId));
@@ -80,12 +88,21 @@ final class ClubInscripcionController
     public function store(StoreClubInscripcionRequest $request): JsonResponse
     {
         $result = $this->inscripcion->register($request->validated());
-        $email = $request->validated('usuario.email');
-        $user = User::query()->where('email', $email)->first();
-        if ($user) {
-            $this->accountMail->trySendVerification($user);
+        if ($denied = $this->denyUnlessAccess($request)) {
+            return $denied;
         }
 
-        return ApiResponse::success($result, 'Solicitud enviada. Revisa tu correo y confirma la cuenta. Si no lo encuentras, revisa la bandeja de spam.', Response::HTTP_CREATED);
+        $departamentoId = $request->integer('departamento_id') ?: null;
+        $departamentoIds = $request->input('departamento_ids');
+        $departamentoIds = is_array($departamentoIds)
+            ? array_map('intval', $departamentoIds)
+            : (is_string($departamentoIds) ? array_filter(array_map('intval', explode(',', $departamentoIds))) : null);
+
+        return ApiResponse::success($this->inscripcion->ciudades($departamentoId, $departamentoIds));
     }
-}
+
+    public function store(StoreClubInscripcionRequest $request): JsonResponse
+    {
+        if ($denied = $this->denyUnlessAccess($request)) {
+            return $denied;
+        }

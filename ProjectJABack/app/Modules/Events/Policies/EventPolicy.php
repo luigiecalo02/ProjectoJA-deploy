@@ -13,7 +13,8 @@ final class EventPolicy
 
     public function viewAny(User $actor): bool
     {
-        return $actor->hasPermission('events.view');
+        return $actor->hasPermission('events.view')
+            || $actor->hasPermission('campamentos.view');
     }
 
     public function view(User $actor, Event $event): bool

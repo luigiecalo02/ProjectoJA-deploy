@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
@@ -13,6 +13,7 @@ import PageLoader from '@/components/PageLoader.vue'
 import AppSearchField from '@/components/AppSearchField.vue'
 import EventChildrenAccordion from '@/components/events/EventChildrenAccordion.vue'
 import EventBannerCard from '@/components/events/EventBannerCard.vue'
+import CampamentoBannerCard from '@/components/events/CampamentoBannerCard.vue'
 import EventEstadoSelect from '@/components/events/EventEstadoSelect.vue'
 import { eventsService } from '@/services/eventsService'
 import { getApiErrorMessage, isNetworkError, resolveFileUrl } from '@/services/api'
@@ -20,7 +21,7 @@ import { usePermission } from '@/composables/usePermission'
 import { usePageChrome, type PageChromeAction } from '@/composables/usePageChrome'
 import { useAuthStore } from '@/stores/auth'
 import { useFieldModeStore } from '@/stores/fieldMode'
-import type { ClubEvent } from '@/modules/events/types'
+import type { ClubEvent, TipoEvento } from '@/modules/events/types'
 import type { PaginationMeta } from '@/types/api'
 import {
   TIPO_CLUB,
@@ -31,8 +32,12 @@ import { cssColor } from '@/utils/color'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import { summarizeEventPack, type FieldEventSummary } from '@/modules/fieldMode/packSummary'
 
+const ESTADOS_ACTIVOS = ['publicado', 'en_proceso'] as const
+
 const { t } = useI18n()
+const route = useRoute()
 const router = useRouter()
+const isCampamentos = computed(() => route.name === 'campamentos')
 const toast = useToast()
 const { can, canCatalog } = usePermission()
 const auth = useAuthStore()
@@ -71,8 +76,8 @@ usePageChrome(() => {
     })
   }
   return {
-    title: t('events.title'),
-    subtitle: t('events.subtitle'),
+    title: isCampamentos.value ? t('campamentos.title') : t('events.title'),
+    subtitle: isCampamentos.value ? t('campamentos.subtitle') : t('events.subtitle'),
     actions,
   }
 })
@@ -113,7 +118,7 @@ const isEventsAdmin = computed(() => {
 })
 
 const viewMode = ref<'tree' | 'banner'>(readViewMode())
-const listView = computed(() => (isEventsAdmin.value ? viewMode.value : 'banner'))
+const listView = computed(() => (isCampamentos.value || !isEventsAdmin.value ? 'banner' : viewMode.value))
 
 watch(viewMode, (mode) => {
   if (!isEventsAdmin.value) return
@@ -126,15 +131,18 @@ watch(viewMode, (mode) => {
 
 const filters = reactive({
   search: '',
-  estado: null as string | null,
-  audiencia: null as string | null,
-  fecha: 'proximos' as string | null,
+  estado: 'todos',
+  audiencia: 'todos',
+  tipo_evento: 'todos' as 'todos' | number,
+  fecha: 'proximos',
   page: 1,
   per_page: 20,
 })
 
+const tiposEvento = ref<TipoEvento[]>([])
+
 const estadoFilterOptions = computed(() => [
-  { label: t('events.filterEstadoTodos'), value: null },
+  { label: t('events.filterEstadoTodos'), value: 'todos' },
   { label: t('events.estadoPublicado'), value: 'publicado' },
   { label: t('events.estadoEnProceso'), value: 'en_proceso' },
   { label: t('events.estadoBorrador'), value: 'borrador' },
@@ -143,17 +151,22 @@ const estadoFilterOptions = computed(() => [
 ])
 
 const audienciaFilterOptions = computed(() => [
-  { label: t('events.filterAudienciaTodos'), value: null },
+  { label: t('events.filterAudienciaTodos'), value: 'todos' },
   { label: t('events.audienceConquistadores'), value: 'conquistadores' },
   { label: t('events.audienceAventureros'), value: 'aventureros' },
   { label: t('events.audienceGuias'), value: 'guias_mayores' },
   { label: t('events.audienceLibre'), value: 'libre' },
 ])
 
+const tipoEventoFilterOptions = computed(() => [
+  { label: t('events.filterTipoEventoTodos'), value: 'todos' as const },
+  ...tiposEvento.value.map((tipo) => ({ label: tipo.nombre, value: tipo.id })),
+])
+
 const fechaFilterOptions = computed(() => [
   { label: t('events.filterFechaProximos'), value: 'proximos' },
   { label: t('events.filterFechaPasados'), value: 'pasados' },
-  { label: t('events.filterFechaTodos'), value: null },
+  { label: t('events.filterFechaTodos'), value: 'todos' },
 ])
 
 const rangeLabel = computed(() => {
@@ -441,8 +454,12 @@ function categoryTone(event: ClubEvent): string {
   return 'tone--default'
 }
 
+function isAllFilter(value: string): boolean {
+  return value === '' || value === 'todos'
+}
+
 function matchesAudiencia(event: ClubEvent): boolean {
-  if (!filters.audiencia) return true
+  if (isAllFilter(filters.audiencia)) return true
   const badges = audienceBadges(event)
   if (filters.audiencia === 'libre' || filters.audiencia === 'todos') {
     return badges.some((b) => b.key === 'libre' || b.key === 'todos')
@@ -459,8 +476,13 @@ function matchesAudiencia(event: ClubEvent): boolean {
   return true
 }
 
+function matchesTipo(event: ClubEvent): boolean {
+  if (filters.tipo_evento === 'todos') return true
+  return (event.tipo_evento_id ?? event.tipo_evento?.id) === filters.tipo_evento
+}
+
 function matchesFecha(event: ClubEvent): boolean {
-  if (!filters.fecha) return true
+  if (isAllFilter(filters.fecha)) return true
   const end = new Date(event.ends_at).getTime()
   const now = Date.now()
   if (filters.fecha === 'proximos') return end >= now
@@ -468,11 +490,17 @@ function matchesFecha(event: ClubEvent): boolean {
   return true
 }
 
+function isCamporeeActivo(event: ClubEvent): boolean {
+  const slug = event.tipo_evento?.slug
+  const estado = event.estado || (event.is_active ? 'publicado' : 'borrador')
+  return slug === 'camporee' && ESTADOS_ACTIVOS.includes(estado as (typeof ESTADOS_ACTIVOS)[number])
+}
+
 const visibleEvents = computed(() =>
   events.value.filter((e) => {
     if (e.evento_padre_id) return false
-    if (usingOfflinePack.value || !isEventsAdmin.value) return true
-    return matchesAudiencia(e) && matchesFecha(e)
+    if (isCampamentos.value) return isCamporeeActivo(e)
+    return matchesTipo(e) && matchesAudiencia(e) && matchesFecha(e)
   }),
 )
 
@@ -480,7 +508,7 @@ const emptyListMessage = computed(() => {
   if (usingOfflinePack.value && !fieldMode.lastDownloadedAt) {
     return t('fieldMode.needPack')
   }
-  return t('events.empty')
+  return isCampamentos.value ? t('campamentos.empty') : t('events.empty')
 })
 
 async function refreshPackSummaries(): Promise<void> {
@@ -524,13 +552,25 @@ async function loadEvents(): Promise<void> {
       await applyCachedEvents()
       return
     }
-    const result = await eventsService.list({
-      page: filters.page,
-      per_page: isEventsAdmin.value ? filters.per_page : 20,
-      search: isEventsAdmin.value ? filters.search || undefined : undefined,
-      estado: isEventsAdmin.value ? filters.estado || undefined : undefined,
-      solo_raiz: true,
-    })
+    const result = await eventsService.list(
+      isCampamentos.value
+        ? {
+            page: filters.page,
+            per_page: filters.per_page,
+            campamentos: true,
+            solo_raiz: true,
+          }
+        : {
+            page: filters.page,
+            per_page: filters.per_page,
+            search: filters.search || undefined,
+            estado: isAllFilter(filters.estado) ? undefined : filters.estado,
+            tipo_evento_id: filters.tipo_evento === 'todos' ? undefined : filters.tipo_evento,
+            fecha: isAllFilter(filters.fecha) ? undefined : filters.fecha,
+            audiencia: isAllFilter(filters.audiencia) ? undefined : filters.audiencia,
+            solo_raiz: true,
+          },
+    )
     events.value = result.items
     pagination.value = result.pagination
     expandedChildren.value = new Set()
@@ -859,7 +899,7 @@ async function confirmDelete(): Promise<void> {
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 watch(
-  () => [filters.search, filters.estado] as const,
+  () => [route.name, filters.search, filters.estado, filters.audiencia, filters.tipo_evento, filters.fecha] as const,
   () => {
     clearTimeout(searchTimer)
     searchTimer = setTimeout(() => {
@@ -871,18 +911,27 @@ watch(
 
 onMounted(() => {
   void loadEvents()
+  void loadTiposEvento()
   if (fieldMode.online && fieldMode.hasPending) {
     void fieldMode.syncPending()
   }
 })
+
+async function loadTiposEvento(): Promise<void> {
+  try {
+    tiposEvento.value = await eventsService.tipos()
+  } catch {
+    tiposEvento.value = []
+  }
+}
 </script>
 
 <template>
   <section class="pj-page events-page">
     <header class="pj-page__header">
       <div>
-        <h1 class="pj-page__title">{{ t('events.title') }}</h1>
-        <p class="pj-page__subtitle">{{ t('events.subtitle') }}</p>
+        <h1 class="pj-page__title">{{ isCampamentos ? t('campamentos.title') : t('events.title') }}</h1>
+        <p class="pj-page__subtitle">{{ isCampamentos ? t('campamentos.subtitle') : t('events.subtitle') }}</p>
       </div>
       <div class="events-page__actions">
         <Button
@@ -905,13 +954,14 @@ onMounted(() => {
       {{ t('fieldMode.usingPack') }}
     </p>
 
-    <div v-if="isEventsAdmin" class="events-toolbar">
+    <div v-if="!isCampamentos" class="events-toolbar">
       <AppSearchField
         v-model="filters.search"
         class="events-toolbar__search"
         :placeholder="t('events.searchPlaceholder')"
       />
       <Select
+        v-if="!isCampamentos"
         v-model="filters.estado"
         :options="estadoFilterOptions"
         option-label="label"
@@ -926,13 +976,20 @@ onMounted(() => {
         class="events-toolbar__select"
       />
       <Select
+        v-model="filters.tipo_evento"
+        :options="tipoEventoFilterOptions"
+        option-label="label"
+        option-value="value"
+        class="events-toolbar__select events-toolbar__select--tipo"
+      />
+      <Select
         v-model="filters.fecha"
         :options="fechaFilterOptions"
         option-label="label"
         option-value="value"
         class="events-toolbar__select"
       />
-      <div class="events-toolbar__views" role="group" :aria-label="t('events.viewMode')">
+      <div v-if="!isCampamentos" class="events-toolbar__views" role="group" :aria-label="t('events.viewMode')">
         <Button
           type="button"
           size="small"
@@ -961,11 +1018,84 @@ onMounted(() => {
         v-for="event in visibleEvents"
         :key="event.id"
         class="event-card-wrap"
-        :class="{ 'event-card-wrap--banner': listView === 'banner' }"
+        :class="{
+          'event-card-wrap--banner': listView === 'banner',
+          'event-card-wrap--campamento': isCampamentos,
+        }"
       >
         <div :class="listView === 'banner' ? 'event-banner-stack' : 'event-card'">
+        <CampamentoBannerCard
+          v-if="isCampamentos"
+          :name="event.name"
+          :banner-url="resolveFileUrl(event.banner_url)"
+          :logo-url="resolveFileUrl(event.image_url)"
+          :status-label="estadoMeta(event).label"
+          :status-css="estadoMeta(event).css"
+          :tipo-label="audienceSummary(event)"
+          :place-label="event.lugar || t('events.wizard.previewPlace')"
+          :clubs-count="String(event.clubes_inscritos_count ?? 0)"
+          :inscription-label="enrollmentLabel(event)"
+          :starts-at="event.starts_at"
+          :ends-at="event.ends_at"
+          :show-enroll="canEnroll(event)"
+          :enroll-label="enrollButtonLabel(event)"
+          :show-participate="canParticipate(event)"
+          :participate-label="t('events.participate')"
+          @enroll="goEnroll(event)"
+          @participate="goParticipate(event)"
+        >
+          <template v-if="canChangeEstado()" #status>
+            <EventEstadoSelect
+              compact
+              :model-value="event.estado || 'borrador'"
+              :loading="updatingEstadoId === event.id"
+              @update:model-value="changeEventEstado(event, $event)"
+            />
+          </template>
+          <template #menu>
+            <Button
+              v-if="menuItemsFor(event).length"
+              type="button"
+              icon="pi pi-bookmark"
+              text
+              rounded
+              class="event-card__menu-btn"
+              :aria-label="t('common.moreActions')"
+              @click="toggleMenu(event.id, $event)"
+            />
+            <Menu
+              :ref="(el) => setMenuRef(event.id, el)"
+              :model="menuItemsFor(event)"
+              popup
+            />
+          </template>
+          <template
+            v-if="inscripcionStatusMeta(event.inscripcion_estado) || packSummaries[event.id]"
+            #extra
+          >
+            <button
+              v-if="packSummaries[event.id]"
+              type="button"
+              class="pack-chip"
+              @click="openPackSummary(event.id)"
+            >
+              <strong>{{ t('fieldMode.packReadyAt', { date: formatPackDate(packSummaries[event.id].downloadedAt) }) }}</strong>
+              <small>{{ t('fieldMode.packSummaryChip', {
+                subeventos: packSummaries[event.id].subeventos.length,
+                clubes: packSummaries[event.id].clubes,
+              }) }}</small>
+            </button>
+            <span
+              v-if="inscripcionStatusMeta(event.inscripcion_estado)"
+              class="inscripcion-chip"
+              :class="inscripcionStatusMeta(event.inscripcion_estado)?.css"
+            >
+              {{ inscripcionStatusMeta(event.inscripcion_estado)?.label }}
+            </span>
+          </template>
+        </CampamentoBannerCard>
         <EventBannerCard
-          v-if="listView === 'banner'"
+          v-else-if="listView === 'banner'"
           :name="event.name"
           :banner-url="resolveFileUrl(event.banner_url)"
           :logo-url="resolveFileUrl(event.image_url)"
@@ -1328,6 +1458,18 @@ onMounted(() => {
   width: 100%;
 }
 
+.events-toolbar__select--tipo {
+  min-width: 13.5rem;
+}
+
+.events-toolbar__select :deep(.p-select-label) {
+  color: var(--p-form-field-color, #071e48);
+}
+
+.events-toolbar__select :deep(.p-select-label.p-placeholder) {
+  color: var(--p-form-field-placeholder-color, #5b6b82);
+}
+
 .events-list--banner .events-empty {
   flex: 1 1 100%;
 }
@@ -1340,6 +1482,24 @@ onMounted(() => {
   width: min(100%, 22.5rem);
   max-width: 22.5rem;
   flex: 0 1 22.5rem;
+}
+
+.event-banner-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.event-card__side--banner {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  align-self: stretch;
+  width: 100%;
+  padding: 0;
+  gap: 0.45rem;
 }
 
 .event-banner-stack {
@@ -1392,23 +1552,18 @@ html.dark .event-card-wrap {
   box-shadow: 0 10px 28px -16px rgba(0, 0, 0, 0.55);
 }
 
-.event-card {
-  display: grid;
-  grid-template-columns: 7.5rem auto 1fr auto;
-  gap: 0.85rem;
-  align-items: center;
-  padding: 0.85rem;
-  background: color-mix(in srgb, var(--pj-bg-elevated) 96%, transparent);
-  border: 1px solid color-mix(in srgb, var(--pj-border) 65%, transparent);
-  border-radius: 14px;
-}
-
-html.dark .event-card {
-  border-color: #15202e;
+.event-card-wrap--campamento,
+html.dark .event-card-wrap--campamento {
+  width: min(100%, 42rem);
+  max-width: 42rem;
+  flex-basis: 42rem;
+  padding: 0;
+  background: none;
+  border: none;
+  box-shadow: none;
 }
 
 .event-card__media {
-  width: 7.5rem;
   height: 5.25rem;
   border-radius: 10px;
   overflow: hidden;

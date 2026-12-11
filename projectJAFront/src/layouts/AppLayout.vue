@@ -129,6 +129,7 @@ const navItems = computed(() => {
     { to: { name: 'personas' }, label: t('nav.personas'), icon: 'pi pi-id-card', show: can('personas.view') && inProjectMenu('personas') },
     { to: { name: 'integrantes' }, label: t('nav.integrantes'), icon: 'pi pi-users', show: can('integrantes.view') && inProjectMenu('integrantes') },
     { to: { name: 'events' }, label: t('nav.events'), icon: 'pi pi-calendar', show: can('events.view') && inProjectMenu('events') },
+    { to: { name: 'campamentos' }, label: t('nav.campamentos'), icon: 'pi pi-compass', show: (can('campamentos.view') || can('events.view')) && inProjectMenu('campamentos') },
     {
       to: { name: 'eventsCatalogos' },
       label: t('nav.eventsCatalogos'),

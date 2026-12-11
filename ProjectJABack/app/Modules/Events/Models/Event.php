@@ -778,6 +778,34 @@ class Event extends Model
     }
 
     /**
+     * Clubes con inscripción distinta de borrador o no aprobada.
+     *
+     * @param  list<int>  $eventIds
+     * @return array<int, int>
+     */
+    public static function clubesInscritosCounts(array $eventIds): array
+    {
+        $ids = self::normalizeIds($eventIds);
+        if ($ids === []) {
+            return [];
+        }
+
+        $rows = EventoInscripcion::query()
+            ->whereIn('evento_id', $ids)
+            ->where('tipo', EventoInscripcion::TIPO_CLUB)
+            ->whereNotNull('organizacion_id')
+            ->whereNotIn('estado', [
+                EventoInscripcion::ESTADO_NO_APROBADA,
+                EventoInscripcion::ESTADO_BORRADOR,
+            ])
+            ->selectRaw('evento_id, COUNT(DISTINCT organizacion_id) as total')
+            ->groupBy('evento_id')
+            ->pluck('total', 'evento_id');
+
+        return self::fillCounts($ids, $rows);
+    }
+
+    /**
      * @param  list<int>  $eventIds
      * @return array<int, int>
      */

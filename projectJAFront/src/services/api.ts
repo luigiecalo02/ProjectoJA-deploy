@@ -61,6 +61,10 @@ export function isUnauthorizedError(error: unknown): boolean {
   return axios.isAxiosError(error) && error.response?.status === 401
 }
 
+export function isNotFoundError(error: unknown): boolean {
+  return axios.isAxiosError(error) && error.response?.status === 404
+}
+
 export function getApiErrorMessage(error: unknown, fallback = 'Error inesperado'): string {
   if (axios.isAxiosError(error)) {
     if (error.code === 'ECONNABORTED' || /timeout/i.test(error.message || '')) {

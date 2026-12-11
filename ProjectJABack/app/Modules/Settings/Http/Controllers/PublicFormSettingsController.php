@@ -29,6 +29,7 @@ final class PublicFormSettingsController
             'allow_request_distrito' => ['required', 'boolean'],
             'allow_request_iglesia' => ['required', 'boolean'],
             'allow_request_club' => ['required', 'boolean'],
+            'access_code' => ['required', 'string', 'regex:/^[A-Za-z0-9-]{6,64}$/'],
         ]);
 
         return ApiResponse::success($this->publicForm->update($data, $request->user()), 'Formulario público actualizado');

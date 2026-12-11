@@ -20,8 +20,8 @@ const ok = ref(false)
 const fixingEmail = ref(false)
 const email = ref(typeof route.query.email === 'string' ? route.query.email : '')
 const identificacion = ref(typeof route.query.identificacion === 'string' ? route.query.identificacion : '')
+const identificacionFromLink = identificacion.value.trim() !== ''
 const newEmail = ref('')
-const code = ref('')
 
 onMounted(async () => {
   const id = Number(route.query.id)
@@ -40,14 +40,18 @@ onMounted(async () => {
   }
 })
 
-async function submitCode(): Promise<void> {
+async function submitConfirm(): Promise<void> {
+  if (!email.value.trim() || !identificacion.value.trim()) {
+    errorMessage.value = t('auth.verifyEmailRequired')
+    return
+  }
   loading.value = true
   errorMessage.value = ''
   try {
-    await accountMailService.verifyCode(email.value.trim(), code.value.trim())
+    await accountMailService.confirmAccount(email.value.trim(), identificacion.value.trim())
     ok.value = true
   } catch (error) {
-    errorMessage.value = getApiErrorMessage(error, t('auth.verifyCodeError'))
+    errorMessage.value = getApiErrorMessage(error, t('auth.verifyError'))
   } finally {
     loading.value = false
   }
@@ -96,7 +100,7 @@ async function updateEmail(): Promise<void> {
 </script>
 
 <template>
-  <form class="auth-simple" @submit.prevent="fixingEmail ? updateEmail() : submitCode()">
+  <form class="auth-simple" @submit.prevent="fixingEmail ? updateEmail() : submitConfirm()">
     <h1>{{ t('auth.verifyTitle') }}</h1>
     <p v-if="loading && !email">{{ t('auth.verifyWorking') }}</p>
     <p v-else-if="!ok">{{ t('auth.verifyCodeOnlySubtitle') }}</p>
@@ -117,12 +121,8 @@ async function updateEmail(): Promise<void> {
     <template v-else-if="!ok">
       <label>{{ t('auth.email') }}</label>
       <InputText v-model="email" type="email" fluid required />
-      <label>{{ t('auth.verifyCode') }}</label>
-      <InputText
-        v-model="code"
-        inputmode="numeric"
-        autocomplete="one-time-code"
-        maxlength="6"
+      <label v-if="!identificacionFromLink">{{ t('auth.registrationIdNumber') }}</label>
+      <InputText v-if="!identificacionFromLink" v-model="identificacion" fluid required />
         fluid
         :placeholder="t('auth.verifyCodePlaceholder')"
         @update:model-value="code = String($event ?? '').replace(/\D/g, '').slice(0, 6)"

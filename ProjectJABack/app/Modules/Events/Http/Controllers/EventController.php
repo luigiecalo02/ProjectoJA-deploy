@@ -35,7 +35,7 @@ final class EventController
 
         $paginator = $this->eventService->list(
             $request->user(),
-            $request->only(['q', 'is_active', 'estado', 'evento_padre_id', 'solo_raiz', 'tipo_evento_id', 'incluir_hijos', 'proximos', 'desde', 'hasta']),
+            $request->only(['q', 'is_active', 'estado', 'estados', 'evento_padre_id', 'solo_raiz', 'tipo_evento_id', 'tipo_slugs', 'incluir_hijos', 'proximos', 'desde', 'hasta', 'fecha', 'audiencia', 'campamentos']),
             (int) $request->integer('per_page', 15),
         );
 
@@ -47,16 +47,19 @@ final class EventController
         $inscritosMap = Event::inscritosCounts($pageIds);
         $participantesMap = Event::participantesCounts($pageIds);
         $asistentesMap = Event::asistentesCounts($pageIds);
+        $clubesMap = Event::clubesInscritosCounts($pageIds);
 
-        $paginator->getCollection()->transform(function (Event $event) use ($enrolledMap, $inscritosMap, $participantesMap, $asistentesMap, $request) {
+        $paginator->getCollection()->transform(function (Event $event) use ($enrolledMap, $inscritosMap, $participantesMap, $asistentesMap, $clubesMap, $request) {
             $eventId = (int) $event->id;
             $event->setAttribute('inscritos_count', $inscritosMap[$eventId] ?? 0);
             $event->setAttribute('participantes_count', $participantesMap[$eventId] ?? 0);
             $event->setAttribute('asistentes_count', $asistentesMap[$eventId] ?? 0);
             $payload = $this->payload($event, $request->user());
             $payload['inscrito'] = (bool) ($enrolledMap[$event->id] ?? false);
+            $payload = $this->listEnricher->enrich($request->user(), $event, $payload);
+            $payload['clubes_inscritos_count'] = (int) ($clubesMap[$eventId] ?? 0);
 
-            return $this->listEnricher->enrich($request->user(), $event, $payload);
+            return $payload;
         });
 
         return ApiResponse::fromPaginator($paginator);
