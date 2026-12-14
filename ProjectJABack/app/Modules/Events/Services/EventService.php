@@ -67,7 +67,7 @@ final class EventService
             $filters['estados'] = [Event::ESTADO_PUBLICADO, Event::ESTADO_EN_PROCESO];
             $filters['fecha'] = null;
             $filters['audiencia'] = null;
-            $filters['tipo_slugs'] = ['camporee'];
+            $filters['tipo_slugs'] = [TipoEvento::SLUG_CAMPOREE];
             $filters['tipo_evento_id'] = null;
             $filters['desde'] = null;
             $filters['hasta'] = null;
@@ -238,6 +238,48 @@ final class EventService
 
         return ! $actor->hasPermission('events.view')
             && $actor->hasPermission('campamentos.view');
+    }
+
+    public function isCampamentoAccessible(User $actor, Event $event): bool
+    {
+        $root = $event;
+        for ($guard = 0; $root->evento_padre_id && $guard < 12; $guard++) {
+            $parent = Event::query()->find($root->evento_padre_id);
+            if (! $parent) {
+                return false;
+            }
+            $root = $parent;
+        }
+
+        $root->loadMissing('tipoEvento');
+        if (($root->tipoEvento?->slug ?? '') !== TipoEvento::SLUG_CAMPOREE || ! $root->isLive()) {
+            return false;
+        }
+
+        if (! $root->isVisibleTo($actor)) {
+            return false;
+        }
+
+        return $this->campamentoMatchesMinistry($actor, $root);
+    }
+
+    private function campamentoMatchesMinistry(User $actor, Event $event): bool
+    {
+        $needles = [];
+        foreach ($this->ministriesForActiveOrganization($actor) as $ministry) {
+            $needles = array_merge($needles, $this->audienceNeedles($ministry));
+        }
+        if ($needles === []) {
+            return true;
+        }
+
+        return $event->tiposOrganizacion()
+            ->where(function (Builder $inner) use ($needles) {
+                foreach ($needles as $needle) {
+                    $inner->orWhere('nombre', 'like', '%'.$needle.'%');
+                }
+            })
+            ->exists();
     }
 
     private function applyOrganizationMinistries(Builder $query, User $actor): void

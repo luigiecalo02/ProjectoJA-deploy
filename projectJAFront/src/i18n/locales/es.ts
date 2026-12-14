@@ -871,6 +871,7 @@ export default {
     enrollTypeMinorCompanion: 'Acompañante menor',
     enrollTypeDayVisitor: 'Visitante de pasadía',
     enrollClubRole: 'Cargo en el club',
+    enrollValueShort: 'Valor',
     enrollBoardDirector: 'Director',
     enrollBoardDeputyDirector: 'Subdirector',
     enrollBoardSecretary: 'Secretario/a',

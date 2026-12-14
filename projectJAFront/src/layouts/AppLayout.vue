@@ -16,6 +16,7 @@ import { useFieldModeStore } from '@/stores/fieldMode'
 import FieldModeBanner from '@/components/fieldMode/FieldModeBanner.vue'
 import { brandConfig } from '@/config/brand'
 import { pagesService } from '@/services/pagesService'
+import { eventListLocation } from '@/modules/events/eventListRoute'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -37,7 +38,14 @@ let mobileMedia: MediaQueryList | null = null
 
 const chromeTitle = computed(() => chrome.title || (route.meta.titleKey ? t(route.meta.titleKey) : ''))
 const chromeSubtitle = computed(() => chrome.subtitle)
-const chromeBackTo = computed(() => chrome.backTo ?? route.meta.backTo ?? null)
+const chromeBackTo = computed(() => {
+  if (chrome.backTo) return chrome.backTo
+  const name = String(route.name ?? '')
+  if (name === 'events.participate' || name === 'events.enroll') {
+    return eventListLocation(route.query.from)
+  }
+  return route.meta.backTo ?? null
+})
 const chromeActions = computed(() => chrome.actions)
 const hasChrome = computed(() => Boolean(chromeTitle.value || chromeBackTo.value || chromeActions.value.length))
 const showMobileChromeTitle = computed(() => Boolean(chromeTitle.value) && isMobileChrome.value)
@@ -152,6 +160,32 @@ const navItems = computed(() => {
   ]
   return items.filter((item) => item.show)
 })
+
+const mobileTabs = computed(() => {
+  const byName = (name: string) => navItems.value.find((item) => item.to.name === name)
+  const tabs: Array<{ key: string; label: string; icon: string; to?: { name: string } }> = [
+    { key: 'inicio', label: t('nav.dashboard'), icon: 'pi pi-home' },
+  ]
+  for (const name of ['mi-club', 'campamentos', 'personas'] as const) {
+    const item = byName(name)
+    if (!item) continue
+    tabs.push({ key: name, label: item.label, icon: item.icon, to: item.to })
+  }
+  return tabs
+})
+
+function isMobileTabActive(tab: { key: string; to?: { name: string } }): boolean {
+  if (!tab.to) return drawerOpen.value || route.name === 'dashboard'
+  return isActive(tab.key)
+}
+
+function onMobileTab(tab: { to?: { name: string } }): void {
+  if (!tab.to) {
+    drawerOpen.value = !drawerOpen.value
+    return
+  }
+  navigate(tab.to)
+}
 
 function isActive(name: string): boolean {
   const routeName = String(route.name ?? '')
@@ -336,14 +370,6 @@ onBeforeUnmount(() => {
         <header class="app-topbar">
           <div class="app-topbar__left">
             <Button
-              class="mobile-only"
-              text
-              rounded
-              icon="pi pi-bars"
-              :aria-label="t('nav.menu')"
-              @click="drawerOpen = true"
-            />
-            <Button
               v-if="chromeBackTo && isMobileChrome"
               class="page-chrome__back"
               text
@@ -459,6 +485,20 @@ onBeforeUnmount(() => {
         <RouterView />
       </main>
     </div>
+
+    <nav class="mobile-tabbar" :aria-label="t('nav.menu')">
+      <button
+        v-for="tab in mobileTabs"
+        :key="tab.key"
+        type="button"
+        class="mobile-tabbar__item"
+        :class="{ 'is-active': isMobileTabActive(tab) }"
+        @click="onMobileTab(tab)"
+      >
+        <i :class="tab.icon" aria-hidden="true" />
+        <span>{{ tab.label }}</span>
+      </button>
+    </nav>
 
     <Drawer v-model:visible="drawerOpen" position="left" class="mobile-drawer">
       <template #header>
@@ -988,7 +1028,75 @@ html.dark .p-drawer.mobile-drawer .p-drawer-footer {
   color: var(--pj-text-muted);
 }
 
+.mobile-tabbar {
+  display: none;
+}
+
 @media (max-width: 899px) {
+  .mobile-tabbar {
+    position: fixed;
+    z-index: 30;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: stretch;
+    justify-content: space-around;
+    min-height: calc(3.35rem + env(safe-area-inset-bottom, 0px));
+    padding: 0.35rem 0.4rem env(safe-area-inset-bottom, 0px);
+    background: rgba(255, 255, 255, 0.86);
+    border-top: 0.5px solid rgba(60, 60, 67, 0.18);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+  }
+
+  .mobile-tabbar__item {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.12rem;
+    min-width: 0;
+    padding: 0.15rem 0.2rem 0.2rem;
+    border: none;
+    background: transparent;
+    color: #8e8e93;
+    font: inherit;
+    font-size: 0.62rem;
+    font-weight: 600;
+    line-height: 1.1;
+    cursor: pointer;
+  }
+
+  .mobile-tabbar__item i {
+    font-size: 1.25rem;
+  }
+
+  .mobile-tabbar__item span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-tabbar__item.is-active {
+    color: #0b2f6b;
+  }
+
+  html.dark .mobile-tabbar {
+    background: rgba(22, 28, 36, 0.9);
+    border-top-color: rgba(255, 255, 255, 0.12);
+  }
+
+  html.dark .mobile-tabbar__item.is-active {
+    color: #8eb7ef;
+  }
+
+  .app-content {
+    padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
   .user-chip {
     padding-right: 0.2rem;
     background: transparent;

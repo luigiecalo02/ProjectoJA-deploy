@@ -13,6 +13,7 @@ use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
 use App\Modules\Organizations\Models\PersonaOrganizacionRol;
 use App\Modules\Organizations\Models\TipoOrganizacion;
+use App\Modules\Users\Models\Permission;
 use App\Modules\Users\Models\Role;
 use Database\Seeders\OrganizacionCatalogSeeder;
 use Database\Seeders\RolePermissionSeeder;
@@ -146,6 +147,61 @@ class EventsApiTest extends TestCase
         );
     }
 
+    public function test_director_without_events_view_can_open_live_camporee(): void
+    {
+        $this->seed(TipoEventoSeeder::class);
+        Sanctum::actingAs($this->admin());
+        $clubOrg = $this->createOrg('Club Aventureros Acceso', null, Organizacion::TIPO_CLUB);
+        Club::query()->create([
+            'organizacion_id' => $clubOrg->id,
+            'nombre' => 'Aventureros Acceso',
+            'tipos' => ['aventureros'],
+            'is_active' => true,
+        ]);
+        $aventureros = TipoOrganizacion::query()->where('nombre', 'like', '%Aventurer%')->firstOrFail();
+        $camporeeTipo = (int) TipoEvento::query()->where('slug', 'camporee')->value('id');
+        $campamentoTipo = (int) TipoEvento::query()->where('slug', 'campamento')->value('id');
+
+        $this->postJson('/api/v1/events', [
+            'name' => 'Camporee director',
+            'starts_at' => now()->addDays(10)->toDateTimeString(),
+            'ends_at' => now()->addDays(12)->toDateTimeString(),
+            'organizacion_id' => $clubOrg->id,
+            'tipo_evento_id' => $camporeeTipo,
+            'visibilidad' => Event::VISIBILIDAD_PUBLICO,
+        ])->assertCreated();
+        $camporee = Event::query()->where('name', 'Camporee director')->firstOrFail();
+        $camporee->update([
+            'estado' => Event::ESTADO_PUBLICADO,
+            'permite_inscripcion_club' => true,
+        ]);
+        $camporee->tiposOrganizacion()->sync([$aventureros->id]);
+
+        $this->postJson('/api/v1/events', [
+            'name' => 'Campamento no camporee',
+            'starts_at' => now()->addDays(10)->toDateTimeString(),
+            'ends_at' => now()->addDays(12)->toDateTimeString(),
+            'organizacion_id' => $clubOrg->id,
+            'tipo_evento_id' => $campamentoTipo,
+            'visibilidad' => Event::VISIBILIDAD_PUBLICO,
+        ])->assertCreated();
+        $other = Event::query()->where('name', 'Campamento no camporee')->firstOrFail();
+        $other->update(['estado' => Event::ESTADO_PUBLICADO]);
+        $other->tiposOrganizacion()->sync([$aventureros->id]);
+
+        $director = $this->clubDirector($clubOrg, 'dir-campamentos@test.local');
+        $eventsViewId = (int) Permission::query()->where('name', 'events.view')->value('id');
+        Role::query()->findOrFail($director->active_rol_id)->permissions()->detach($eventsViewId);
+        $director->clearPermissionCache();
+
+        Sanctum::actingAs($director->fresh());
+        $this->assertFalse($director->fresh()->hasPermission('events.view'));
+        $this->assertTrue($director->fresh()->hasPermission('campamentos.view'));
+        $this->getJson('/api/v1/events/'.$camporee->id)->assertOk();
+        $this->getJson('/api/v1/events/'.$camporee->id.'/participation')->assertOk();
+        $this->getJson('/api/v1/events/'.$other->id)->assertForbidden();
+    }
+
     private function admin(): User
     {
         $user = User::factory()->create(['email' => 'events-admin@test.local']);
@@ -153,6 +209,40 @@ class EventsApiTest extends TestCase
         $user->clearPermissionCache();
 
         return $user;
+    }
+
+    private function clubDirector(Organizacion $org, string $email): User
+    {
+        $persona = Persona::query()->create([
+            'tipo_identificacion' => 'CC',
+            'identificacion' => 'ID'.random_int(100000, 999999).uniqid(),
+            'nombre1' => 'Director',
+            'apellido1' => 'Campamentos',
+            'correo' => $email,
+        ]);
+        $membership = PersonaOrganizacion::query()->create([
+            'persona_id' => $persona->id,
+            'organizacion_id' => $org->id,
+            'fecha_inicio' => now()->toDateString(),
+            'estado' => true,
+        ]);
+        $roleId = (int) Role::query()->where('name', 'director')->value('id');
+        PersonaOrganizacionRol::query()->create([
+            'persona_organizacion_id' => $membership->id,
+            'rol_id' => $roleId,
+        ]);
+
+        $user = User::factory()->create([
+            'email' => $email,
+            'persona_id' => $persona->id,
+        ]);
+        $user->forceFill([
+            'active_organizacion_id' => $org->id,
+            'active_rol_id' => $roleId,
+        ])->save();
+        $user->clearPermissionCache();
+
+        return $user->fresh();
     }
 
     private function createOrg(string $nombre, ?int $padreId = null, int $tipoId = Organizacion::TIPO_UNION): Organizacion

@@ -177,6 +177,15 @@ const rangeLabel = computed(() => {
   return t('events.showingRange', { from, to, total })
 })
 
+const pageCount = computed(() => {
+  if (pagination.value?.last_page != null) return pagination.value.last_page
+  const total = events.value.length
+  if (!total) return 1
+  return Math.ceil(total / filters.per_page)
+})
+
+const showPaginator = computed(() => pageCount.value > 2)
+
 const isClubDirectorContext = computed(() => {
   const ctx = auth.contexto
   if (!ctx?.organizacion_id) return false
@@ -226,10 +235,13 @@ function canAccessAlojamiento(event: ClubEvent): boolean {
 }
 
 function goEnroll(event: ClubEvent): void {
+  const query: Record<string, string> = {}
+  if (isCampamentos.value) query.from = 'campamentos'
+  if (event.inscripcion_id) query.inscripcion_id = String(event.inscripcion_id)
   router.push({
     name: 'events.enroll',
     params: { id: event.id },
-    query: event.inscripcion_id ? { inscripcion_id: String(event.inscripcion_id) } : undefined,
+    query: Object.keys(query).length ? query : undefined,
   })
 }
 
@@ -299,10 +311,13 @@ function goJudge(event: ClubEvent, subeventoId?: number): void {
 }
 
 function goParticipate(event: ClubEvent, subeventoId?: number): void {
+  const query: Record<string, string> = {}
+  if (isCampamentos.value) query.from = 'campamentos'
+  if (subeventoId) query.evento_id = String(subeventoId)
   router.push({
     name: 'events.participate',
     params: { id: event.id },
-    query: subeventoId ? { evento_id: String(subeventoId) } : undefined,
+    query: Object.keys(query).length ? query : undefined,
   })
 }
 
@@ -347,6 +362,18 @@ function enrollmentLabel(event: ClubEvent): string {
 
 function audienceSummary(event: ClubEvent): string {
   return audienceBadges(event).map((badge) => badge.label).join(', ')
+}
+
+function campamentoAudienceTone(event: ClubEvent): string {
+  const tipos = event.tipos_organizacion ?? []
+  if (!tipos.length) return 'is-libre'
+  const keys = new Set(tipos.map((tipo) => audienceKeyFromTipo(tipo.id, tipo.nombre)))
+  if (keys.size !== 1) return 'is-libre'
+  const key = [...keys][0]
+  if (key === 'conquistadores') return 'is-conquistadores'
+  if (key === 'aventureros') return 'is-aventureros'
+  if (key === 'guias_mayores') return 'is-guias'
+  return 'is-libre'
 }
 
 function formatDateRange(startsAt: string, endsAt: string): string {
@@ -1032,6 +1059,7 @@ async function loadTiposEvento(): Promise<void> {
           :status-label="estadoMeta(event).label"
           :status-css="estadoMeta(event).css"
           :tipo-label="audienceSummary(event)"
+          :tipo-tone="campamentoAudienceTone(event)"
           :place-label="event.lugar || t('events.wizard.previewPlace')"
           :clubs-count="String(event.clubes_inscritos_count ?? 0)"
           :inscription-label="enrollmentLabel(event)"
@@ -1342,6 +1370,7 @@ async function loadTiposEvento(): Promise<void> {
     <div v-if="!(loading && !events.length) && !usingOfflinePack" class="events-footer">
       <p class="pj-muted">{{ rangeLabel }}</p>
       <Paginator
+        v-if="showPaginator"
         :rows="filters.per_page"
         :total-records="pagination?.total ?? events.length"
         :first="((pagination?.current_page ?? 1) - 1) * (pagination?.per_page ?? filters.per_page)"

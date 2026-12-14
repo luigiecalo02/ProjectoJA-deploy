@@ -14,6 +14,7 @@ import EventMaterialsViewer from '@/components/events/EventMaterialsViewer.vue'
 import EventActivityRosterTab from '@/components/events/EventActivityRosterTab.vue'
 import MediaGalleryUpload from '@/components/media/MediaGalleryUpload.vue'
 import MediaDocumentsUpload from '@/components/media/MediaDocumentsUpload.vue'
+import { eventListLocation } from '@/modules/events/eventListRoute'
 import { eventsService } from '@/services/eventsService'
 import { getApiErrorMessage } from '@/services/api'
 import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
@@ -726,7 +727,7 @@ async function load(keepSelection = false): Promise<void> {
       detail: getApiErrorMessage(error),
       life: 4000,
     })
-    router.push({ name: 'events' })
+    router.push(eventListLocation(route.query.from))
   } finally {
     loading.value = false
   }

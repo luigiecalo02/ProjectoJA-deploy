@@ -21,6 +21,7 @@ import {
   formatFileSize,
   type MediaDocumentItem,
 } from '@/modules/media/types'
+import { eventListLocation } from '@/modules/events/eventListRoute'
 import { eventsService } from '@/services/eventsService'
 import { personasService } from '@/services/clubsService'
 import { getApiErrorMessage, resolveFileUrl } from '@/services/api'
@@ -219,12 +220,21 @@ const descuentoOptions = computed(() => [
 ])
 
 const boardRoleOptions = computed(() => [
-  { label: t('events.enrollTypeMember'), value: null },
-  { label: t('events.enrollBoardDirector'), value: 'director' },
-  { label: t('events.enrollBoardDeputyDirector'), value: 'subdirector' },
-  { label: t('events.enrollBoardSecretary'), value: 'secretario' },
-  { label: t('events.enrollBoardTreasurer'), value: 'tesorero' },
+  { label: t('events.enrollTypeMember'), value: null as BoardRole | null },
+  { label: t('events.enrollBoardDirector'), value: 'director' as BoardRole | null },
+  { label: t('events.enrollBoardDeputyDirector'), value: 'subdirector' as BoardRole | null },
+  { label: t('events.enrollBoardSecretary'), value: 'secretario' as BoardRole | null },
+  { label: t('events.enrollBoardTreasurer'), value: 'tesorero' as BoardRole | null },
 ])
+
+function boardRoleLabel(role: BoardRole | null): string {
+  return boardRoleOptions.value.find((option) => option.value === role)?.label ?? t('events.enrollTypeMember')
+}
+
+function memberInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase() || '?'
+}
 
 const identificationTypeOptions = ['CC', 'TI', 'CE', 'PASAPORTE', 'RC']
 const sexOptions = computed(() => [
@@ -335,6 +345,14 @@ function participantTypeLabel(type: ParticipantType): string {
 }
 
 function onMemberRoleChange(participant: ParticipantDraft): void {
+  if (participant.cargoDirectiva) {
+    for (const other of members.value) {
+      if (other.ref === participant.ref || other.cargoDirectiva !== participant.cargoDirectiva) continue
+      other.cargoDirectiva = null
+      other.tipo = 'miembro'
+      other.descuentoCodigo = null
+    }
+  }
   participant.tipo = participant.cargoDirectiva ? 'directiva' : 'miembro'
   if (!participant.cargoDirectiva) {
     participant.descuentoCodigo = null
@@ -1081,7 +1099,7 @@ async function loadData(): Promise<void> {
       detail: getApiErrorMessage(error),
       life: 4000,
     })
-    await router.push({ name: 'events' })
+    await router.push(eventListLocation(route.query.from))
   } finally {
     loading.value = false
   }
@@ -1128,11 +1146,11 @@ function goBack(): void {
     return
   }
   if (currentStep.value === 'pago' && inscripcion.value) {
-    router.push({ name: 'events' })
+    router.push(eventListLocation(route.query.from))
     return
   }
   if (stepIndex.value <= 0) {
-    router.push({ name: 'events' })
+    router.push(eventListLocation(route.query.from))
     return
   }
   currentStep.value = steps.value[stepIndex.value - 1].key
@@ -1328,7 +1346,7 @@ onMounted(() => void loadData())
 </script>
 
 <template>
-  <section class="pj-page enroll-page">
+  <section class="pj-page enroll-page" :class="{ 'enroll-page--dock': isMobile && currentStep === 'participantes' }">
     <header class="enroll-header">
       <nav class="enroll-stepper">
         <button
@@ -1372,15 +1390,88 @@ onMounted(() => void loadData())
                   <p>{{ t('events.enrollParticipantsLead') }}</p>
                 </div>
               </div>
-              <Button
-                icon="pi pi-user-plus"
-                outlined
-                :label="t('events.enrollInscribeToClub')"
-                @click="openClubMemberSheet"
-              />
+              <div v-if="!isMobile" class="section-head__actions">
+                <Button
+                  icon="pi pi-user-plus"
+                  :label="t('events.enrollInscribeToClub')"
+                  @click="openClubMemberSheet"
+                />
+                <Button
+                  icon="pi pi-user-plus"
+                  outlined
+                  :label="t('events.enrollCompanions')"
+                  @click="openCompanionDialog('acompanante')"
+                />
+                <Button
+                  icon="pi pi-ticket"
+                  outlined
+                  :label="t('events.enrollDayPasses')"
+                  @click="openCompanionDialog('pasadia')"
+                />
+              </div>
             </div>
 
-            <div class="table-scroll">
+            <div v-if="isMobile" class="member-cards">
+              <article
+                v-for="(member, index) in members"
+                :key="member.ref"
+                class="member-card"
+              >
+                <div class="member-card__row">
+                  <strong class="member-card__name">{{ member.nombre }}</strong>
+                  <button
+                    type="button"
+                    class="member-switch"
+                    :class="{ 'is-on': member.seleccionado }"
+                    :aria-pressed="member.seleccionado"
+                    :aria-label="member.nombre"
+                    @click="member.seleccionado = !member.seleccionado"
+                  />
+                  <span class="member-card__avatar" :data-tone="index % 4">{{ memberInitials(member.nombre) }}</span>
+                  <div class="member-card__body">
+                    <div class="member-card__meta">
+                      <small>{{ boardRoleLabel(member.cargoDirectiva) }}</small>
+                      <span class="status" :class="insuranceStatus(member).className">
+                        <i class="pi pi-shield" />
+                        {{ insuranceStatus(member).label }}
+                      </span>
+                      <small>{{ money(insurancePrice(member)) }}</small>
+                      <span class="member-card__price">{{ t('events.enrollValueShort') }} {{ member.seleccionado ? money(enrollmentPrice(member)) : money(0) }}</span>
+                    </div>
+                  </div>
+                  <Select
+                    v-model="member.descuentoCodigo"
+                    :options="descuentoOptions"
+                    option-label="label"
+                    option-value="value"
+                    class="discount-select"
+                  />
+                </div>
+                <div v-if="tableOffers.length" class="member-card__services">
+                  <div v-for="offer in tableOffers" :key="offer.id" class="member-card__service">
+                    <template v-if="offer.id && canUseOffer(member, offer)">
+                      <label class="service-toggle">
+                        <Checkbox v-model="serviceDraft(member.ref, offer.id).enabled" binary :disabled="!member.seleccionado" />
+                        <span>{{ offer.producto?.nombre }}</span>
+                      </label>
+                      <InputNumber
+                        v-if="serviceDraft(member.ref, offer.id).enabled"
+                        v-model="serviceDraft(member.ref, offer.id).cantidad"
+                        :min="1"
+                        :suffix="serviceQuantitySuffix(offer)"
+                        show-buttons
+                        button-layout="horizontal"
+                        :disabled="!member.seleccionado"
+                        class="days-input"
+                      />
+                      <small>{{ money(serviceTotal(member, offer)) }}</small>
+                    </template>
+                  </div>
+                </div>
+              </article>
+            </div>
+
+            <div v-else class="table-scroll">
               <table class="enroll-table">
                 <thead>
                   <tr>
@@ -1404,17 +1495,7 @@ onMounted(() => void loadData())
                         </div>
                       </div>
                     </td>
-                    <td>
-                      <Select
-                        v-model="member.cargoDirectiva"
-                        :options="boardRoleOptions"
-                        option-label="label"
-                        option-value="value"
-                        :disabled="!member.seleccionado"
-                        class="board-role-select"
-                        @change="onMemberRoleChange(member)"
-                      />
-                    </td>
+                    <td>{{ boardRoleLabel(member.cargoDirectiva) }}</td>
                     <td>
                       <span
                         class="status"
@@ -1559,19 +1640,6 @@ onMounted(() => void loadData())
 
         <aside class="summary-card">
           <h2>{{ t('events.enrollSummary') }}</h2>
-          <div class="summary-actions">
-            <Button
-              icon="pi pi-user-plus"
-              outlined
-              :label="t('events.enrollCompanions')"
-              @click="openCompanionDialog('acompanante')"
-            />
-            <Button
-              icon="pi pi-ticket"
-              :label="t('events.enrollDayPasses')"
-              @click="openCompanionDialog('pasadia')"
-            />
-          </div>
           <div class="summary-counts">
             <div><strong>{{ members.filter((member) => member.seleccionado).length }}</strong><span>{{ t('events.enrollMembers') }}</span></div>
             <div><strong>{{ companionGuests.length }}</strong><span>{{ t('events.enrollCompanions') }}</span></div>
@@ -1997,7 +2065,7 @@ onMounted(() => void loadData())
           :loading="saving"
           @click="submitEnroll"
         />
-        <Button v-else :label="t('events.enrollWizardFinish')" icon="pi pi-check" @click="router.push({ name: 'events' })" />
+        <Button v-else :label="t('events.enrollWizardFinish')" icon="pi pi-check" @click="router.push(eventListLocation(route.query.from))" />
       </footer>
     </template>
 
@@ -2088,6 +2156,30 @@ onMounted(() => void loadData())
         <Button :label="t('events.servicesAdd')" icon="pi pi-plus" :loading="savingCompanion" @click="addCompanion" />
       </template>
     </Dialog>
+
+    <div v-if="isMobile && currentStep === 'participantes'" class="enroll-dock">
+      <Button
+        class="inscribe-club-btn"
+        icon="pi pi-user-plus"
+        :label="t('events.enrollInscribeToClub')"
+        fluid
+        @click="openClubMemberSheet"
+      />
+      <div class="enroll-dock__row">
+        <Button
+          icon="pi pi-user-plus"
+          outlined
+          :label="t('events.enrollCompanions')"
+          @click="openCompanionDialog('acompanante')"
+        />
+        <Button
+          icon="pi pi-ticket"
+          outlined
+          :label="t('events.enrollDayPasses')"
+          @click="openCompanionDialog('pasadia')"
+        />
+      </div>
+    </div>
 
     <AppStackDrawer
       v-model:visible="clubMemberSheet"
@@ -2184,7 +2276,8 @@ onMounted(() => void loadData())
 .enroll-layout { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; gap: 1rem; align-items: start; }
 .enroll-main { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
 .enroll-card, .summary-card { background: var(--pj-bg-elevated); border: 1px solid var(--pj-border); border-radius: 12px; padding: 1rem; min-width: 0; max-width: 100%; }
-.section-head { display: flex; justify-content: space-between; gap: .75rem; align-items: start; margin-bottom: .75rem; }
+.section-head { display: flex; justify-content: space-between; gap: .75rem; align-items: center; margin-bottom: .75rem; }
+.section-head__actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: flex-end; }
 .section-head__title { display: flex; align-items: center; gap: .65rem; min-width: 0; }
 .section-head h2, .section-head p { margin: 0; }
 .section-head p { color: var(--pj-text-muted); margin-top: .2rem; }
@@ -2197,6 +2290,91 @@ onMounted(() => void loadData())
   background: var(--pj-bg);
 }
 .summary-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
+.member-cards { display: flex; flex-direction: column; }
+.member-card {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  padding: .4rem 0;
+  border-bottom: 1px solid var(--pj-border);
+}
+.member-card:last-child { border-bottom: 0; padding-bottom: 0; }
+.member-card__row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) minmax(7.2rem, 8.2rem);
+  grid-template-rows: auto auto;
+  gap: .15rem .45rem;
+  align-items: center;
+}
+.member-switch,
+.member-card__avatar { grid-row: 1 / span 2; align-self: center; }
+.member-switch {
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 2px solid #0b2f6b;
+  border-radius: 50%;
+  background: #fff;
+  opacity: 1;
+  cursor: pointer;
+}
+.member-switch.is-on {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+  box-shadow: 0 0 0 4px rgba(29, 78, 216, 0.22);
+}
+.enroll-page--dock { padding-bottom: 8.75rem; }
+.enroll-dock {
+  position: fixed;
+  z-index: 28;
+  left: 0.65rem;
+  right: 0.65rem;
+  bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.65rem;
+  border: 1px solid rgba(11, 47, 107, 0.08);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 10px 28px rgba(7, 30, 72, 0.16);
+}
+.enroll-dock__row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.45rem; }
+.enroll-dock__row :deep(.p-button) { width: 100%; }
+.member-card__avatar {
+  display: grid;
+  place-items: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  border-radius: 50%;
+  background: #e7f0ff;
+  color: #1d4ed8;
+  font-size: .62rem;
+  font-weight: 800;
+}
+.member-card__avatar[data-tone="1"] { background: #f3e8ff; color: #7c3aed; }
+.member-card__avatar[data-tone="2"] { background: #e7f8ef; color: #15803d; }
+.member-card__avatar[data-tone="3"] { background: #fff4cc; color: #a16207; }
+.member-card__body { grid-column: 3; grid-row: 2; display: flex; flex-direction: column; gap: .12rem; min-width: 0; }
+.member-card__name {
+  grid-column: 3 / -1;
+  grid-row: 1;
+  color: #071e48;
+  font-size: .92rem;
+  line-height: 1.25;
+  white-space: normal;
+  overflow: visible;
+}
+.member-card .discount-select { grid-column: 4; grid-row: 2; }
+.member-card__meta { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .4rem; color: #5b6b82; font-size: .68rem; }
+.member-card__meta .status { display: inline-flex; align-items: center; gap: .15rem; font-size: .64rem; }
+.member-card__price { color: #071e48; font-weight: 700; }
+.member-card .discount-select { width: 100%; min-width: 0; }
+.member-card .discount-select :deep(.p-select-label) { font-size: .72rem; }
+.member-card :deep(.p-select-label),
+.member-card :deep(.p-select-placeholder) { color: var(--p-form-field-color, #071e48); }
+.member-card__services { display: grid; gap: .4rem; }
+.member-card__service { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.inscribe-club-btn { min-height: 3.25rem; font-size: 1.08rem; font-weight: 800; }
 .table-scroll { overflow-x: auto; }
 .enroll-table { width: 100%; border-collapse: collapse; min-width: 860px; font-size: .82rem; }
 .enroll-table--day-pass { min-width: 36rem; }
@@ -2363,6 +2541,36 @@ onMounted(() => void loadData())
   .section-head { flex-direction: column; align-items: stretch; }
   .summary-actions { flex-direction: column; }
   .summary-actions :deep(.p-button) { width: 100%; }
+}
+@media (max-width: 900px) {
+  .summary-card { display: flex; flex-direction: column; }
+  .summary-card > h2 { order: 0; }
+  .summary-counts { order: 1; }
+  .summary-card > dl { order: 2; }
+  .summary-card > .grand-total { order: 3; }
+  .inscribe-club-btn { order: 4; width: 100%; margin: .15rem 0 .15rem; }
+  .summary-actions { order: 5; display: grid; grid-template-columns: 1fr 1fr; }
+  .enroll-draft-hint { order: 6; }
+  .summary-card > .p-button:not(.inscribe-club-btn) { order: 7; }
+  .summary-counts div:nth-child(1) { background: #e7f0ff; }
+  .summary-counts div:nth-child(1) strong { color: #1d4ed8; }
+  .summary-counts div:nth-child(2) { background: #e7f8ef; }
+  .summary-counts div:nth-child(2) strong { color: #15803d; }
+  .summary-counts div:nth-child(3) { background: #f3e8ff; }
+  .summary-counts div:nth-child(3) strong { color: #7c3aed; }
+  .summary-card .grand-total {
+    background: #eef3fb;
+    border-radius: 14px;
+    padding: .7rem .7rem .7rem .9rem;
+  }
+  .summary-card .grand-total span { color: #071e48; font-weight: 700; }
+  .summary-card .grand-total strong {
+    background: #0b2f6b;
+    color: #fff;
+    border-radius: 12px;
+    padding: .55rem .85rem;
+    font-size: 1.05rem;
+  }
 }
 @media (max-width: 720px) {
   .summary-table-wrap {

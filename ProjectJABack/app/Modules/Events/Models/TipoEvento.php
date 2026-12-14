@@ -13,6 +13,8 @@ class TipoEvento extends Model
 
     public const SLUG_CAMPAMENTO = 'campamento';
 
+    public const SLUG_CAMPOREE = 'camporee';
+
     public const SLUG_ESPECIALIDAD = 'especialidad';
 
     public const SLUG_ESPECIALIDAD_LEGACY = 'clase';

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, toRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { pad2, useEventCountdown } from '@/composables/useEventCountdown'
 
@@ -12,6 +12,7 @@ const props = defineProps<{
   statusLabel: string
   statusCss?: string
   tipoLabel: string
+  tipoTone?: string
   placeLabel: string
   clubsCount: string
   inscriptionLabel: string
@@ -25,6 +26,47 @@ const props = defineProps<{
 
 const clipId = `campamento-banner-clip-${++clipSequence}`
 const mediaClip = `url(#${clipId})`
+const mediaRef = ref<HTMLElement | null>(null)
+const logoRef = ref<HTMLElement | null>(null)
+const cardRef = ref<HTMLElement | null>(null)
+const wavePath = ref(
+  'M0,0 H1 V0.9 C0.78,0.98 0.55,0.98 0.22,0.82 C0.12,0.82 0.05,0.82 0,0.82 Z',
+)
+
+let waveObserver: ResizeObserver | undefined
+
+function waveCoordinate(value: number): string {
+  return value.toFixed(4)
+}
+
+function updateWave(): void {
+  const media = mediaRef.value
+  const logo = logoRef.value
+  const card = cardRef.value
+  if (!media || !logo || !card) return
+
+  const logoCenter = logo.offsetTop + logo.offsetHeight / 2
+  const dip = Math.max(32, logo.offsetHeight * 0.48)
+  media.style.height = `${Math.max(logoCenter + dip, 168)}px`
+
+  const height = media.offsetHeight
+  const width = media.offsetWidth
+  if (height <= 0 || width <= 0) return
+
+  const yLogo = Math.min(0.9, Math.max(0.42, logoCenter / height))
+  const yValley = Math.min(0.985, yLogo + dip / height)
+  const yRight = yLogo + (yValley - yLogo) * 0.5
+  const xLogo = (logo.offsetLeft + logo.offsetWidth / 2) / width
+  const xAfterLogo = Math.min(0.62, (logo.offsetLeft + logo.offsetWidth) / width + 0.03)
+  const overflow = Math.max(0, logo.offsetTop + logo.offsetHeight - height)
+  card.style.setProperty('--campamento-logo-gap', `${overflow + 14}px`)
+
+  wavePath.value = [
+    `M0,0 H1 V${waveCoordinate(yRight)}`,
+    `C0.82,${waveCoordinate(yValley)} 0.64,${waveCoordinate(yValley)} ${waveCoordinate(xAfterLogo)},${waveCoordinate(yLogo)}`,
+    `C${waveCoordinate(xLogo)},${waveCoordinate(yLogo)} ${waveCoordinate(xLogo * 0.35)},${waveCoordinate(yLogo)} 0,${waveCoordinate(yLogo)} Z`,
+  ].join(' ')
+}
 
 defineEmits<{
   enroll: []
@@ -59,24 +101,34 @@ const phase = computed(() => {
   if (current.running) return { label: t('events.countdownRunning'), css: 'is-running' }
   return { label: t('campamentos.upcoming'), css: 'is-upcoming' }
 })
+
+onMounted(() => {
+  void nextTick(updateWave)
+  if (typeof ResizeObserver === 'undefined') return
+  waveObserver = new ResizeObserver(() => updateWave())
+  if (cardRef.value) waveObserver.observe(cardRef.value)
+  if (logoRef.value) waveObserver.observe(logoRef.value)
+})
+
+watch(() => props.logoUrl, () => {
+  void nextTick(updateWave)
+})
+
+onBeforeUnmount(() => {
+  waveObserver?.disconnect()
+})
 </script>
 
 <template>
-  <article class="campamento-card">
+  <article ref="cardRef" class="campamento-card">
     <svg class="campamento-card__clip-defs" aria-hidden="true" focusable="false">
       <defs>
         <clipPath :id="clipId" clipPathUnits="objectBoundingBox">
-          <path
-            d="M0,0 H1 V0.84
-               C0.92,0.96 0.84,0.72 0.75,0.84
-               C0.66,0.96 0.58,0.72 0.50,0.84
-               C0.42,0.96 0.34,0.72 0.25,0.84
-               C0.16,0.96 0.08,0.72 0,0.84 Z"
-          />
+          <path :d="wavePath" />
         </clipPath>
       </defs>
     </svg>
-    <div class="campamento-card__media" :style="{ clipPath: mediaClip, WebkitClipPath: mediaClip }">
+    <div ref="mediaRef" class="campamento-card__media" :style="{ clipPath: mediaClip, WebkitClipPath: mediaClip }">
       <img v-if="bannerUrl" :src="bannerUrl" :alt="name" />
       <div v-else class="campamento-card__placeholder">
         <i class="pi pi-image" />
@@ -93,17 +145,16 @@ const phase = computed(() => {
         <slot name="menu" />
       </div>
     </div>
-    <img v-if="logoUrl" class="campamento-card__logo" :src="logoUrl" :alt="name" />
-    <div v-else class="campamento-card__logo campamento-card__logo--empty" aria-hidden="true">
-      <i class="pi pi-shield" />
+    <div ref="logoRef" class="campamento-card__logo-wrap">
+      <img v-if="logoUrl" class="campamento-card__logo" :src="logoUrl" :alt="name" />
+      <div v-else class="campamento-card__logo campamento-card__logo--empty" aria-hidden="true">
+        <i class="pi pi-shield" />
+      </div>
+      <span class="campamento-card__tipo" :class="tipoTone">{{ tipoLabel }}</span>
     </div>
 
     <div class="campamento-card__body">
       <h3>{{ name }}</h3>
-      <span class="campamento-card__tipo">
-        <i class="pi pi-users" />
-        {{ tipoLabel }}
-      </span>
       <div class="campamento-card__facts">
         <span>
           <i class="pi pi-calendar" />
@@ -316,14 +367,18 @@ const phase = computed(() => {
   font-size: 0.95rem;
 }
 
-.campamento-card__logo {
+.campamento-card__logo-wrap {
   position: absolute;
   z-index: 2;
   top: 11rem;
   left: 1.15rem;
   width: 5.35rem;
   height: 5.35rem;
-  max-width: 5.35rem;
+}
+
+.campamento-card__logo {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
   border-radius: 18px;
   border: 4px solid #fff;
@@ -344,7 +399,7 @@ const phase = computed(() => {
   display: flex;
   flex-direction: column;
   gap: 0.7rem;
-  padding: 2.85rem 1.2rem 1.15rem;
+  padding: var(--campamento-logo-gap, 2.85rem) 1.2rem 1.15rem;
   background: #fff;
 }
 
@@ -359,17 +414,38 @@ const phase = computed(() => {
 }
 
 .campamento-card__tipo {
-  position: relative;
-  align-self: flex-start;
+  position: absolute;
+  z-index: 3;
+  left: calc(100% + 4px);
+  bottom: 0.15rem;
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.28rem 0.75rem;
+  gap: 0.3rem;
+  max-width: 11rem;
+  padding: 0.22rem 0.6rem;
   border-radius: 999px;
   background: #e7f0ff;
   color: #1d4ed8;
-  font-size: 0.84rem;
+  font-size: 0.72rem;
   font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+
+.campamento-card__tipo.is-conquistadores {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.campamento-card__tipo.is-guias {
+  background: #fff4cc;
+  color: #a16207;
+}
+
+.campamento-card__tipo.is-libre {
+  background: #eef2f7;
+  color: #475569;
 }
 
 .campamento-card__facts {

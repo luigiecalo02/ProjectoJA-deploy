@@ -4,12 +4,16 @@ namespace App\Modules\Events\Policies;
 
 use App\Models\User;
 use App\Modules\Events\Models\Event;
+use App\Modules\Events\Services\EventService;
 use App\Modules\Organizations\Services\OrganizationAccessService;
 use Illuminate\Support\Collection;
 
 final class EventPolicy
 {
-    public function __construct(private readonly OrganizationAccessService $orgAccess) {}
+    public function __construct(
+        private readonly OrganizationAccessService $orgAccess,
+        private readonly EventService $events,
+    ) {}
 
     public function viewAny(User $actor): bool
     {
@@ -28,7 +32,8 @@ final class EventPolicy
         }
 
         if (! $actor->hasPermission('events.view')) {
-            return false;
+            return $actor->hasPermission('campamentos.view')
+                && $this->events->isCampamentoAccessible($actor, $event);
         }
 
         if ($this->orgAccess->bypassesOrganizationScope($actor)) {

@@ -216,13 +216,21 @@ const routes: RouteRecordRaw[] = [
         path: 'events/:id/participate',
         name: 'events.participate',
         component: () => import('@/pages/events/EventParticipationPage.vue'),
-        meta: { permission: 'events.view', titleKey: 'events.participate', backTo: { name: 'events' } },
+        meta: {
+          permissionsAny: ['events.view', 'campamentos.view'],
+          titleKey: 'events.participate',
+          backTo: { name: 'events' },
+        },
       },
       {
         path: 'events/:id/enroll',
         name: 'events.enroll',
         component: () => import('@/pages/events/EventEnrollV2Page.vue'),
-        meta: { permission: 'events.view', titleKey: 'events.enroll', backTo: { name: 'events' } },
+        meta: {
+          permissionsAny: ['events.view', 'campamentos.view'],
+          titleKey: 'events.enroll',
+          backTo: { name: 'events' },
+        },
       },
       {
         path: 'events/:id/inscripciones-revision',
