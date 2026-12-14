@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
@@ -227,23 +227,6 @@ async function completeRegistration(): Promise<void> {
       :loading="loading"
       class="login-form__submit"
     />
-    <div class="login-alt-actions">
-      <Button
-        v-if="clubFormEnabled"
-        type="button"
-        outlined
-        icon="pi pi-flag"
-        :label="t('auth.registerClub')"
-        @click="router.push({ name: 'club.inscripcion' })"
-      />
-      <Button
-        type="button"
-        outlined
-        icon="pi pi-calendar"
-        :label="t('auth.publicEvents')"
-        @click="router.push({ name: 'eventos.publicos' })"
-      />
-    </div>
   </form>
 
   <form
@@ -466,6 +449,24 @@ async function completeRegistration(): Promise<void> {
   justify-content: space-between;
   gap: 0.75rem;
   font-size: 0.85rem;
+}
+
+.remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: #475569;
+  cursor: pointer;
+}
+
+.forgot {
+  color: var(--pj-navy);
+  opacity: 0.85;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
 }
 
 .login-form__submit {
