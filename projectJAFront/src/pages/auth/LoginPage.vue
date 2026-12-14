@@ -218,9 +218,16 @@ async function completeRegistration(): Promise<void> {
       </label>
       <button type="button" class="forgot" @click="router.push({ name: 'auth.forgot' })">
         {{ t('auth.forgot') }}
-        :label="t('auth.registrationOpen')"
-        @click="switchMode('register')"
-      />
+      </button>
+    </div>
+
+    <Button
+      type="submit"
+      :label="t('auth.submit')"
+      :loading="loading"
+      class="login-form__submit"
+    />
+    <div class="login-alt-actions">
       <Button
         v-if="clubFormEnabled"
         type="button"
@@ -358,6 +365,13 @@ async function completeRegistration(): Promise<void> {
       <small>{{ t('validation.passwordStrong') }}</small>
     </template>
 
+    <Button
+      type="submit"
+      :label="
+        registrationStep === 'identify'
+          ? t('auth.registrationSendCode')
+          : registrationStep === 'otp'
+            ? t('auth.registrationVerifyCode')
             : t('auth.registrationFinish')
       "
       :loading="loading"
@@ -452,8 +466,6 @@ async function completeRegistration(): Promise<void> {
   justify-content: space-between;
   gap: 0.75rem;
   font-size: 0.85rem;
-}
-
 }
 
 .login-form__submit {
