@@ -58,20 +58,12 @@ const packSummaryVisible = computed({
 
 usePageChrome(() => {
   const actions: PageChromeAction[] = []
-  if (can('events.update') && fieldMode.online) {
-    actions.push({
-      key: 'catalogos',
-      label: t('events.catalogos.title'),
-      icon: 'pi pi-tags',
-      outlined: true,
-      onClick: () => void router.push({ name: 'eventsCatalogos' }),
-    })
-  }
   if (canCreateEvent.value) {
     actions.push({
       key: 'new',
       label: t('events.new'),
       icon: 'pi pi-plus',
+      floatOnMobile: true,
       onClick: () => void router.push({ name: 'events.create' }),
     })
   }
@@ -962,13 +954,6 @@ async function loadTiposEvento(): Promise<void> {
       </div>
       <div class="events-page__actions">
         <Button
-          v-if="can('events.update') && fieldMode.online"
-          icon="pi pi-tags"
-          outlined
-          :label="t('events.catalogos.title')"
-          @click="router.push({ name: 'eventsCatalogos' })"
-        />
-        <Button
           v-if="canCreateEvent"
           icon="pi pi-plus"
           :label="t('events.new')"
@@ -1062,6 +1047,7 @@ async function loadTiposEvento(): Promise<void> {
           :tipo-tone="campamentoAudienceTone(event)"
           :place-label="event.lugar || t('events.wizard.previewPlace')"
           :clubs-count="String(event.clubes_inscritos_count ?? 0)"
+          :participants-count="String(event.inscritos_count ?? 0)"
           :inscription-label="enrollmentLabel(event)"
           :starts-at="event.starts_at"
           :ends-at="event.ends_at"

@@ -7,6 +7,7 @@ use App\Modules\Clubs\Models\Club;
 use App\Modules\Clubs\Models\Persona;
 use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
+use App\Modules\Organizations\Models\PersonaOrganizacionRol;
 use App\Modules\Users\Models\Role;
 use Database\Seeders\OrganizacionCatalogSeeder;
 use Database\Seeders\RolePermissionSeeder;
@@ -260,5 +261,90 @@ class UsersApiTest extends TestCase
         $user->forceFill(['persona_id' => $persona->id])->save();
 
         return $user->fresh();
+    }
+
+    public function test_updating_user_notifies_when_a_club_board_role_is_taken(): void
+    {
+        $this->seed(OrganizacionCatalogSeeder::class);
+        Sanctum::actingAs($this->admin());
+
+        $club = Organizacion::query()->create([
+            'tipo_organizacion_id' => Organizacion::TIPO_CLUB,
+            'nombre' => 'Club Norte',
+            'codigo' => 'CLB-NORTE-'.uniqid(),
+            'estado' => true,
+        ]);
+        $iglesia = Organizacion::query()->create([
+            'tipo_organizacion_id' => Organizacion::TIPO_IGLESIA,
+            'nombre' => 'Iglesia Norte',
+            'codigo' => 'IGL-NORTE-'.uniqid(),
+            'estado' => true,
+        ]);
+
+        $directorRoleId = (int) Role::query()->where('name', 'director')->value('id');
+        $memberRoleId = (int) Role::query()->where('name', 'miembro')->value('id');
+
+        $holder = User::factory()->create([
+            'name' => 'Ana Directora',
+            'email' => 'ana.dir@test.local',
+        ]);
+        $holderPersona = Persona::query()->create([
+            'tipo_identificacion' => 'CC',
+            'identificacion' => 'DIR-'.uniqid(),
+            'nombre1' => 'Ana',
+            'apellido1' => 'Directora',
+            'correo' => $holder->email,
+        ]);
+        $holder->forceFill(['persona_id' => $holderPersona->id])->save();
+        $holderMembership = PersonaOrganizacion::query()->create([
+            'persona_id' => $holderPersona->id,
+            'organizacion_id' => $club->id,
+            'estado' => true,
+        ]);
+        PersonaOrganizacionRol::query()->create([
+            'persona_organizacion_id' => $holderMembership->id,
+            'rol_id' => $directorRoleId,
+            'created_at' => now(),
+        ]);
+
+        $candidate = User::factory()->create(['email' => 'luis.nuevo@test.local']);
+        $candidatePersona = Persona::query()->create([
+            'tipo_identificacion' => 'CC',
+            'identificacion' => 'NEW-'.uniqid(),
+            'nombre1' => 'Luis',
+            'apellido1' => 'Nuevo',
+            'correo' => $candidate->email,
+        ]);
+        $candidate->forceFill(['persona_id' => $candidatePersona->id])->save();
+
+        $conflict = $this->putJson("/api/v1/users/{$candidate->id}", [
+            'organizaciones' => [
+                ['organizacion_id' => $club->id, 'rol_ids' => [$directorRoleId]],
+            ],
+        ]);
+
+        $conflict->assertStatus(422);
+        $this->assertSame(
+            'Ana Directora ya es Director en el club Club Norte.',
+            $conflict->json('errors')['organizaciones.0.rol_ids'][0] ?? null,
+        );
+        $this->assertNull(
+            PersonaOrganizacion::query()
+                ->where('persona_id', $candidatePersona->id)
+                ->where('organizacion_id', $club->id)
+                ->value('id'),
+        );
+
+        $this->putJson("/api/v1/users/{$candidate->id}", [
+            'organizaciones' => [
+                ['organizacion_id' => $club->id, 'rol_ids' => [$memberRoleId]],
+            ],
+        ])->assertOk();
+
+        $this->putJson("/api/v1/users/{$candidate->id}", [
+            'organizaciones' => [
+                ['organizacion_id' => $iglesia->id, 'rol_ids' => [$directorRoleId]],
+            ],
+        ])->assertOk();
     }
 }

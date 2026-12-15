@@ -15,6 +15,7 @@ const props = defineProps<{
   tipoTone?: string
   placeLabel: string
   clubsCount: string
+  participantsCount: string
   inscriptionLabel: string
   startsAt?: Date | string | null
   endsAt?: Date | string | null
@@ -92,14 +93,6 @@ const countdownText = computed(() => {
   if (!current) return '—'
   if (current.expired) return t('events.countdownEnded')
   return `${current.days} d ${pad2(current.hours)} h ${pad2(current.minutes)} m ${pad2(current.seconds)} s`
-})
-
-const phase = computed(() => {
-  const current = countdown.value
-  if (!current) return { label: props.statusLabel, css: 'is-upcoming' }
-  if (current.expired) return { label: t('events.countdownEnded'), css: 'is-ended' }
-  if (current.running) return { label: t('events.countdownRunning'), css: 'is-running' }
-  return { label: t('campamentos.upcoming'), css: 'is-upcoming' }
 })
 
 onMounted(() => {
@@ -196,10 +189,10 @@ onBeforeUnmount(() => {
           </span>
         </div>
         <div class="campamento-card__tile campamento-card__tile--plain">
-          <span class="campamento-card__ico campamento-card__ico--medal"><i class="pi pi-star" /></span>
+          <span class="campamento-card__ico campamento-card__ico--people"><i class="pi pi-user" /></span>
           <span>
-            <small>{{ t('campamentos.state') }}</small>
-            <em class="campamento-card__phase" :class="phase.css">{{ phase.label }}</em>
+            <small>{{ t('campamentos.participants') }}</small>
+            <strong>{{ participantsCount }}</strong>
           </span>
         </div>
       </div>
@@ -610,36 +603,11 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 
-.campamento-card__ico--medal {
+.campamento-card__ico--people {
   border-radius: 12px;
-  background: #fff7e6;
-  color: #d97706;
+  background: #eef8f1;
+  color: #15803d;
   box-shadow: none;
-}
-
-.campamento-card__phase {
-  display: inline-flex;
-  margin-top: 0.18rem;
-  padding: 0.12rem 0.55rem;
-  border-radius: 999px;
-  font-style: normal;
-  font-size: 0.78rem;
-  font-weight: 800;
-}
-
-.campamento-card__phase.is-ended {
-  background: #dcfce7;
-  color: #16a34a;
-}
-
-.campamento-card__phase.is-running {
-  background: #dbeafe;
-  color: #1d4ed8;
-}
-
-.campamento-card__phase.is-upcoming {
-  background: #fef3c7;
-  color: #b45309;
 }
 
 .campamento-card__extra {

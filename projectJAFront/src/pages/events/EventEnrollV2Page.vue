@@ -1377,7 +1377,7 @@ onMounted(() => void loadData())
       <div v-show="currentStep === 'participantes'" class="enroll-layout">
         <main class="enroll-main">
           <section class="enroll-card">
-            <div class="section-head">
+            <div class="section-head section-head--tools">
               <div class="section-head__title">
                 <img
                   v-if="clubLogoUrl"
@@ -2277,8 +2277,21 @@ onMounted(() => void loadData())
 .enroll-main { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
 .enroll-card, .summary-card { background: var(--pj-bg-elevated); border: 1px solid var(--pj-border); border-radius: 12px; padding: 1rem; min-width: 0; max-width: 100%; }
 .section-head { display: flex; justify-content: space-between; gap: .75rem; align-items: center; margin-bottom: .75rem; }
+.section-head--tools { align-items: flex-start; flex-wrap: nowrap; }
 .section-head__actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: flex-end; }
+.section-head--tools .section-head__actions {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  align-self: flex-start;
+  max-width: 100%;
+}
+.section-head--tools .section-head__actions :deep(.p-button) {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .section-head__title { display: flex; align-items: center; gap: .65rem; min-width: 0; }
+.section-head--tools .section-head__title { flex: 1 1 auto; align-items: flex-start; }
+.section-head--tools .section-head__title > div { min-width: 0; }
 .section-head h2, .section-head p { margin: 0; }
 .section-head p { color: var(--pj-text-muted); margin-top: .2rem; }
 .club-logo-thumb {
@@ -2538,7 +2551,8 @@ onMounted(() => void loadData())
 @media (max-width: 1000px) {
   .enroll-layout { grid-template-columns: 1fr; }
   .summary-card { position: static; }
-  .section-head { flex-direction: column; align-items: stretch; }
+  .section-head:not(.section-head--tools) { flex-direction: column; align-items: stretch; }
+  .section-head--tools { flex-direction: row; align-items: flex-start; }
   .summary-actions { flex-direction: column; }
   .summary-actions :deep(.p-button) { width: 100%; }
 }

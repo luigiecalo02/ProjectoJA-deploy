@@ -129,6 +129,7 @@ final class EventService
         $this->applyAudienciaFilter($query, (string) ($filters['audiencia'] ?? ''));
         if ($campamentos) {
             $this->applyOrganizationMinistries($query, $actor);
+            $this->applyCampamentosOrganizationReach($query, $actor);
         }
 
         if (! empty($filters['evento_padre_id'])) {
@@ -299,6 +300,51 @@ final class EventService
                 }
             });
         });
+    }
+
+    private function applyCampamentosOrganizationReach(Builder $query, User $actor): void
+    {
+        if ($this->orgAccess->bypassesOrganizationScope($actor)) {
+            return;
+        }
+
+        $organizationIds = $this->campamentosReachOrganizationIds($actor);
+        if ($organizationIds === []) {
+            $query->whereRaw('0 = 1');
+
+            return;
+        }
+
+        $query->where(function (Builder $inner) use ($organizationIds) {
+            $inner->whereIn('organizacion_id', $organizationIds)
+                ->orWhereHas(
+                    'organizaciones',
+                    fn (Builder $related) => $related->whereIn('organizacion.id', $organizationIds)
+                );
+        });
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function campamentosReachOrganizationIds(User $actor): array
+    {
+        $ids = $this->orgAccess->accessibleOrganizationIds($actor);
+        foreach ($this->orgAccess->membershipOrganizationIds($actor) as $organizationId) {
+            $current = (int) $organizationId;
+            for ($guard = 0; $guard < 32; $guard++) {
+                $parentId = Organizacion::query()
+                    ->where('id', $current)
+                    ->value('organizacion_padre_id');
+                if (! $parentId) {
+                    break;
+                }
+                $ids[] = (int) $parentId;
+                $current = (int) $parentId;
+            }
+        }
+
+        return array_values(array_unique(array_map('intval', $ids)));
     }
 
     /**

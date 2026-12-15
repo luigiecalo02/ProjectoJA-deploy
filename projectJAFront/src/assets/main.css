@@ -269,6 +269,8 @@ body,
 html,
 body {
   overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -846,5 +848,15 @@ html.dark .review-tabs > button.is-active span {
   .p-textarea,
   .p-datepicker {
     width: 100%;
+  }
+
+  input,
+  select,
+  textarea,
+  .p-inputtext,
+  .p-password input,
+  .p-password-input,
+  .p-textarea {
+    font-size: 16px !important;
   }
 }

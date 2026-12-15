@@ -31,7 +31,11 @@ final class EventController
 
     public function index(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('viewAny', Event::class), Response::HTTP_FORBIDDEN);
+        $campamentos = filter_var($request->input('campamentos'), FILTER_VALIDATE_BOOLEAN);
+        abort_unless(
+            $campamentos || $request->user()->can('viewAny', Event::class),
+            Response::HTTP_FORBIDDEN,
+        );
 
         $paginator = $this->eventService->list(
             $request->user(),

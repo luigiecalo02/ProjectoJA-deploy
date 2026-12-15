@@ -32,8 +32,7 @@ final class EventPolicy
         }
 
         if (! $actor->hasPermission('events.view')) {
-            return $actor->hasPermission('campamentos.view')
-                && $this->events->isCampamentoAccessible($actor, $event);
+            return $this->events->isCampamentoAccessible($actor, $event);
         }
 
         if ($this->orgAccess->bypassesOrganizationScope($actor)) {

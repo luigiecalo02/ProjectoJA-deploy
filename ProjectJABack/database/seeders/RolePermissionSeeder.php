@@ -202,6 +202,7 @@ class RolePermissionSeeder extends Seeder
                     ['action' => 'delete', 'display_name' => 'Eliminar clubes', 'sort_order' => 4],
                     ['action' => 'manage_members', 'display_name' => 'Gestionar integrantes', 'sort_order' => 5],
                     ['action' => 'manage_directors', 'display_name' => 'Gestionar Directiva del Club', 'sort_order' => 6],
+                    ['action' => 'remove_members', 'display_name' => 'Eliminar integrantes', 'sort_order' => 7],
                 ],
             ],
             [

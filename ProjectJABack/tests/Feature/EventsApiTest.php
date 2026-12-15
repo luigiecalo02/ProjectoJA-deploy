@@ -147,6 +147,74 @@ class EventsApiTest extends TestCase
         );
     }
 
+    public function test_campamentos_list_only_shows_camporees_for_active_organization(): void
+    {
+        $this->seed(TipoEventoSeeder::class);
+        $admin = $this->admin();
+        Sanctum::actingAs($admin);
+        $camporeeTipo = (int) TipoEvento::query()->where('slug', 'camporee')->value('id');
+
+        $unionA = $this->createOrg('Unión Norte Campamentos');
+        $iglesiaA = $this->createOrg('Iglesia Norte Campamentos', $unionA->id, Organizacion::TIPO_IGLESIA);
+        $unionB = $this->createOrg('Unión Sur Campamentos');
+        $iglesiaB = $this->createOrg('Iglesia Sur Campamentos', $unionB->id, Organizacion::TIPO_IGLESIA);
+
+        foreach ([
+            'Camporee Norte' => $unionA->id,
+            'Camporee Sur' => $unionB->id,
+            'Camporee Iglesia Norte' => $iglesiaA->id,
+        ] as $name => $orgId) {
+            $this->postJson('/api/v1/events', [
+                'name' => $name,
+                'starts_at' => now()->addDays(8)->toDateTimeString(),
+                'ends_at' => now()->addDays(10)->toDateTimeString(),
+                'organizacion_id' => $orgId,
+                'organizacion_ids' => [$orgId],
+                'tipo_evento_id' => $camporeeTipo,
+                'visibilidad' => Event::VISIBILIDAD_PUBLICO,
+            ])->assertCreated();
+            Event::query()->where('name', $name)->update(['estado' => Event::ESTADO_PUBLICADO]);
+        }
+
+        $user = $this->clubDirector($iglesiaA, 'iglesia-campamentos@test.local');
+        Sanctum::actingAs($user);
+
+        $names = collect($this->getJson('/api/v1/events?campamentos=1&solo_raiz=1')->assertOk()->json('data'))
+            ->pluck('name')
+            ->all();
+
+        $this->assertEqualsCanonicalizing(['Camporee Norte', 'Camporee Iglesia Norte'], $names);
+        $this->assertNotContains('Camporee Sur', $names);
+    }
+
+    public function test_campamentos_list_is_allowed_without_events_permission(): void
+    {
+        $this->seed(TipoEventoSeeder::class);
+        $union = $this->createOrg('Unión Sin Eventos');
+        $iglesia = $this->createOrg('Iglesia Sin Eventos', $union->id, Organizacion::TIPO_IGLESIA);
+        $role = Role::query()->create([
+            'name' => 'sin_eventos',
+            'display_name' => 'Sin eventos',
+            'is_system' => false,
+            'estado' => true,
+        ]);
+        $role->permissions()->sync(
+            Permission::query()->where('name', 'dashboard.view')->pluck('id')
+        );
+        $user = $this->clubDirector($iglesia, 'sin-eventos@test.local');
+        $user->forceFill(['active_rol_id' => $role->id])->save();
+        $user->clearPermissionCache();
+
+        Sanctum::actingAs($user->fresh());
+        $this->assertFalse($user->fresh()->hasPermission('events.view'));
+        $this->assertFalse($user->fresh()->hasPermission('campamentos.view'));
+
+        $this->getJson('/api/v1/events?campamentos=1&solo_raiz=1')
+            ->assertOk()
+            ->assertJsonPath('data', []);
+        $this->getJson('/api/v1/events')->assertForbidden();
+    }
+
     public function test_director_without_events_view_can_open_live_camporee(): void
     {
         $this->seed(TipoEventoSeeder::class);

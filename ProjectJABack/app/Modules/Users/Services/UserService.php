@@ -190,7 +190,7 @@ final class UserService
             }
 
             if ($organizaciones !== null && $persona) {
-                $this->assignPersonaOrganizaciones($persona, $organizaciones);
+                $this->assignPersonaOrganizaciones($persona, $organizaciones, true);
                 $user->clearPermissionCache();
             }
 
@@ -497,7 +497,7 @@ final class UserService
      *
      * @param  list<array{organizacion_id: int, rol_ids: list<int>, fecha_inicio?: string|null, fecha_fin?: string|null, estado?: bool}>  $items
      */
-    private function assignPersonaOrganizaciones(Persona $persona, array $items): void
+    private function assignPersonaOrganizaciones(Persona $persona, array $items, bool $guardClubBoard = false): void
     {
         $keepOrgIds = [];
 
@@ -512,6 +512,7 @@ final class UserService
                 $item['fecha_fin'] ?? null,
                 $item['estado'] ?? true,
                 $index,
+                $guardClubBoard,
             );
         }
 
@@ -560,6 +561,7 @@ final class UserService
         ?string $fechaFin = null,
         bool $estado = true,
         int $index = 0,
+        bool $guardClubBoard = false,
     ): void {
         $org = Organizacion::query()->find($organizacionId);
         if (! $org) {
@@ -603,6 +605,10 @@ final class UserService
         $toAdd = array_values(array_diff($validRoleIds, $existingRoleIds));
         $toRemove = array_values(array_diff($existingRoleIds, $validRoleIds));
 
+        if ($guardClubBoard && $estado && $toAdd !== []) {
+            $this->assertClubBoardRoleIsFree($persona, $org, $toAdd, $index);
+        }
+
         foreach ($toAdd as $rolId) {
             PersonaOrganizacionRol::query()->create([
                 'persona_organizacion_id' => $personaOrg->id,
@@ -616,6 +622,62 @@ final class UserService
                 ->where('persona_organizacion_id', $personaOrg->id)
                 ->whereIn('rol_id', $toRemove)
                 ->delete();
+        }
+    }
+
+    /**
+     * En un club, director, subdirector, secretario y tesorero los ocupa una sola persona.
+     *
+     * @param  list<int>  $roleIdsToAdd
+     */
+    private function assertClubBoardRoleIsFree(Persona $persona, Organizacion $org, array $roleIdsToAdd, int $index): void
+    {
+        if ((int) $org->tipo_organizacion_id !== Organizacion::TIPO_CLUB) {
+            return;
+        }
+
+        $roles = Role::query()
+            ->whereIn('id', $roleIdsToAdd)
+            ->whereIn('name', ['director', 'subdirector', 'secretario', 'tesorero'])
+            ->get();
+
+        foreach ($roles as $role) {
+            $holder = PersonaOrganizacionRol::query()
+                ->join(
+                    'persona_organizacion',
+                    'persona_organizacion.id',
+                    '=',
+                    'persona_organizacion_rol.persona_organizacion_id'
+                )
+                ->join('personas', 'personas.id', '=', 'persona_organizacion.persona_id')
+                ->leftJoin('users', function ($join) {
+                    $join->on('users.persona_id', '=', 'personas.id')
+                        ->whereNull('users.deleted_at');
+                })
+                ->where('persona_organizacion.organizacion_id', $org->id)
+                ->where('persona_organizacion.estado', true)
+                ->where('persona_organizacion_rol.rol_id', $role->id)
+                ->where('persona_organizacion.persona_id', '!=', $persona->id)
+                ->whereNull('personas.deleted_at')
+                ->select([
+                    'users.name as user_name',
+                    'personas.nombre1',
+                    'personas.apellido1',
+                ])
+                ->first();
+
+            if (! $holder) {
+                continue;
+            }
+
+            $holderName = trim((string) ($holder->user_name ?: trim($holder->nombre1.' '.$holder->apellido1)));
+            $roleLabel = $role->display_name ?: $role->name;
+
+            throw ValidationException::withMessages([
+                "organizaciones.{$index}.rol_ids" => [
+                    "{$holderName} ya es {$roleLabel} en el club {$org->nombre}.",
+                ],
+            ]);
         }
     }
 

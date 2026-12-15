@@ -50,9 +50,15 @@ const chromeActions = computed(() => chrome.actions)
 const hasChrome = computed(() => Boolean(chromeTitle.value || chromeBackTo.value || chromeActions.value.length))
 const showMobileChromeTitle = computed(() => Boolean(chromeTitle.value) && isMobileChrome.value)
 const desktopActions = computed(() => chromeActions.value.filter((action) => !action.overflow))
+const floatingActions = computed(() =>
+  isMobileChrome.value ? chromeActions.value.filter((action) => action.floatOnMobile) : [],
+)
+const menuActions = computed(() =>
+  chromeActions.value.filter((action) => !(isMobileChrome.value && action.floatOnMobile)),
+)
 const overflowActions = computed(() => {
-  const forced = chromeActions.value.filter((action) => action.overflow)
-  return forced.length ? forced : chromeActions.value
+  const forced = menuActions.value.filter((action) => action.overflow)
+  return forced.length ? forced : menuActions.value
 })
 const currentRole = computed(() => auth.contexto?.rol_display_name || '')
 const avatarFailed = ref(false)
@@ -137,7 +143,7 @@ const navItems = computed(() => {
     { to: { name: 'personas' }, label: t('nav.personas'), icon: 'pi pi-id-card', show: can('personas.view') && inProjectMenu('personas') },
     { to: { name: 'integrantes' }, label: t('nav.integrantes'), icon: 'pi pi-users', show: can('integrantes.view') && inProjectMenu('integrantes') },
     { to: { name: 'events' }, label: t('nav.events'), icon: 'pi pi-calendar', show: can('events.view') && inProjectMenu('events') },
-    { to: { name: 'campamentos' }, label: t('nav.campamentos'), icon: 'pi pi-compass', show: (can('campamentos.view') || can('events.view')) && inProjectMenu('campamentos') },
+    { to: { name: 'campamentos' }, label: t('nav.campamentos'), icon: 'pi pi-compass', show: true },
     {
       to: { name: 'eventsCatalogos' },
       label: t('nav.eventsCatalogos'),
@@ -484,6 +490,20 @@ onBeforeUnmount(() => {
       <main class="app-content">
         <RouterView />
       </main>
+    </div>
+
+    <div v-if="floatingActions.length" class="page-chrome-fab mobile-only">
+      <Button
+        v-for="action in floatingActions"
+        :key="action.key"
+        :label="action.label"
+        :icon="action.icon"
+        :severity="action.severity"
+        :outlined="action.outlined"
+        :loading="action.loading"
+        :disabled="action.disabled"
+        @click="action.onClick"
+      />
     </div>
 
     <nav class="mobile-tabbar" :aria-label="t('nav.menu')">
@@ -1095,6 +1115,21 @@ html.dark .p-drawer.mobile-drawer .p-drawer-footer {
 
   .app-content {
     padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .page-chrome-fab {
+    position: fixed;
+    right: 1rem;
+    bottom: calc(5.15rem + env(safe-area-inset-bottom, 0px));
+    z-index: 28;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.5rem;
+  }
+
+  .page-chrome-fab :deep(.p-button) {
+    box-shadow: 0 8px 20px rgba(11, 47, 107, 0.28);
   }
 
   .user-chip {

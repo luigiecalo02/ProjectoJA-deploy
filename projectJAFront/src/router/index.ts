@@ -6,6 +6,7 @@ import {
   type RouteRecordRaw,
 } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { releaseMobileZoom } from '@/utils/releaseMobileZoom'
 import FieldLayout from '@/layouts/FieldLayout.vue'
 import FieldDeskPage from '@/pages/field/FieldDeskPage.vue'
 import EventJudgePage from '@/pages/events/EventJudgePage.vue'
@@ -180,7 +181,7 @@ const routes: RouteRecordRaw[] = [
         path: 'campamentos',
         name: 'campamentos',
         component: () => import('@/pages/events/EventsListPage.vue'),
-        meta: { permissionsAny: ['campamentos.view', 'events.view'], titleKey: 'campamentos.title' },
+        meta: { titleKey: 'campamentos.title' },
       },
       {
         path: 'events/catalogos',
@@ -217,7 +218,6 @@ const routes: RouteRecordRaw[] = [
         name: 'events.participate',
         component: () => import('@/pages/events/EventParticipationPage.vue'),
         meta: {
-          permissionsAny: ['events.view', 'campamentos.view'],
           titleKey: 'events.participate',
           backTo: { name: 'events' },
         },
@@ -514,6 +514,10 @@ router.beforeEach(async (
   }
 
   return next()
+})
+
+router.afterEach(() => {
+  releaseMobileZoom()
 })
 
 export default router

@@ -25,6 +25,7 @@ class Page extends Model
         'roles',
         'settings',
         'events',
+        'campamentos',
         'asistencia',
         'abonos',
         'mis_abonos',

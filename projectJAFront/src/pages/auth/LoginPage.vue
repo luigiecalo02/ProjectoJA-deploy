@@ -68,6 +68,8 @@ async function submit(): Promise<void> {
   errorMessage.value = ''
   loading.value = true
   try {
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement) focused.blur()
     await auth.login({ email: form.email, password: form.password })
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
     if (auth.requiresContext) {

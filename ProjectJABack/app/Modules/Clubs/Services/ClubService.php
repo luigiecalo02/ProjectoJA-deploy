@@ -622,6 +622,7 @@ final class ClubService
             $club->save();
 
             if (is_array($personaIds)) {
+                $this->assertMembersRemovalAllowed($actor, $club, $personaIds);
                 $this->syncMembersViaOrganizacion($club, $personaIds);
             }
 
@@ -658,11 +659,93 @@ final class ClubService
         $this->auditLogger->log('clubs', 'delete', $old, null, $club);
     }
 
-    public function syncMembers(Club $club, array $personaIds): Club
+    public function syncMembers(Club $club, array $personaIds, User $actor): Club
     {
+        $this->assertMembersRemovalAllowed($actor, $club, $personaIds);
         $this->syncMembersViaOrganizacion($club, $personaIds);
 
         return $this->find($club->id);
+    }
+
+    /**
+     * Retirar integrantes exige el permiso de Mi Club. Retirar al director, o que
+     * un director se retire a sí mismo, queda reservado al super administrador.
+     *
+     * @param  list<int>  $nextPersonaIds
+     */
+    private function assertMembersRemovalAllowed(User $actor, Club $club, array $nextPersonaIds): void
+    {
+        if (! $club->organizacion_id) {
+            return;
+        }
+
+        $next = array_values(array_unique(array_map('intval', $nextPersonaIds)));
+        $current = PersonaOrganizacion::query()
+            ->where('organizacion_id', $club->organizacion_id)
+            ->where('estado', true)
+            ->pluck('persona_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $removed = array_values(array_diff($current, $next));
+        if ($removed === []) {
+            return;
+        }
+
+        if (! $actor->isSuperAdmin()) {
+            $blocked = array_values(array_intersect($removed, $this->directorPersonaIds($club)));
+            $selfId = $actor->persona_id ? (int) $actor->persona_id : null;
+            if ($selfId && $actor->hasRole('director') && in_array($selfId, $removed, true)) {
+                $blocked[] = $selfId;
+            }
+            if (array_values(array_unique($blocked)) !== []) {
+                throw ValidationException::withMessages([
+                    'persona_ids' => ['Solo el super administrador puede retirar al director del club.'],
+                ]);
+            }
+        }
+
+        $removedIntegrantes = array_values(array_diff($removed, $this->directorPersonaIds($club)));
+        if ($removedIntegrantes !== [] && ! $this->canRemoveIntegrantes($actor)) {
+            throw ValidationException::withMessages([
+                'persona_ids' => ['No tienes permiso para eliminar integrantes del club.'],
+            ]);
+        }
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function directorPersonaIds(Club $club): array
+    {
+        if (! $club->organizacion_id) {
+            return [];
+        }
+
+        $roleId = Role::query()->where('name', Club::BOARD_ROLE_MAP[Club::BOARD_DIRECTOR])->value('id');
+        if (! $roleId) {
+            return [];
+        }
+
+        return PersonaOrganizacionRol::query()
+            ->join('persona_organizacion', 'persona_organizacion.id', '=', 'persona_organizacion_rol.persona_organizacion_id')
+            ->where('persona_organizacion.organizacion_id', $club->organizacion_id)
+            ->where('persona_organizacion.estado', true)
+            ->where('persona_organizacion_rol.rol_id', $roleId)
+            ->pluck('persona_organizacion.persona_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    private function canRemoveIntegrantes(User $actor): bool
+    {
+        if ($actor->isSuperAdmin() || $actor->hasPermission('mi_club.remove_members')) {
+            return true;
+        }
+
+        return $actor->isPlatformAdmin()
+            && ($actor->hasPermission('clubs.manage_members') || $actor->hasPermission('clubs.update'));
     }
 
     public function addPersona(Club $club, array $personaData, User $actor, ?string $cargo = null): Club

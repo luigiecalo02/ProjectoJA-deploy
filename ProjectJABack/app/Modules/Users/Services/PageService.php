@@ -127,7 +127,7 @@ final class PageService
             }
         }
 
-        return false;
+        return $page->key === 'campamentos';
     }
 
     private function forgetPermissionCaches(): void

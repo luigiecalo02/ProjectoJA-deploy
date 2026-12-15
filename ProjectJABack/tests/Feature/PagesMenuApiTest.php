@@ -170,6 +170,54 @@ class PagesMenuApiTest extends TestCase
         $this->assertDatabaseHas('pages', ['id' => $dashboard->id]);
     }
 
+    public function test_campamentos_appears_in_menu_without_events_permission(): void
+    {
+        $role = Role::query()->create([
+            'name' => 'sin_eventos_menu',
+            'display_name' => 'Sin eventos',
+            'is_system' => false,
+            'is_super' => false,
+            'estado' => true,
+            'sort_order' => 91,
+        ]);
+        $role->permissions()->sync(
+            Permission::query()->where('name', 'dashboard.view')->pluck('id')
+        );
+        $user = User::factory()->create(['email' => 'sin-eventos-menu@test.local']);
+        $user->forceFill(['active_rol_id' => $role->id])->save();
+        $user->clearPermissionCache();
+
+        Sanctum::actingAs($user->fresh());
+
+        $menu = collect($this->getJson('/api/v1/menu')->assertOk()->json('data'));
+        $this->assertContains('campamentos', $menu->pluck('key')->all());
+    }
+
+    public function test_events_view_includes_campamentos_in_project_menu(): void
+    {
+        $eventsViewId = (int) Permission::query()->where('name', 'events.view')->value('id');
+        $role = Role::query()->create([
+            'name' => 'iglesia_eventos',
+            'display_name' => 'Iglesia eventos',
+            'is_system' => false,
+            'is_super' => false,
+            'estado' => true,
+            'sort_order' => 90,
+        ]);
+        $role->permissions()->sync([$eventsViewId]);
+
+        $user = User::factory()->create(['email' => 'iglesia-eventos@test.local']);
+        $user->forceFill(['active_rol_id' => $role->id])->save();
+        $user->clearPermissionCache();
+
+        Sanctum::actingAs($user->fresh());
+
+        $menu = collect($this->getJson('/api/v1/menu')->assertOk()->json('data'));
+
+        $this->assertContains('campamentos', $menu->pluck('key')->all());
+        $this->assertContains('campamentos', $menu->pluck('route_name')->all());
+    }
+
     public function test_created_page_gets_view_permission(): void
     {
         Sanctum::actingAs($this->admin());

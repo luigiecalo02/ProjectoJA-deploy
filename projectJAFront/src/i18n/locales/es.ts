@@ -577,10 +577,11 @@ export default {
   campamentos: {
     title: 'Campamentos',
     subtitle: 'Camporees activos según el tipo de la organización',
-    empty: 'No hay camporees activos para esta organización',
+    empty: 'No hay eventos',
     timeLeft: 'Tiempo restante',
     maxScore: 'Puntaje máximo',
     clubsEnrolled: 'Clubes inscritos',
+    participants: 'Participantes',
     state: 'Estado',
     upcoming: 'Próximo',
     typeFallback: 'Campamento',
@@ -1835,6 +1836,7 @@ export default {
     tabBoard: 'Directiva',
     tabMembers: 'Integrantes',
     addMember: 'Agregar integrante',
+    removeMember: 'Eliminar integrante',
     membersSiblingHint:
       'Puedes seleccionar personas de la iglesia o de clubes hermanos (misma iglesia).',
     membersSiblingEmpty: 'No hay personas disponibles en organizaciones hermanas',

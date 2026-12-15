@@ -4,11 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Modules\Clubs\Models\Club;
+use App\Modules\Clubs\Models\Persona;
 use App\Modules\Organizations\Models\Ciudad;
 use App\Modules\Organizations\Models\Departamento;
 use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Organizations\Models\Pais;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
+use App\Modules\Users\Models\Permission;
 use App\Modules\Users\Models\Role;
 use Database\Seeders\OrganizacionCatalogSeeder;
 use Database\Seeders\RolePermissionSeeder;
@@ -403,6 +405,112 @@ class ClubsApiTest extends TestCase
         $this->assertDatabaseHas('clubes', [
             'organizacion_id' => $clubOrg->id,
             'nombre' => 'Club de Guías Mayores R.I.C',
+        ]);
+    }
+
+    public function test_only_super_admin_can_remove_the_director_from_the_club(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $iglesia = $this->createIglesia();
+        $clubOrg = Organizacion::query()->create([
+            'organizacion_padre_id' => $iglesia->id,
+            'tipo_organizacion_id' => Organizacion::TIPO_CLUB,
+            'nombre' => 'Club Directiva Org',
+            'codigo' => 'CLB-DIR',
+            'estado' => true,
+        ]);
+        $club = Club::query()->create([
+            'organizacion_id' => $clubOrg->id,
+            'nombre' => 'Club Directiva',
+            'is_active' => true,
+            'tipos' => ['conquistadores'],
+        ]);
+
+        $this->putJson("/api/v1/clubs/{$club->id}/directors", [
+            'directors' => [
+                'director' => [
+                    'mode' => 'create',
+                    'user' => [
+                        'name' => 'Director Club',
+                        'email' => 'director.club@test.local',
+                        'password' => 'Password1!',
+                    ],
+                    'persona' => [
+                        'tipo_identificacion' => 'CC',
+                        'identificacion' => '900100201',
+                        'nombre1' => 'Director',
+                        'apellido1' => 'Club',
+                    ],
+                ],
+            ],
+        ])->assertOk();
+
+        $director = User::query()->where('email', 'director.club@test.local')->firstOrFail();
+        $member = Persona::query()->create([
+            'tipo_identificacion' => 'TI',
+            'identificacion' => '1099001',
+            'nombre1' => 'Ana',
+            'apellido1' => 'Integrante',
+        ]);
+        PersonaOrganizacion::query()->create([
+            'persona_id' => $member->id,
+            'organizacion_id' => $clubOrg->id,
+            'fecha_inicio' => now()->toDateString(),
+            'estado' => true,
+        ]);
+
+        $this->putJson("/api/v1/clubs/{$club->id}", [
+            'persona_ids' => [$member->id],
+        ])->assertStatus(422)->assertJsonValidationErrors(['persona_ids']);
+
+        $this->assertDatabaseHas('persona_organizacion', [
+            'persona_id' => $director->persona_id,
+            'organizacion_id' => $clubOrg->id,
+            'estado' => true,
+        ]);
+
+        Sanctum::actingAs($director);
+        $this->putJson("/api/v1/clubs/{$club->id}", [
+            'persona_ids' => [$director->persona_id],
+        ])->assertStatus(422)->assertJsonValidationErrors(['persona_ids']);
+
+        $permission = Permission::query()->where('name', 'mi_club.remove_members')->firstOrFail();
+        Role::query()->where('name', 'director')->firstOrFail()
+            ->permissions()
+            ->syncWithoutDetaching([$permission->id]);
+        $director->clearPermissionCache();
+
+        $this->putJson("/api/v1/clubs/{$club->id}", [
+            'persona_ids' => [$member->id],
+        ])->assertStatus(422)->assertJsonValidationErrors(['persona_ids']);
+
+        $this->putJson("/api/v1/clubs/{$club->id}", [
+            'persona_ids' => [$director->persona_id],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('persona_organizacion', [
+            'persona_id' => $member->id,
+            'organizacion_id' => $clubOrg->id,
+            'estado' => false,
+        ]);
+        $this->assertDatabaseHas('persona_organizacion', [
+            'persona_id' => $director->persona_id,
+            'organizacion_id' => $clubOrg->id,
+            'estado' => true,
+        ]);
+
+        $super = User::factory()->create(['email' => 'super-club@test.local']);
+        $super->forceFill(['is_super' => true])->save();
+        Sanctum::actingAs($super);
+
+        $this->putJson("/api/v1/clubs/{$club->id}", [
+            'persona_ids' => [],
+        ])->assertOk();
+
+        $this->assertDatabaseHas('persona_organizacion', [
+            'persona_id' => $director->persona_id,
+            'organizacion_id' => $clubOrg->id,
+            'estado' => false,
         ]);
     }
 }

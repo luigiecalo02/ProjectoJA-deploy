@@ -11,6 +11,8 @@ export type PageChromeAction = {
   loading?: boolean
   disabled?: boolean
   overflow?: boolean
+  /** En móvil se muestra como botón flotante, no dentro del menú de acciones. */
+  floatOnMobile?: boolean
   onClick: () => void
 }
 

@@ -53,6 +53,18 @@ const clubId = computed(() => {
   if (isSessionClub.value && auth.contexto?.club_id) return Number(auth.contexto.club_id)
   return Number(route.params.id) || 0
 })
+const isSuperAdmin = computed(() => Boolean(auth.user?.is_super))
+const actorIsDirector = computed(() => (auth.user?.roles ?? []).includes('director'))
+const directorPersonaIds = computed(() =>
+  directors.value
+    .filter((director) => director.ministry === 'director' && director.persona_id)
+    .map((director) => Number(director.persona_id)),
+)
+const canRemoveMembers = computed(() => {
+  if (isSuperAdmin.value || auth.user?.is_admin) return true
+  if (scope.value.isMiClub) return can('mi_club.remove_members')
+  return can('clubs.manage_members') || can('clubs.update') || can('mi_club.remove_members')
+})
 const canEditBoard = computed(
   () =>
     can(scope.value.updatePerm) ||
@@ -618,6 +630,11 @@ onUnmounted(() => {
           :club-id="clubId"
           :club-organizacion-id="clubOrganizacionId"
           :iglesia-organizacion-id="form.organizacion_id"
+          :can-remove-members="canRemoveMembers"
+          :can-remove-directors="isSuperAdmin"
+          :protected-persona-ids="directorPersonaIds"
+          :actor-persona-id="auth.user?.persona_id ?? null"
+          :actor-is-director="actorIsDirector"
           @refreshed="refreshClub"
         />
       </div>

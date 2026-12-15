@@ -129,7 +129,7 @@ final class ClubController
             'persona_ids.*' => ['integer', 'exists:personas,id'],
         ]);
 
-        $club = $this->clubService->syncMembers($club, $data['persona_ids']);
+        $club = $this->clubService->syncMembers($club, $data['persona_ids'], $request->user());
 
         return ApiResponse::success($this->payload($club, true), 'Integrantes actualizados');
     }

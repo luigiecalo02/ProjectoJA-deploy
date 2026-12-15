@@ -25,6 +25,11 @@ const props = defineProps<{
   clubOrganizacionId: number | null
   iglesiaOrganizacionId: number | null
   disabled?: boolean
+  canRemoveMembers?: boolean
+  canRemoveDirectors?: boolean
+  protectedPersonaIds?: number[]
+  actorPersonaId?: number | null
+  actorIsDirector?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -171,7 +176,18 @@ function openDialog(): void {
   void loadCandidates()
 }
 
+function isProtectedMember(id: number): boolean {
+  if ((props.protectedPersonaIds ?? []).includes(id)) return true
+  return Boolean(props.actorIsDirector && props.actorPersonaId && props.actorPersonaId === id)
+}
+
+function canRemove(id: number): boolean {
+  if (isProtectedMember(id)) return Boolean(props.canRemoveDirectors)
+  return Boolean(props.canRemoveMembers)
+}
+
 function removeMember(id: number): void {
+  if (!canRemove(id)) return
   emit(
     'update:personaIds',
     props.personaIds.filter((pid) => pid !== id),
@@ -318,11 +334,13 @@ watch(
         <Column :header="t('common.actions')" style="width: 5rem">
           <template #body="{ data }">
             <Button
+              v-if="canRemove(data.id)"
               type="button"
               icon="pi pi-trash"
               text
               rounded
               severity="danger"
+              :aria-label="t('clubs.removeMember')"
               @click="removeMember(data.id)"
             />
           </template>
