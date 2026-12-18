@@ -64,6 +64,8 @@ interface ParticipantDraft {
   seleccionado: boolean
   cubierta: boolean
   coberturaEstado?: string
+  /** null: el evento decide. true: marcado para cobrarlo. false: no se cobra. */
+  pagarSeguro?: boolean | null
   retainedInsuranceValue: number
 }
 
@@ -323,6 +325,7 @@ function enrollmentPrice(participant: ParticipantDraft): number {
 
 function insurancePrice(participant: ParticipantDraft): number {
   if (participant.retainedInsuranceValue > 0) return participant.retainedInsuranceValue
+  if (participant.pagarSeguro === false) return 0
   if (!roster.value?.evento.requiere_seguro || participant.cubierta) return 0
   return Number(roster.value.evento.seguro_valor ?? 0)
 }
@@ -337,9 +340,29 @@ function insuranceStatus(participant: ParticipantDraft): {
       className: 'not-required',
     }
   }
-  return participant.cubierta
-    ? { label: t('events.enrollWizardInsured'), className: 'insured' }
-    : { label: t('events.enrollWizardUninsured'), className: 'uninsured' }
+  if (participant.cubierta) {
+    return { label: t('events.enrollWizardInsured'), className: 'insured' }
+  }
+  if (participant.pagarSeguro) {
+    return { label: t('events.enrollWizardInsuranceMarked'), className: 'marked' }
+  }
+  return { label: t('events.enrollWizardUninsured'), className: 'uninsured' }
+}
+
+function canToggleInsurance(participant: ParticipantDraft): boolean {
+  return Boolean(roster.value?.evento.requiere_seguro)
+    && participant.coberturaEstado !== 'NO_REQUIERE'
+    && !participant.cubierta
+}
+
+function insuranceChecked(participant: ParticipantDraft): boolean {
+  return canToggleInsurance(participant) && participant.pagarSeguro === true
+}
+
+function setInsuranceChecked(participant: ParticipantDraft, checked: boolean): void {
+  participant.pagarSeguro = checked
+  if (!checked) participant.retainedInsuranceValue = 0
+  if (checked) participant.seleccionado = true
 }
 
 function participantTypeLabel(type: ParticipantType): string {
@@ -1092,7 +1115,10 @@ async function applyImportedRoster(result: Awaited<ReturnType<typeof eventsServi
     const draft = previous.get(member.id) ?? memberFromRoster(member, false)
     const row = imported.get(member.id)
     if (row) {
-      draft.seleccionado = row.inscripcion
+      const inscribe = Boolean(row.inscripcion)
+      const asegura = Boolean(row.seguro)
+      draft.seleccionado = inscribe || asegura
+      if (!draft.cubierta) draft.pagarSeguro = asegura
       if (row.cargo_directiva) draft.cargoDirectiva = row.cargo_directiva
     }
     return draft
@@ -1117,6 +1143,7 @@ function buildPayload() {
       fecha_nacimiento: participant.fechaNacimiento || undefined,
       parentesco: participant.parentesco || undefined,
       descuento_codigo: canSelectDiscount(participant) ? participant.descuentoCodigo : null,
+      incluir_seguro: insurancePrice(participant) > 0,
     })),
     reservas: selectedParticipants.value.flatMap((participant) =>
       activeOffers.value.flatMap((offer) => {
@@ -1163,6 +1190,7 @@ function hydrateDraftPayload(draft: EventoInscripcionEnrollPayload): void {
       member.tipo = row.tipo === 'directiva' ? 'directiva' : 'miembro'
       member.cargoDirectiva = row.cargo_directiva ?? member.cargoDirectiva
       member.descuentoCodigo = row.descuento_codigo ?? null
+      if (typeof row.incluir_seguro === 'boolean') member.pagarSeguro = row.incluir_seguro
       continue
     }
     companions.value.push({
@@ -1182,6 +1210,7 @@ function hydrateDraftPayload(draft: EventoInscripcionEnrollPayload): void {
       descuentoCodigo: row.descuento_codigo ?? null,
       seleccionado: true,
       cubierta: false,
+      pagarSeguro: typeof row.incluir_seguro === 'boolean' ? row.incluir_seguro : null,
       retainedInsuranceValue: 0,
     })
   }
@@ -1200,6 +1229,8 @@ function hydrateExistingEnrollment(existing: EventoInscripcion): void {
       member.tipo = line.tipo === 'directiva' ? 'directiva' : 'miembro'
       member.cargoDirectiva = line.cargo_directiva ?? null
       member.descuentoCodigo = line.descuento_codigo ?? null
+      member.pagarSeguro = Number(line.valor_seguro ?? 0) > 0
+      member.retainedInsuranceValue = Number(line.valor_seguro ?? 0)
       participant = member
     } else {
       participant = {
@@ -1218,7 +1249,8 @@ function hydrateExistingEnrollment(existing: EventoInscripcion): void {
         parentesco: line.parentesco ?? '',
         descuentoCodigo: null,
         seleccionado: true,
-        cubierta: Number(line.valor_seguro ?? 0) === 0,
+        cubierta: false,
+        pagarSeguro: Number(line.valor_seguro ?? 0) > 0,
         retainedInsuranceValue: Number(line.valor_seguro ?? 0),
       }
       companions.value.push(participant)
@@ -1477,6 +1509,20 @@ async function uploadComprobante(): Promise<void> {
   }
 }
 
+const receiptPreview = ref<EventoInscripcionComprobante | null>(null)
+const receiptPreviewUrl = computed(() => resolveFileUrl(receiptPreview.value?.archivo_url) || receiptPreview.value?.archivo_url || '')
+
+function openReceiptPreview(receipt: EventoInscripcionComprobante): void {
+  if (!receipt.archivo_url) return
+  receiptPreview.value = receipt
+}
+
+function receiptPreviewIsPdf(receipt: EventoInscripcionComprobante): boolean {
+  const mime = (receipt.mime_type || '').toLowerCase()
+  const name = (receipt.archivo_nombre || receipt.archivo_url || '').toLowerCase()
+  return mime.includes('pdf') || name.endsWith('.pdf')
+}
+
 function startReplacingComprobante(receipt: EventoInscripcionComprobante): void {
   if (receipt.estado === 'aprobado') return
   editingReceiptId.value = receipt.id
@@ -1626,9 +1672,19 @@ onMounted(() => void loadData())
                   <div class="member-card__body">
                     <div class="member-card__meta">
                       <small>{{ boardRoleLabel(member.cargoDirectiva) }}</small>
-                      <span class="status" :class="insuranceStatus(member).className">
-                        <i class="pi pi-shield" />
-                        {{ insuranceStatus(member).label }}
+                      <span class="insurance-mark">
+                        <Checkbox
+                          v-if="canToggleInsurance(member)"
+                          :model-value="insuranceChecked(member)"
+                          binary
+                          :aria-label="t('events.insuranceTitle')"
+                          @update:model-value="setInsuranceChecked(member, Boolean($event))"
+                          @click.stop
+                        />
+                        <span class="status" :class="insuranceStatus(member).className">
+                          <i class="pi pi-shield" />
+                          {{ insuranceStatus(member).label }}
+                        </span>
                       </span>
                       <small>{{ money(insurancePrice(member)) }}</small>
                       <span class="member-card__price">{{ t('events.enrollValueShort') }} {{ member.seleccionado ? money(enrollmentPrice(member)) : money(0) }}</span>
@@ -1692,12 +1748,21 @@ onMounted(() => void loadData())
                     </td>
                     <td>{{ boardRoleLabel(member.cargoDirectiva) }}</td>
                     <td>
-                      <span
-                        class="status"
-                        :class="insuranceStatus(member).className"
-                      >
-                        {{ insuranceStatus(member).label }}
-                      </span>
+                      <div class="insurance-mark">
+                        <Checkbox
+                          v-if="canToggleInsurance(member)"
+                          :model-value="insuranceChecked(member)"
+                          binary
+                          :aria-label="t('events.insuranceTitle')"
+                          @update:model-value="setInsuranceChecked(member, Boolean($event))"
+                        />
+                        <span
+                          class="status"
+                          :class="insuranceStatus(member).className"
+                        >
+                          {{ insuranceStatus(member).label }}
+                        </span>
+                      </div>
                       <small>{{ money(insurancePrice(member)) }}</small>
                     </td>
                     <td>{{ money(enrollmentPrice(member)) }}</td>
@@ -2079,9 +2144,14 @@ onMounted(() => void loadData())
           </div>
           <span>{{ t(`events.comprobanteEstado.${receipt.estado}`, receipt.estado) }}</span>
           <div class="receipt-row__actions">
-            <a v-if="receipt.archivo_url" :href="receipt.archivo_url" target="_blank" rel="noopener">
-              <Button icon="pi pi-eye" text rounded :aria-label="t('common.view')" />
-            </a>
+            <Button
+              v-if="receipt.archivo_url"
+              icon="pi pi-eye"
+              text
+              rounded
+              :aria-label="t('common.view')"
+              @click="openReceiptPreview(receipt)"
+            />
             <Button
               v-if="receipt.estado !== 'aprobado'"
               icon="pi pi-pencil"
@@ -2101,7 +2171,7 @@ onMounted(() => void loadData())
         </div>
         <section v-if="movementHistory.length" class="movement-history">
           <h3>{{ t('events.enrollHistoryTitle') }}</h3>
-          <details v-for="movement in movementHistory" :key="movement.id" :open="movement.id === currentMovement?.id">
+          <details v-for="movement in movementHistory" :key="movement.id">
             <summary>
               <span>
                 <strong>{{ t('events.enrollChangeNumber', { number: movement.numero }) }}</strong>
@@ -2156,9 +2226,15 @@ onMounted(() => void loadData())
                   </div>
                   <span>{{ t(`events.comprobanteEstado.${receipt.estado}`, receipt.estado) }}</span>
                   <div class="receipt-row__actions">
-                    <a v-if="receipt.archivo_url" :href="receipt.archivo_url" target="_blank" rel="noopener">
-                      <Button icon="pi pi-eye" text rounded size="small" :aria-label="t('common.view')" />
-                    </a>
+                    <Button
+                      v-if="receipt.archivo_url"
+                      icon="pi pi-eye"
+                      text
+                      rounded
+                      size="small"
+                      :aria-label="t('common.view')"
+                      @click="openReceiptPreview(receipt)"
+                    />
                     <Button
                       v-if="receipt.estado !== 'aprobado'"
                       icon="pi pi-pencil"
@@ -2263,6 +2339,27 @@ onMounted(() => void loadData())
         <Button v-else :label="t('events.enrollWizardFinish')" icon="pi pi-check" @click="router.push(eventListLocation(route.query.from))" />
       </footer>
     </template>
+
+    <Dialog
+      :visible="Boolean(receiptPreview)"
+      modal
+      :header="receiptPreview?.archivo_nombre || t('events.comprobantesTitle')"
+      :style="{ width: 'min(52rem, 96vw)' }"
+      @update:visible="(open: boolean) => { if (!open) receiptPreview = null }"
+    >
+      <div v-if="receiptPreviewUrl" class="receipt-preview">
+        <iframe
+          v-if="receiptPreview && receiptPreviewIsPdf(receiptPreview)"
+          :src="receiptPreviewUrl"
+          :title="receiptPreview.archivo_nombre || t('common.view')"
+        />
+        <img
+          v-else
+          :src="receiptPreviewUrl"
+          :alt="receiptPreview?.archivo_nombre || t('common.view')"
+        />
+      </div>
+    </Dialog>
 
     <Dialog
       v-model:visible="companionDialog"
@@ -2821,7 +2918,7 @@ onMounted(() => void loadData())
   z-index: 28;
   left: 0.65rem;
   right: 0.65rem;
-  bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--pj-tabbar-clearance, 3.8rem) + 0.4rem);
   display: grid;
   gap: 0.45rem;
   padding: 0.65rem;
@@ -2879,8 +2976,11 @@ onMounted(() => void loadData())
 .participant-cell { display: flex; gap: .55rem; align-items: center; min-width: 12rem; }
 .participant-cell div { display: flex; flex-direction: column; }
 .participant-cell small, .service-cell small, .payment-step small, .receipt-row small { color: var(--pj-text-muted); }
+.insurance-mark { display: flex; align-items: center; gap: .35rem; }
+.insurance-mark .status { display: inline-flex; }
 .status { display: block; font-size: .7rem; font-weight: 700; white-space: nowrap; }
 .insured { color: #15803d; }
+.marked { color: #a16207; }
 .uninsured { color: #c2410c; }
 .not-required { color: var(--pj-text-muted); }
 .not-applicable { display: block; color: var(--pj-text-muted); text-align: center; }
@@ -2970,6 +3070,21 @@ onMounted(() => void loadData())
 .receipt-row > div { display: flex; flex-direction: column; }
 .receipt-row__actions { display: flex !important; flex-direction: row !important; align-items: center; gap: .15rem; }
 .receipt-row__comments { grid-column: 1 / -1; }
+.receipt-preview {
+  display: grid;
+  place-items: center;
+  min-height: 16rem;
+}
+.receipt-preview img,
+.receipt-preview iframe {
+  width: 100%;
+  max-height: 75vh;
+  border: 0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+.receipt-preview img { object-fit: contain; }
+.receipt-preview iframe { height: 75vh; }
 .movement-receipts { margin: .75rem 0; padding-top: .65rem; border-top: 1px dashed var(--pj-border); }
 .movement-receipts h4 { margin: 0 0 .45rem; }
 .movement-receipt { display: grid; grid-template-columns: minmax(10rem, 1fr) auto auto; gap: .5rem; align-items: center; padding: .4rem .5rem; border-radius: 7px; background: color-mix(in srgb, var(--p-primary-color) 4%, transparent); }

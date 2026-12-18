@@ -6,11 +6,13 @@ use App\Modules\Clubs\Models\Persona;
 use App\Modules\Events\Models\Event;
 use App\Modules\Events\Models\EventoInscripcion;
 use App\Modules\Events\Models\EventoInscripcionComprobante;
+use App\Modules\Events\Models\EventoInscripcionPersona;
 use App\Modules\Events\Models\EventoPago;
 use App\Modules\Events\Models\Seguro;
 use App\Modules\Events\Models\TipoSeguro;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 final class SeguroService
 {
@@ -108,6 +110,8 @@ final class SeguroService
             return false;
         }
 
+        $this->crearMarcadosPendientes($inscripcion);
+
         $segurosPendientes = Seguro::query()
             ->where('inscripcion_id', $inscripcion->id)
             ->where('estado', Seguro::ESTADO_PENDIENTE)
@@ -134,6 +138,77 @@ final class SeguroService
             ]);
 
         return true;
+    }
+
+    /**
+     * Crea los seguros que ya están cobrados en la inscripción, sin activarlos.
+     * La activación ocurre cuando el comprobante aprobado cubre el total.
+     */
+    public function crearMarcadosPendientes(EventoInscripcion $inscripcion): void
+    {
+        $inscripcion->loadMissing(['personas', 'evento']);
+        $root = $inscripcion->evento;
+        if (! $root?->requiere_seguro) {
+            return;
+        }
+
+        $lineas = $inscripcion->personas->filter(
+            fn (EventoInscripcionPersona $linea) => (float) $linea->valor_seguro > 0
+                && $linea->persona_id
+                && $linea->estado !== EventoInscripcionPersona::ESTADO_CANCELADA
+        );
+        if ($lineas->isEmpty()) {
+            return;
+        }
+
+        $tipoId = $root->tipo_seguro_id
+            ?? TipoSeguro::query()->where('tipo', TipoSeguro::TIPO_EVENTO)->where('activo', true)->value('id');
+        if (! $tipoId) {
+            throw ValidationException::withMessages([
+                'seguro' => ['No hay tipo de seguro EVENTO configurado.'],
+            ]);
+        }
+
+        $inicio = $root->seguro_fecha_inicio
+            ? Carbon::parse($root->seguro_fecha_inicio)
+            : Carbon::parse($root->starts_at)->startOfDay();
+        $fin = $root->seguro_fecha_fin
+            ? Carbon::parse($root->seguro_fecha_fin)
+            : Carbon::parse($root->ends_at)->startOfDay();
+
+        foreach ($lineas as $linea) {
+            if ($this->estaCubierta((int) $linea->persona_id, $root)['cubierta']) {
+                continue;
+            }
+
+            $seguro = Seguro::query()->updateOrCreate(
+                [
+                    'persona_id' => $linea->persona_id,
+                    'evento_id' => $root->id,
+                    'tipo_seguro_id' => $tipoId,
+                    'inscripcion_id' => $inscripcion->id,
+                ],
+                [
+                    'valor' => (float) $linea->valor_seguro,
+                    'fecha_inicio' => $inicio->toDateString(),
+                    'fecha_fin' => $fin->toDateString(),
+                    'estado' => Seguro::ESTADO_PENDIENTE,
+                ]
+            );
+
+            EventoPago::query()->updateOrCreate(
+                [
+                    'pagable_type' => Seguro::class,
+                    'pagable_id' => $seguro->id,
+                ],
+                [
+                    'inscripcion_id' => $inscripcion->id,
+                    'monto' => $seguro->valor,
+                    'moneda' => 'COP',
+                    'estado' => EventoPago::ESTADO_PENDIENTE,
+                ]
+            );
+        }
     }
 
     public function listTipos(bool $soloActivos = true): Collection

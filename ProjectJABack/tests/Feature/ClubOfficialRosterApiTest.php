@@ -8,6 +8,8 @@ use App\Modules\Clubs\Excel\ClubOfficialRosterWorkbook;
 use App\Modules\Clubs\Models\Club;
 use App\Modules\Clubs\Models\Persona;
 use App\Modules\Events\Models\Event;
+use App\Modules\Events\Models\EventoInscripcion;
+use App\Modules\Events\Models\EventoInscripcionPersona;
 use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
 use Database\Seeders\OrganizacionCatalogSeeder;
@@ -194,7 +196,52 @@ class ClubOfficialRosterApiTest extends TestCase
         @unlink($path);
     }
 
-    public function test_downloaded_member_can_change_identification(): void
+    public function test_export_omits_people_in_pending_or_approved_movement(): void
+    {
+        [$admin, $event, $clubOrg] = $this->clubEnrollmentContext('excel-omit');
+        $pendiente = $this->createPersonaInOrg($clubOrg, [
+            'identificacion' => '1001',
+            'nombre1' => 'Nora',
+            'apellido1' => 'Pendiente',
+        ]);
+        $aprobada = $this->createPersonaInOrg($clubOrg, [
+            'identificacion' => '1002',
+            'nombre1' => 'Vera',
+            'apellido1' => 'Aprobada',
+        ]);
+        $rechazada = $this->createPersonaInOrg($clubOrg, [
+            'identificacion' => '1003',
+            'nombre1' => 'Lina',
+            'apellido1' => 'Rechazada',
+        ]);
+        $libre = $this->createPersonaInOrg($clubOrg, [
+            'identificacion' => '1004',
+            'nombre1' => 'Sara',
+            'apellido1' => 'Libre',
+        ]);
+        $cancelada = $this->createPersonaInOrg($clubOrg, [
+            'identificacion' => '1005',
+            'nombre1' => 'Iris',
+            'apellido1' => 'Cancelada',
+        ]);
+
+        $this->attachToInscription($event, $clubOrg, $admin, $pendiente, EventoInscripcion::ESTADO_PENDIENTE_REVISION);
+        $this->attachToInscription($event, $clubOrg, $admin, $aprobada, EventoInscripcion::ESTADO_APROBADA);
+        $this->attachToInscription($event, $clubOrg, $admin, $rechazada, EventoInscripcion::ESTADO_NO_APROBADA);
+        $this->attachToInscription($event, $clubOrg, $admin, $cancelada, EventoInscripcion::ESTADO_APROBADA, EventoInscripcionPersona::ESTADO_CANCELADA);
+
+        $response = $this->get('/api/v1/events/'.$event->id.'/listado-oficial');
+        $response->assertOk();
+        $shared = $this->xlsxSharedStrings($response->getContent());
+
+        $this->assertStringNotContainsString('Pendiente', $shared);
+        $this->assertStringNotContainsString('Aprobada', $shared);
+        $this->assertStringContainsString('Rechazada', $shared);
+        $this->assertStringContainsString('Libre', $shared);
+        $this->assertStringContainsString('Cancelada', $shared);
+    }
+
+    public function test_new_document_on_existing_row_creates_another_member(): void
     {
         [$admin, $event, $clubOrg] = $this->clubEnrollmentContext('excel-id');
         $persona = $this->createPersonaInOrg($clubOrg, [
@@ -205,8 +252,8 @@ class ClubOfficialRosterApiTest extends TestCase
 
         $path = $this->writeWorkbook([[
             'persona_id' => $persona->id,
-            'nombre1' => 'Sofía',
-            'apellido1' => 'Leal',
+            'nombre1' => 'Laura',
+            'apellido1' => 'Nueva',
             'tipo_identificacion' => 'TI',
             'identificacion' => '333444',
             'fecha_nacimiento' => '2010-01-15',
@@ -218,13 +265,23 @@ class ClubOfficialRosterApiTest extends TestCase
             'archivo' => new UploadedFile($path, 'listado.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', null, true),
         ], ['Accept' => 'application/json'])
             ->assertOk()
-            ->assertJsonPath('data.updated', 1)
-            ->assertJsonPath('data.miembros.0.id', $persona->id)
+            ->assertJsonPath('data.created', 1)
+            ->assertJsonPath('data.updated', 0)
             ->assertJsonPath('data.miembros.0.identificacion', '333444');
 
         $persona->refresh();
-        $this->assertSame('TI', $persona->tipo_identificacion);
-        $this->assertSame('333444', $persona->identificacion);
+        $this->assertSame('111222', $persona->identificacion);
+        $this->assertSame('Sofía', $persona->nombre1);
+        $created = Persona::query()->where('identificacion', '333444')->first();
+        $this->assertNotNull($created);
+        $this->assertNotSame($persona->id, $created->id);
+        $this->assertTrue(
+            PersonaOrganizacion::query()
+                ->where('persona_id', $created->id)
+                ->where('organizacion_id', $clubOrg->id)
+                ->where('estado', true)
+                ->exists()
+        );
         @unlink($path);
     }
 
@@ -392,6 +449,33 @@ class ClubOfficialRosterApiTest extends TestCase
         Sanctum::actingAs($admin->fresh());
 
         return [$admin->fresh(), Event::query()->findOrFail($eventId), $clubOrg];
+    }
+
+    private function attachToInscription(
+        Event $event,
+        Organizacion $org,
+        User $actor,
+        Persona $persona,
+        string $estadoInscripcion,
+        string $estadoPersona = EventoInscripcionPersona::ESTADO_PENDIENTE,
+    ): void {
+        $inscripcion = EventoInscripcion::query()->create([
+            'evento_id' => $event->id,
+            'tipo' => EventoInscripcion::TIPO_CLUB,
+            'organizacion_id' => $org->id,
+            'estado' => $estadoInscripcion,
+            'total_declarado' => 0,
+            'inscrito_por' => $actor->id,
+        ]);
+        EventoInscripcionPersona::query()->create([
+            'inscripcion_id' => $inscripcion->id,
+            'persona_id' => $persona->id,
+            'tipo' => EventoInscripcionPersona::TIPO_MIEMBRO,
+            'referencia_cliente' => 'persona:'.$persona->id,
+            'nombre_snapshot' => $persona->nombre1.' '.$persona->apellido1,
+            'identificacion_snapshot' => $persona->identificacion,
+            'estado' => $estadoPersona,
+        ]);
     }
 
     private function createOrg(string $nombre, ?int $padreId = null, int $tipoId = Organizacion::TIPO_UNION): Organizacion

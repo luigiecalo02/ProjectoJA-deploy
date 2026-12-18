@@ -8,6 +8,8 @@ use App\Modules\Clubs\Models\Persona;
 use App\Modules\Clubs\Services\ClubService;
 use App\Modules\Clubs\Services\PersonaService;
 use App\Modules\Events\Models\Event;
+use App\Modules\Events\Models\EventoInscripcion;
+use App\Modules\Events\Models\EventoInscripcionPersona;
 use App\Modules\Events\Services\EventParticipationService;
 use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
@@ -34,7 +36,10 @@ final class ClubOfficialRosterService
         $context = $this->participation->assertClubDirectorContext($actor);
         $club = $this->clubFromContext((int) $context['organizacion_id']);
         $header = $this->header($club, $event);
-        $contents = $this->workbook->build($header, $this->existingRows($club, (int) $context['organizacion_id']));
+        $contents = $this->workbook->build(
+            $header,
+            $this->existingRows($club, (int) $context['organizacion_id'], (int) $event->id),
+        );
         $filename = Str::slug('listado-oficial-'.$club->nombre).'.xlsx';
 
         return response($contents, 200, [
@@ -254,12 +259,14 @@ final class ClubOfficialRosterService
     /**
      * @return list<array<string, mixed>>
      */
-    private function existingRows(Club $club, int $organizacionId): array
+    private function existingRows(Club $club, int $organizacionId, int $eventoId): array
     {
+        $bloqueados = $this->personaIdsConMovimientoCerrado($eventoId, $organizacionId);
         $personaIds = PersonaOrganizacion::query()
             ->where('organizacion_id', $organizacionId)
             ->where('estado', true)
-            ->pluck('persona_id');
+            ->pluck('persona_id')
+            ->reject(fn ($id) => isset($bloqueados[(int) $id]));
 
         $cargoPorPersona = [];
         foreach ($this->clubService->boardAssignments($club) as $assignment) {
@@ -294,6 +301,28 @@ final class ClubOfficialRosterService
                 'inscripcion' => false,
                 'seguro' => false,
             ])
+            ->all();
+    }
+
+    /**
+     * @return array<int, true>
+     */
+    private function personaIdsConMovimientoCerrado(int $eventoId, int $organizacionId): array
+    {
+        return EventoInscripcionPersona::query()
+            ->whereNotNull('persona_id')
+            ->where('estado', '!=', EventoInscripcionPersona::ESTADO_CANCELADA)
+            ->whereHas('inscripcion', function ($query) use ($eventoId, $organizacionId) {
+                $query->where('evento_id', $eventoId)
+                    ->where('organizacion_id', $organizacionId)
+                    ->whereIn('estado', [
+                        EventoInscripcion::ESTADO_PENDIENTE_REVISION,
+                        EventoInscripcion::ESTADO_EN_REVISION,
+                        EventoInscripcion::ESTADO_APROBADA,
+                    ]);
+            })
+            ->pluck('persona_id')
+            ->mapWithKeys(fn ($id) => [(int) $id => true])
             ->all();
     }
 
@@ -375,46 +404,27 @@ final class ClubOfficialRosterService
     private function resolveImportPersona(array $row, array $payload, int $organizacionId): array
     {
         $excelRow = (int) $row['row'];
-        $personaId = (int) ($row['persona_id'] ?? 0);
-        if ($personaId > 0) {
-            $byId = Persona::query()->find($personaId);
-            if ($byId) {
-                if ($this->belongsToOrganization($byId, $organizacionId)) {
-                    $duplicate = $this->personaByIdentity($payload, $byId->id);
-                    if ($duplicate !== null) {
-                        if (! $this->belongsToOrganization($duplicate, $organizacionId)) {
-                            return ['persona' => null, 'conflict' => $this->otherOrganizationConflict($excelRow, $payload, $duplicate)];
-                        }
-                        throw ValidationException::withMessages([
-                            'identificacion' => ['La identificación ya pertenece a otro integrante de este club.'],
-                        ]);
-                    }
-
-                    return ['persona' => $byId, 'conflict' => null];
-                }
-
-                return ['persona' => null, 'conflict' => $this->otherOrganizationConflict($excelRow, $payload, $byId)];
-            }
-        }
-
         $byIdentity = $this->personaByIdentity($payload);
-        if ($byIdentity === null) {
-            $trashed = $this->personaByIdentity($payload, null, true);
-            if ($trashed !== null) {
-                throw ValidationException::withMessages([
-                    'identificacion' => [
-                        'El documento '.$payload['identificacion'].' ya existe como registro inactivo. No se creó de nuevo.',
-                    ],
-                ]);
+        if ($byIdentity !== null) {
+            if (! $this->belongsToOrganization($byIdentity, $organizacionId)) {
+                return ['persona' => null, 'conflict' => $this->otherOrganizationConflict($excelRow, $payload, $byIdentity)];
             }
 
-            return ['persona' => null, 'conflict' => null];
-        }
-        if ($this->belongsToOrganization($byIdentity, $organizacionId)) {
             return ['persona' => $byIdentity, 'conflict' => null];
         }
 
-        return ['persona' => null, 'conflict' => $this->otherOrganizationConflict($excelRow, $payload, $byIdentity)];
+        $trashed = $this->personaByIdentity($payload, null, true);
+        if ($trashed !== null) {
+            throw ValidationException::withMessages([
+                'identificacion' => [
+                    'El documento '.$payload['identificacion'].' ya existe como registro inactivo. No se creó de nuevo.',
+                ],
+            ]);
+        }
+
+        // El documento no existe: se crea una persona nueva aunque la fila
+        // conserve el id de alguien que venía en la plantilla.
+        return ['persona' => null, 'conflict' => null];
     }
 
     /**

@@ -22,14 +22,19 @@ final class SeguroConsultaController
         );
 
         $validated = $request->validate([
-            'q' => ['required', 'string', 'min:2', 'max:120'],
+            'q' => ['nullable', 'string', 'min:2', 'max:120'],
+            'solo_con_seguro' => ['nullable', 'boolean'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
         ]);
 
+        $term = trim((string) ($validated['q'] ?? ''));
+        $soloConSeguro = $request->boolean('solo_con_seguro') || $term === '';
+
         return ApiResponse::fromPaginator($this->consultaService->search(
             $request->user(),
-            $validated['q'],
+            $term,
             (int) ($validated['per_page'] ?? 9),
+            $soloConSeguro,
         ));
     }
 }

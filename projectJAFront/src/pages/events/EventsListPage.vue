@@ -1070,7 +1070,7 @@ async function loadTiposEvento(): Promise<void> {
             <Button
               v-if="menuItemsFor(event).length"
               type="button"
-              icon="pi pi-bookmark"
+              icon="pi pi-ellipsis-v"
               text
               rounded
               class="event-card__menu-btn"

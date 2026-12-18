@@ -88,6 +88,10 @@ function appendEnrollPayload(body: FormData, value: unknown, prefix = ''): void 
     })
     return
   }
+  if (typeof value === 'boolean') {
+    body.append(prefix, value ? '1' : '0')
+    return
+  }
   if (typeof value === 'object') {
     for (const [key, child] of Object.entries(value)) {
       appendEnrollPayload(body, child, prefix ? `${prefix}[${key}]` : key)
@@ -246,10 +250,18 @@ export const eventsService = {
     q: string,
     page = 1,
     perPage = 9,
+    options: { soloConSeguro?: boolean } = {},
   ): Promise<SegurosConsultaPage> {
     const { data } = await api.get<ApiEnvelope<SeguroConsultaResultado[]>>(
       '/api/v1/events/seguros/consulta',
-      { params: { q, page, per_page: perPage } },
+      {
+        params: {
+          q: q || undefined,
+          page,
+          per_page: perPage,
+          solo_con_seguro: options.soloConSeguro ? 1 : undefined,
+        },
+      },
     )
     return {
       items: data.data ?? [],

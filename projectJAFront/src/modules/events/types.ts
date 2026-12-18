@@ -1302,6 +1302,7 @@ export interface EventoInscripcionEnrollPayload {
     fecha_nacimiento?: string | null
     parentesco?: string | null
     descuento_codigo?: string | null
+    incluir_seguro?: boolean
   }>
   reservas?: Array<{
     evento_producto_servicio_id: number

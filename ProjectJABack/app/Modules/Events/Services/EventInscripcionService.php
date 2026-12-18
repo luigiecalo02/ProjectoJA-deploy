@@ -17,7 +17,6 @@ use App\Modules\Events\Models\EventoServicioReserva;
 use App\Modules\Events\Models\Seguro;
 use App\Modules\Cabanas\Services\AsignacionCamaService;
 use App\Modules\Terrains\Models\EventoLote;
-use App\Modules\Events\Models\TipoSeguro;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
 use App\Modules\Settings\Services\CuentaBancariaService;
 use App\Modules\Shared\Models\StoredFile;
@@ -179,23 +178,13 @@ final class EventInscripcionService
                 $lineasPorReferencia[$row['ref']] = $linea;
                 $totalInscripcion += $valorInscripcion;
 
-                if ($root->requiere_seguro && $personaId) {
+                $quiereSeguro = ! array_key_exists('incluir_seguro', $row) || (bool) $row['incluir_seguro'];
+                if ($root->requiere_seguro && $quiereSeguro && $personaId) {
                     $cobertura = $this->seguroService->estaCubierta($personaId, $root);
                     if (! $cobertura['cubierta']) {
-                        $seguro = $this->crearSeguroEvento($personaId, $root, $inscripcion->id);
-                        $valorSeguro = (float) $seguro->valor;
-                        EventoPago::query()->updateOrCreate(
-                            [
-                                'pagable_type' => Seguro::class,
-                                'pagable_id' => $seguro->id,
-                            ],
-                            [
-                                'inscripcion_id' => $inscripcion->id,
-                                'monto' => $seguro->valor,
-                                'moneda' => 'COP',
-                                'estado' => EventoPago::ESTADO_PENDIENTE,
-                            ]
-                        );
+                        // El monto queda en la línea para el comprobante. El seguro se crea
+                        // cuando un directivo aprueba el pago.
+                        $valorSeguro = (float) ($root->seguro_valor ?? 0);
                     } elseif (
                         (int) ($cobertura['seguro']?->inscripcion_id ?? 0) === (int) $inscripcion->id
                     ) {
@@ -205,9 +194,7 @@ final class EventInscripcionService
                                 ?? 0
                         );
                     }
-                } elseif ($root->requiere_seguro) {
-                    // El acompañante aún no es una Persona canónica; se congela el costo
-                    // dentro de su línea de inscripción.
+                } elseif ($root->requiere_seguro && $quiereSeguro) {
                     $valorSeguro = (float) ($root->seguro_valor ?? 0);
                 }
 
@@ -636,6 +623,7 @@ final class EventInscripcionService
         ]);
 
         if ($estado === EventoInscripcion::ESTADO_APROBADA) {
+            $this->seguroService->crearMarcadosPendientes($inscripcion);
             Seguro::query()
                 ->where('inscripcion_id', $inscripcion->id)
                 ->where('estado', Seguro::ESTADO_PENDIENTE)
@@ -723,39 +711,6 @@ final class EventInscripcionService
         }
 
         return $inscripcion;
-    }
-
-    private function crearSeguroEvento(int $personaId, Event $root, int $inscripcionId): Seguro
-    {
-        $tipoId = $root->tipo_seguro_id
-            ?? TipoSeguro::query()->where('tipo', TipoSeguro::TIPO_EVENTO)->where('activo', true)->value('id');
-        if (! $tipoId) {
-            throw ValidationException::withMessages([
-                'seguro' => ['No hay tipo de seguro EVENTO configurado.'],
-            ]);
-        }
-
-        $inicio = $root->seguro_fecha_inicio
-            ? Carbon::parse($root->seguro_fecha_inicio)
-            : Carbon::parse($root->starts_at)->startOfDay();
-        $fin = $root->seguro_fecha_fin
-            ? Carbon::parse($root->seguro_fecha_fin)
-            : Carbon::parse($root->ends_at)->startOfDay();
-
-        return Seguro::query()->updateOrCreate(
-            [
-                'persona_id' => $personaId,
-                'evento_id' => $root->id,
-                'tipo_seguro_id' => $tipoId,
-                'inscripcion_id' => $inscripcionId,
-            ],
-            [
-                'valor' => (float) ($root->seguro_valor ?? 0),
-                'fecha_inicio' => $inicio->toDateString(),
-                'fecha_fin' => $fin->toDateString(),
-                'estado' => Seguro::ESTADO_PENDIENTE,
-            ]
-        );
     }
 
     private function storeComprobanteFile(
@@ -939,6 +894,9 @@ final class EventInscripcionService
                     'fecha_nacimiento' => $row['fecha_nacimiento'] ?? null,
                     'parentesco' => $row['parentesco'] ?? null,
                     'descuento_codigo' => $row['descuento_codigo'] ?? null,
+                    'incluir_seguro' => array_key_exists('incluir_seguro', $row)
+                        ? (bool) $row['incluir_seguro']
+                        : true,
                 ];
             }, $data['participantes']));
         }

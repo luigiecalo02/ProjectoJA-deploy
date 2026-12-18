@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from 'primevue/usetoast'
+import Button from 'primevue/button'
+import Column from 'primevue/column'
+import DataTable from 'primevue/datatable'
 import Message from 'primevue/message'
 import Paginator from 'primevue/paginator'
 import Tag from 'primevue/tag'
 import AppSearchField from '@/components/AppSearchField.vue'
+import PageLoader from '@/components/PageLoader.vue'
 import { eventsService } from '@/services/eventsService'
 import { getApiErrorMessage } from '@/services/api'
 import type { SeguroConsultaResultado } from '@/modules/events/types'
@@ -13,12 +17,26 @@ import type { PaginationMeta } from '@/types/api'
 
 const { t } = useI18n()
 const toast = useToast()
+
+const VIEW_STORAGE_KEY = 'pj.segurosConsulta.view'
+const CARDS_PAGE_SIZE = 9
+const LIST_PAGE_SIZE = 20
+
+function readViewMode(): 'cards' | 'list' {
+  try {
+    return localStorage.getItem(VIEW_STORAGE_KEY) === 'list' ? 'list' : 'cards'
+  } catch {
+    return 'cards'
+  }
+}
+
 const query = ref('')
 const loading = ref(false)
 const searched = ref(false)
 const results = ref<SeguroConsultaResultado[]>([])
 const pagination = ref<PaginationMeta | null>(null)
-const perPage = 9
+const viewMode = ref<'cards' | 'list'>(readViewMode())
+const perPage = computed(() => (viewMode.value === 'list' ? LIST_PAGE_SIZE : CARDS_PAGE_SIZE))
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let requestSequence = 0
 
@@ -32,19 +50,43 @@ const rangeLabel = computed(() => {
   return t('segurosConsulta.resultsRange', { from, to, total: pagination.value.total })
 })
 
+const emptyMessage = computed(() =>
+  viewMode.value === 'list' && !query.value.trim()
+    ? t('segurosConsulta.emptyInsured')
+    : t('segurosConsulta.empty'),
+)
+
 function formatDate(value?: string | null): string {
   if (!value) return '—'
   const [year, month, day] = value.slice(0, 10).split('-').map(Number)
   return new Date(year, month - 1, day).toLocaleDateString('es-CO')
 }
 
+function identityOf(item: SeguroConsultaResultado): string {
+  return [item.tipo_identificacion, item.identificacion].filter(Boolean).join(' ') || '—'
+}
+
+function remainingLabel(item: SeguroConsultaResultado): string {
+  if (!item.vigente) return '—'
+  return String(item.dias_restantes)
+}
+
+function canQuery(term: string): boolean {
+  if (viewMode.value === 'list') return term.length === 0 || term.length >= 2
+  return term.length >= 2
+}
+
+function resetResults(): void {
+  results.value = []
+  pagination.value = null
+  searched.value = false
+}
+
 async function search(page = 1, showWarning = false): Promise<void> {
   const term = query.value.trim()
-  if (term.length < 2) {
-    results.value = []
-    pagination.value = null
-    searched.value = false
-    if (showWarning) {
+  if (!canQuery(term)) {
+    resetResults()
+    if (showWarning && viewMode.value === 'cards') {
       toast.add({
         severity: 'warn',
         summary: t('common.warning'),
@@ -58,7 +100,9 @@ async function search(page = 1, showWarning = false): Promise<void> {
   const sequence = ++requestSequence
   loading.value = true
   try {
-    const response = await eventsService.consultarSeguros(term, page, perPage)
+    const response = await eventsService.consultarSeguros(term, page, perPage.value, {
+      soloConSeguro: viewMode.value === 'list',
+    })
     if (sequence !== requestSequence) return
     results.value = response.items
     pagination.value = response.pagination
@@ -78,12 +122,14 @@ async function search(page = 1, showWarning = false): Promise<void> {
 
 function scheduleSearch(): void {
   if (debounceTimer) clearTimeout(debounceTimer)
-  if (query.value.trim().length < 2) {
+  const term = query.value.trim()
+  if (viewMode.value === 'cards' && term.length < 2) {
     requestSequence += 1
     loading.value = false
-    results.value = []
-    pagination.value = null
-    searched.value = false
+    resetResults()
+    return
+  }
+  if (viewMode.value === 'list' && term.length === 1) {
     return
   }
   debounceTimer = setTimeout(() => void search(1), 350)
@@ -94,6 +140,18 @@ function onPage(event: { page: number }): void {
 }
 
 watch(query, scheduleSearch)
+watch(viewMode, (mode) => {
+  try {
+    localStorage.setItem(VIEW_STORAGE_KEY, mode)
+  } catch {
+    /* ignore */
+  }
+  void search(1)
+})
+
+onMounted(() => {
+  if (viewMode.value === 'list') void search(1)
+})
 
 onBeforeUnmount(() => {
   if (debounceTimer) clearTimeout(debounceTimer)
@@ -121,19 +179,39 @@ onBeforeUnmount(() => {
             :aria-label="t('segurosConsulta.searchAction')"
             @search="search(1, true)"
           />
+          <div class="insurance-views" role="group" :aria-label="t('segurosConsulta.viewMode')">
+            <Button
+              type="button"
+              size="small"
+              icon="pi pi-th-large"
+              :outlined="viewMode !== 'cards'"
+              :label="t('segurosConsulta.viewCards')"
+              @click="viewMode = 'cards'"
+            />
+            <Button
+              type="button"
+              size="small"
+              icon="pi pi-list"
+              :outlined="viewMode !== 'list'"
+              :label="t('segurosConsulta.viewList')"
+              @click="viewMode = 'list'"
+            />
+          </div>
         </div>
         <small class="search-panel__hint">
           <i class="pi pi-info-circle" />
-          {{ t('segurosConsulta.liveSearchHint') }}
+          {{ viewMode === 'list' ? t('segurosConsulta.listHint') : t('segurosConsulta.liveSearchHint') }}
         </small>
       </div>
     </div>
 
-    <Message v-if="searched && !results.length" severity="info" :closable="false">
-      {{ t('segurosConsulta.empty') }}
+    <PageLoader v-if="loading && !results.length" :label="t('common.loading')" />
+
+    <Message v-else-if="searched && !results.length" severity="info" :closable="false">
+      {{ emptyMessage }}
     </Message>
 
-    <div v-if="results.length" class="insurance-grid">
+    <div v-if="results.length && viewMode === 'cards'" class="insurance-grid">
       <article
         v-for="item in results"
         :key="item.persona_id"
@@ -144,7 +222,7 @@ onBeforeUnmount(() => {
           <div class="person-avatar"><i class="pi pi-user" /></div>
           <div class="person-info">
             <h2>{{ item.nombre }}</h2>
-            <span>{{ item.tipo_identificacion }} {{ item.identificacion }}</span>
+            <span>{{ identityOf(item) }}</span>
           </div>
           <Tag
             :value="item.vigente ? t('segurosConsulta.valid') : t('segurosConsulta.notValid')"
@@ -185,6 +263,48 @@ onBeforeUnmount(() => {
       </article>
     </div>
 
+    <div v-if="viewMode === 'list' && (results.length || searched)" class="pj-panel insurance-table">
+      <DataTable :value="results" data-key="persona_id" striped-rows>
+        <template #empty>
+          <p class="pj-muted">{{ emptyMessage }}</p>
+        </template>
+        <Column :header="t('segurosConsulta.person')" style="min-width: 14rem">
+          <template #body="{ data }">
+            <div class="table-person">
+              <div class="person-avatar person-avatar--sm"><i class="pi pi-user" /></div>
+              <strong>{{ data.nombre }}</strong>
+            </div>
+          </template>
+        </Column>
+        <Column :header="t('segurosConsulta.identification')" style="min-width: 10rem">
+          <template #body="{ data }">{{ identityOf(data) }}</template>
+        </Column>
+        <Column :header="t('segurosConsulta.valid')" style="min-width: 10rem">
+          <template #body="{ data }">
+            <Tag
+              :value="data.vigente ? t('segurosConsulta.valid') : t('segurosConsulta.notValid')"
+              :severity="data.vigente ? 'success' : 'danger'"
+            />
+          </template>
+        </Column>
+        <Column :header="t('segurosConsulta.remaining')" style="min-width: 8rem">
+          <template #body="{ data }">{{ remainingLabel(data) }}</template>
+        </Column>
+        <Column :header="t('segurosConsulta.type')" style="min-width: 10rem">
+          <template #body="{ data }">{{ data.seguro?.tipo || '—' }}</template>
+        </Column>
+        <Column :header="t('segurosConsulta.startDate')" style="min-width: 8rem">
+          <template #body="{ data }">{{ formatDate(data.seguro?.fecha_inicio) }}</template>
+        </Column>
+        <Column :header="t('segurosConsulta.endDate')" style="min-width: 8rem">
+          <template #body="{ data }">{{ formatDate(data.seguro?.fecha_fin) }}</template>
+        </Column>
+        <Column :header="t('segurosConsulta.event')" style="min-width: 12rem">
+          <template #body="{ data }">{{ data.seguro?.evento || '—' }}</template>
+        </Column>
+      </DataTable>
+    </div>
+
     <footer v-if="pagination && pagination.total > 0" class="results-footer">
       <span class="pj-muted">{{ rangeLabel }}</span>
       <Paginator
@@ -200,7 +320,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .insurance-page {
-  max-width: 72rem;
+  max-width: min(100%, 92rem);
   margin: 0 auto;
 }
 
@@ -225,6 +345,13 @@ onBeforeUnmount(() => {
   font-size: 1.25rem;
 }
 
+.person-avatar--sm {
+  width: 2.1rem;
+  height: 2.1rem;
+  font-size: 0.9rem;
+  border-radius: 9px;
+}
+
 .search-panel__content,
 .search-input {
   width: 100%;
@@ -242,6 +369,13 @@ onBeforeUnmount(() => {
 .search-panel__controls {
   display: flex;
   gap: 0.65rem;
+  align-items: center;
+}
+
+.insurance-views {
+  display: flex;
+  gap: 0.4rem;
+  flex-shrink: 0;
 }
 
 .search-panel__hint {
@@ -257,6 +391,17 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
   gap: 1rem;
   margin-top: 1rem;
+}
+
+.insurance-table {
+  margin-top: 1rem;
+  padding: 0.5rem;
+}
+
+.table-person {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
 }
 
 .insurance-card {
@@ -350,6 +495,7 @@ onBeforeUnmount(() => {
 
   .search-panel__controls {
     flex-direction: column;
+    align-items: stretch;
   }
 
   .results-footer {

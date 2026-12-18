@@ -17,8 +17,12 @@ final class SeguroConsultaService
     ) {}
 
     /** @return LengthAwarePaginator<int, array<string, mixed>> */
-    public function search(User $actor, string $term, int $perPage = 9): LengthAwarePaginator
-    {
+    public function search(
+        User $actor,
+        string $term = '',
+        int $perPage = 9,
+        bool $soloConSeguro = false,
+    ): LengthAwarePaginator {
         $term = trim($term);
         $organizationIds = $this->organizationAccess->personaListOrganizationIds($actor);
 
@@ -29,12 +33,22 @@ final class SeguroConsultaService
                     ->where('estado', true)
                     ->whereIn('organizacion_id', $organizationIds));
             })
-            ->where(function ($query) use ($term) {
-                $query->where('identificacion', 'like', "%{$term}%")
-                    ->orWhere('nombre1', 'like', "%{$term}%")
-                    ->orWhere('nombre2', 'like', "%{$term}%")
-                    ->orWhere('apellido1', 'like', "%{$term}%")
-                    ->orWhere('apellido2', 'like', "%{$term}%");
+            ->when($soloConSeguro || $term === '', function ($query) {
+                $query->whereExists(function ($seguros) {
+                    $seguros->selectRaw('1')
+                        ->from('seguros')
+                        ->whereColumn('seguros.persona_id', 'personas.id')
+                        ->where('seguros.estado', '!=', Seguro::ESTADO_ANULADO);
+                });
+            })
+            ->when($term !== '', function ($query) use ($term) {
+                $query->where(function ($query) use ($term) {
+                    $query->where('identificacion', 'like', "%{$term}%")
+                        ->orWhere('nombre1', 'like', "%{$term}%")
+                        ->orWhere('nombre2', 'like', "%{$term}%")
+                        ->orWhere('apellido1', 'like', "%{$term}%")
+                        ->orWhere('apellido2', 'like', "%{$term}%");
+                });
             })
             ->orderBy('apellido1')
             ->orderBy('nombre1');

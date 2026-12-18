@@ -1163,6 +1163,10 @@ html.dark .user-menu__item--danger {
 }
 
 @media (max-width: 899px) {
+  .app-shell {
+    --pj-tabbar-clearance: calc(3.15rem + max(0.35rem, min(env(safe-area-inset-bottom, 0px), 0.65rem)));
+  }
+
   .mobile-tabbar {
     position: fixed;
     z-index: 30;
@@ -1170,10 +1174,9 @@ html.dark .user-menu__item--danger {
     right: 0;
     bottom: 0;
     display: flex;
-    align-items: stretch;
+    align-items: center;
     justify-content: space-around;
-    min-height: calc(3.35rem + env(safe-area-inset-bottom, 0px));
-    padding: 0.35rem 0.4rem env(safe-area-inset-bottom, 0px);
+    padding: 0.28rem 0.35rem max(0.28rem, min(env(safe-area-inset-bottom, 0px), 0.65rem));
     background: rgba(255, 255, 255, 0.86);
     border-top: 0.5px solid rgba(60, 60, 67, 0.18);
     backdrop-filter: saturate(180%) blur(20px);
@@ -1224,13 +1227,13 @@ html.dark .user-menu__item--danger {
   }
 
   .app-content {
-    padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+    padding-bottom: var(--pj-tabbar-clearance);
   }
 
   .page-chrome-fab {
     position: fixed;
     right: 1rem;
-    bottom: calc(5.15rem + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--pj-tabbar-clearance) + 0.4rem);
     z-index: 28;
     display: flex;
     flex-direction: column;
