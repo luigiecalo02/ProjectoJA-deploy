@@ -618,7 +618,8 @@ onUnmounted(() => {
         <ClubBoardPanel
           hide-hero
           :club-id="clubId"
-          :lock-director="lockIdentity"
+          :can-manage-director="isSuperAdmin"
+          :actor-persona-id="auth.user?.persona_id ?? null"
           @updated="onBoardUpdated"
         />
       </section>

@@ -1097,7 +1097,9 @@ class EventsApiTest extends TestCase
 
         $this->getJson("/api/v1/events/{$event->id}/inscripciones-revision")
             ->assertOk()
-            ->assertJsonCount(0, 'data');
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.evento.id', $event->id)
+            ->assertJsonPath('meta.evento.name', $event->name);
     }
 
     public function test_official_enrollment_change_requires_receipt(): void
@@ -1145,9 +1147,56 @@ class EventsApiTest extends TestCase
             ],
             'comprobante' => UploadedFile::fake()->image('recibo.jpg'),
             'comprobante_valor' => 0,
-        ])->assertCreated()->assertJsonPath('data.estado', EventoInscripcion::ESTADO_PENDIENTE_REVISION);
+        ])->assertCreated()
+            ->assertJsonPath('data.estado', EventoInscripcion::ESTADO_PENDIENTE_REVISION)
+            ->assertJsonPath('data.movimientos.1.cambios.resumen.filas.0.cambio', 'nuevo');
 
         $this->assertGreaterThanOrEqual(2, EventoInscripcionMovimiento::query()->count());
+    }
+
+    public function test_approved_enrollment_keeps_paid_participants_and_allows_additions(): void
+    {
+        Storage::fake('public');
+        [$admin, $event, $persona] = $this->clubEnrollmentContext('Aprobado');
+        $otro = $this->personaInClub((int) $admin->active_organizacion_id);
+        Sanctum::actingAs($admin);
+
+        $created = $this->postJson("/api/v1/events/{$event->id}/enroll", [
+            'participantes' => [[
+                'ref' => 'miembro:'.$persona->id,
+                'persona_id' => $persona->id,
+                'tipo' => 'miembro',
+            ]],
+        ])->assertCreated();
+
+        EventoInscripcion::query()->whereKey($created->json('data.id'))->update([
+            'estado' => EventoInscripcion::ESTADO_APROBADA,
+        ]);
+
+        $this->postJson("/api/v1/events/{$event->id}/enroll", [
+            'participantes' => [[
+                'ref' => 'miembro:'.$otro->id,
+                'persona_id' => $otro->id,
+                'tipo' => 'miembro',
+            ]],
+        ])->assertStatus(422)->assertJsonValidationErrors(['participantes']);
+
+        $this->post("/api/v1/events/{$event->id}/enroll", [
+            'participantes' => [
+                [
+                    'ref' => 'miembro:'.$persona->id,
+                    'persona_id' => $persona->id,
+                    'tipo' => 'miembro',
+                ],
+                [
+                    'ref' => 'miembro:'.$otro->id,
+                    'persona_id' => $otro->id,
+                    'tipo' => 'miembro',
+                ],
+            ],
+            'comprobante' => UploadedFile::fake()->image('recibo.jpg'),
+            'comprobante_valor' => 0,
+        ])->assertCreated()->assertJsonPath('data.estado', EventoInscripcion::ESTADO_PENDIENTE_REVISION);
     }
 
     public function test_subevent_persists_edit_after_end_flag(): void
@@ -1295,8 +1344,6 @@ class EventsApiTest extends TestCase
             'tipos' => ['conquistadores'],
             'is_active' => true,
         ]);
-        $admin->forceFill(['active_organizacion_id' => $clubOrg->id])->save();
-
         Sanctum::actingAs($admin);
         $eventId = $this->postJson('/api/v1/events', [
             'name' => 'Evento '.$suffix,
@@ -1309,6 +1356,7 @@ class EventsApiTest extends TestCase
             'requiere_pago' => false,
         ])->assertCreated()->json('data.id');
 
+        $admin->forceFill(['active_organizacion_id' => $clubOrg->id])->save();
         $event = Event::query()->findOrFail($eventId);
         $persona = $this->personaInClub($clubOrg->id);
 

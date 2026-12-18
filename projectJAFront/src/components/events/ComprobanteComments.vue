@@ -15,6 +15,18 @@ const props = defineProps<{
   comentarios: EventoInscripcionComprobanteComentario[]
 }>()
 
+const detailsOpen = ref(false)
+
+function open(): void {
+  detailsOpen.value = true
+}
+
+function onToggle(event: Event): void {
+  detailsOpen.value = (event.currentTarget as HTMLDetailsElement).open
+}
+
+defineExpose({ open })
+
 const emit = defineEmits<{
   added: [comment: EventoInscripcionComprobanteComentario]
 }>()
@@ -54,7 +66,7 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <details class="receipt-comments">
+  <details class="receipt-comments" :open="detailsOpen" @toggle="onToggle">
     <summary>
       <i class="pi pi-comments" />
       {{ t('events.comprobantesComments') }}

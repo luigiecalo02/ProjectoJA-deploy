@@ -21,6 +21,22 @@ function readStoredUser(): AuthUser | null {
   }
 }
 
+function readStoredImpersonator(): AuthUser['impersonator'] {
+  const raw = localStorage.getItem(IMPERSONATOR_USER_KEY)
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as AuthUser
+    if (!parsed?.id || !parsed.name) return null
+    return {
+      id: parsed.id,
+      name: parsed.name,
+      email: parsed.email,
+    }
+  } catch {
+    return null
+  }
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const token = ref<string | null>(localStorage.getItem(TOKEN_KEY))
   const user = ref<AuthUser | null>(readStoredUser())
@@ -31,8 +47,13 @@ export const useAuthStore = defineStore('auth', () => {
   const requiresContext = computed(() => Boolean(user.value?.requires_context))
   const contexto = computed(() => user.value?.contexto ?? null)
   const contextOptions = computed(() => user.value?.context_options ?? [])
-  const isImpersonating = computed(() => Boolean(user.value?.impersonated || user.value?.impersonator))
-  const impersonator = computed(() => user.value?.impersonator ?? null)
+  const impersonator = computed(() => {
+    if (user.value?.impersonator) return user.value.impersonator
+    const backup = readStoredImpersonator()
+    if (backup && user.value && backup.id !== user.value.id) return backup
+    return null
+  })
+  const isImpersonating = computed(() => Boolean(user.value?.impersonated || impersonator.value))
   const canImpersonate = computed(() => {
     if (isImpersonating.value) return false
     return (
@@ -74,6 +95,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function login(payload: LoginPayload): Promise<void> {
+    clearImpersonatorBackup()
     const result = await authService.login(payload)
     persistSession(result.token, result.user)
   }

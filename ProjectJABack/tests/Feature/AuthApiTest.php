@@ -146,7 +146,7 @@ class AuthApiTest extends TestCase
         ]);
 
         Sanctum::actingAs($admin);
-        $this->postJson("/api/v1/auth/impersonate/{$target->id}")
+        $impersonation = $this->postJson("/api/v1/auth/impersonate/{$target->id}")
             ->assertOk()
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.user.id', $target->id)
@@ -154,8 +154,9 @@ class AuthApiTest extends TestCase
             ->assertJsonPath('data.user.impersonator.id', $admin->id)
             ->assertJsonStructure(['data' => ['token', 'user']]);
 
-        Sanctum::actingAs($target, ['impersonator:'.$admin->id]);
-        $this->postJson('/api/v1/auth/stop-impersonation')
+        $this->app['auth']->forgetGuards();
+        $this->withToken($impersonation->json('data.token'))
+            ->postJson('/api/v1/auth/stop-impersonation')
             ->assertOk()
             ->assertJsonPath('data.user.id', $admin->id)
             ->assertJsonPath('data.user.impersonated', false)
@@ -171,6 +172,31 @@ class AuthApiTest extends TestCase
         $this->postJson("/api/v1/auth/impersonate/{$target->id}")
             ->assertForbidden()
             ->assertJsonPath('message', 'No puedes entrar como este usuario.');
+    }
+
+    public function test_impersonation_survives_context_clear(): void
+    {
+        $admin = User::factory()->create(['email' => 'admin-context@test.local']);
+        $admin->forceFill(['is_admin' => true])->save();
+        $admin->clearPermissionCache();
+
+        $target = User::factory()->create([
+            'email' => 'pastor-context@test.local',
+            'is_active' => true,
+        ]);
+
+        $plain = $target->createToken('impersonation', ['impersonator:'.$admin->id])->plainTextToken;
+        $this->withToken($plain)
+            ->deleteJson('/api/v1/auth/context')
+            ->assertOk()
+            ->assertJsonPath('data.impersonated', true)
+            ->assertJsonPath('data.impersonator.id', $admin->id);
+
+        $this->withToken($plain)
+            ->getJson('/api/v1/auth/me')
+            ->assertOk()
+            ->assertJsonPath('data.impersonated', true)
+            ->assertJsonPath('data.impersonator.id', $admin->id);
     }
 
     public function test_admin_cannot_impersonate_self(): void

@@ -4,12 +4,16 @@ namespace App\Modules\Events\Services;
 
 use App\Models\User;
 use App\Modules\Cabanas\Models\AsignacionCama;
+use App\Modules\Clubs\Models\Club;
 use App\Modules\Cabanas\Services\ElegibilidadCamaService;
 use App\Modules\Events\Models\Event;
 use App\Modules\Events\Models\EventoActividadParticipante;
 use App\Modules\Events\Models\EventoEvidencia;
 use App\Modules\Events\Models\EventoInscripcion;
+use App\Modules\Events\Models\EventoInscripcionPersona;
 use App\Modules\Organizations\Services\OrganizationAccessService;
+use App\Modules\Terrains\Models\EventoTerreno;
+use App\Modules\Terrains\Services\AsignacionLoteService;
 
 /**
  * Enriquece el árbol de la lista de eventos con progreso (juez / director).
@@ -21,6 +25,7 @@ final class EventListEnricher
         private readonly EventParticipationService $participation,
         private readonly EventJudgeService $judgeService,
         private readonly ElegibilidadCamaService $elegibilidadCama,
+        private readonly AsignacionLoteService $asignacionLote,
     ) {}
 
     /**
@@ -41,19 +46,26 @@ final class EventListEnricher
             : false;
         $isJudge = $actor->can('evaluate', $rootModel);
         $directorOrgId = $this->tryDirectorOrgId($actor);
+        $payload['club_inscritos_propios'] = null;
+        $payload['club_acompanantes_propios'] = null;
+        if ($directorOrgId !== null) {
+            $counts = $this->clubRosterCounts((int) $rootModel->id, $directorOrgId);
+            $payload['club_inscritos_propios'] = $counts['inscritos'];
+            $payload['club_acompanantes_propios'] = $counts['acompanantes'];
+        }
 
         if (! $isJudge && $directorOrgId === null) {
-            return $payload;
+            return $this->withLotChoice($actor, $rootModel, $payload);
         }
 
         $this->judgeService->ensureTreeLoaded($rootModel, 8);
 
         // En contexto de director de club: evidencia del club (árbol completo).
         if ($directorOrgId !== null) {
-            return $this->enrichForDirector($directorOrgId, $rootModel, $payload);
+            return $this->withLotChoice($actor, $rootModel, $this->enrichForDirector($directorOrgId, $rootModel, $payload));
         }
 
-        return $this->enrichForJudge($actor, $rootModel, $payload);
+        return $this->withLotChoice($actor, $rootModel, $this->enrichForJudge($actor, $rootModel, $payload));
     }
 
     /**
@@ -208,7 +220,8 @@ final class EventListEnricher
 
         $payload['inscripcion_estado'] = $inscripcion?->estado;
         $payload['inscripcion_id'] = $inscripcion?->id;
-        $payload['puede_elegir_lote'] = $inscripcion?->estaAprobada() ?? false;
+        $payload['puede_elegir_lote'] = ($inscripcion?->estaAprobada() ?? false)
+            && EventoTerreno::seleccionLoteAbiertaParaEvento((int) $root->id);
 
         $inscribed = EventoActividadParticipante::query()
             ->where('organizacion_id', $orgId)
@@ -281,6 +294,98 @@ final class EventListEnricher
         }
 
         return $payload;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function withLotChoice(User $actor, Event $root, array $payload): array
+    {
+        if (! $actor->activeRoleHasPermission('events.self_assign')) {
+            $payload['puede_elegir_lote'] = false;
+            $payload['fecha_apertura_seleccion_lote'] = null;
+
+            return $payload;
+        }
+
+        $organizacion = $this->participation->activeClubOrganization($actor);
+        if (! $organizacion) {
+            $payload['puede_elegir_lote'] = false;
+
+            return $payload;
+        }
+
+        $aprobada = EventoInscripcion::query()
+            ->where('evento_id', $root->id)
+            ->where('tipo', 'club')
+            ->where('organizacion_id', $organizacion->id)
+            ->where('estado', EventoInscripcion::ESTADO_APROBADA)
+            ->exists();
+        $terreno = EventoTerreno::query()->where('evento_id', $root->id)->first();
+        $abierta = $terreno === null || $terreno->seleccionLoteAbierta();
+        $turno = $this->asignacionLote->turnoSeleccionLote((int) $root->id, (int) $organizacion->id);
+        $loteAsignado = $this->asignacionLote->loteActivoDeOrganizacion((int) $root->id, (int) $organizacion->id);
+        $yaTieneLote = $loteAsignado !== null;
+        $esperando = $aprobada && $abierta && $turno['aplica'] && ! $turno['puede'] && ! $yaTieneLote;
+        $revelarClubes = (bool) $terreno?->permitir_ver_clubes_asignados;
+        $payload['puede_elegir_lote'] = $aprobada && $abierta && $turno['puede'] && ! $yaTieneLote;
+        $payload['lote_asignado_codigo'] = $yaTieneLote ? $loteAsignado['codigo'] : null;
+        $payload['lote_asignado_tarjeta'] = null;
+        if ($yaTieneLote) {
+            $club = Club::query()->where('organizacion_id', $organizacion->id)->first();
+            $payload['lote_asignado_tarjeta'] = $club
+                ? $this->asignacionLote->tarjetaDeClub(
+                    $club,
+                    $loteAsignado['codigo'],
+                    $turno['puesto'],
+                )
+                : null;
+        }
+        $payload['fecha_apertura_seleccion_lote'] = $aprobada
+            ? $terreno?->fecha_apertura_seleccion_lote?->toIso8601String()
+            : null;
+        $payload['espera_turno_lote_activo'] = $esperando;
+        $payload['espera_turno_lote'] = $esperando && $revelarClubes
+            ? $turno['club_en_turno']
+            : null;
+        $payload['puesto_seleccion_lote'] = $aprobada ? $turno['puesto'] : null;
+        $payload['turno_seleccion_lote'] = $esperando ? $turno['turno_actual'] : null;
+
+        return $payload;
+    }
+
+    /**
+     * @return array{inscritos: int, acompanantes: int}
+     */
+    private function clubRosterCounts(int $eventoId, int $organizacionId): array
+    {
+        $inscripcionId = EventoInscripcion::query()
+            ->where('evento_id', $eventoId)
+            ->where('tipo', EventoInscripcion::TIPO_CLUB)
+            ->where('organizacion_id', $organizacionId)
+            ->where('estado', '!=', EventoInscripcion::ESTADO_NO_APROBADA)
+            ->value('id');
+
+        if (! $inscripcionId) {
+            return ['inscritos' => 0, 'acompanantes' => 0];
+        }
+
+        $porTipo = EventoInscripcionPersona::query()
+            ->where('inscripcion_id', $inscripcionId)
+            ->where('estado', '!=', EventoInscripcionPersona::ESTADO_CANCELADA)
+            ->selectRaw('tipo, COUNT(*) as total')
+            ->groupBy('tipo')
+            ->pluck('total', 'tipo');
+
+        $acompanantes = (int) ($porTipo[EventoInscripcionPersona::TIPO_ACOMPANANTE] ?? 0)
+            + (int) ($porTipo[EventoInscripcionPersona::TIPO_ACOMPANANTE_MENOR] ?? 0);
+
+        return [
+            'inscritos' => (int) ($porTipo[EventoInscripcionPersona::TIPO_MIEMBRO] ?? 0)
+                + (int) ($porTipo[EventoInscripcionPersona::TIPO_DIRECTIVA] ?? 0),
+            'acompanantes' => $acompanantes,
+        ];
     }
 
     private function tryDirectorOrgId(User $actor): ?int

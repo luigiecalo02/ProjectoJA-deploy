@@ -278,7 +278,7 @@ const routes: RouteRecordRaw[] = [
         path: 'events/:id/distribucion',
         name: 'events.distribucion',
         component: () => import('@/pages/terrenos/EventDistribucionTerrenoPage.vue'),
-        meta: { permissionsAny: ['terrenos.view', 'events.view'], titleKey: 'terrenos.distribucionTitle', backTo: { name: 'events' } },
+        meta: { permissionsAny: ['terrenos.view', 'events.view', 'events.self_assign'], titleKey: 'terrenos.distribucionTitle', backTo: { name: 'events' } },
       },
       {
         path: 'productos-servicios',

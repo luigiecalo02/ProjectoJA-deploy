@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
+import Checkbox from 'primevue/checkbox'
+import DatePicker from 'primevue/datepicker'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
 import Message from 'primevue/message'
@@ -37,6 +39,10 @@ const configs = ref<ConfiguracionTerreno[]>([])
 const selectedTerrenoId = ref<number | null>(null)
 const selectedConfigId = ref<number | null>(null)
 const distribucion = ref<EventoTerreno | null>(null)
+const fechaApertura = ref<Date | null>(null)
+const verClubesAsignados = ref(false)
+const inscribirEnOrden = ref(false)
+const savingApertura = ref(false)
 const detachVisible = ref(false)
 const configNombreResumen = ref<string | null>(null)
 
@@ -140,7 +146,14 @@ async function loadDistribucion(): Promise<void> {
     if (distribucion.value) {
       selectedTerrenoId.value = distribucion.value.terreno_id
       selectedConfigId.value = distribucion.value.configuracion_terreno_id ?? null
+      fechaApertura.value = aperturaDate(distribucion.value.fecha_apertura_seleccion_lote)
+      verClubesAsignados.value = distribucion.value.permitir_ver_clubes_asignados === true
+      inscribirEnOrden.value = distribucion.value.seleccion_lote_en_orden === true
       await resolveConfigNombre(distribucion.value)
+    } else {
+      fechaApertura.value = null
+      verClubesAsignados.value = false
+      inscribirEnOrden.value = false
     }
     emitSummary()
   } catch (error) {
@@ -197,6 +210,37 @@ async function detach(): Promise<void> {
     toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 4000 })
   } finally {
     attaching.value = false
+  }
+}
+
+function aperturaDate(value?: string | null): Date | null {
+  if (!value) return null
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+async function saveApertura(): Promise<void> {
+  if (!props.eventId || !canManage.value) return
+  savingApertura.value = true
+  try {
+    distribucion.value = await terrenosService.updateAperturaSeleccion(props.eventId, {
+      fecha_apertura_seleccion_lote: fechaApertura.value ? fechaApertura.value.toISOString() : null,
+      permitir_ver_clubes_asignados: verClubesAsignados.value,
+      seleccion_lote_en_orden: inscribirEnOrden.value,
+    })
+    fechaApertura.value = aperturaDate(distribucion.value.fecha_apertura_seleccion_lote)
+    verClubesAsignados.value = distribucion.value.permitir_ver_clubes_asignados === true
+    inscribirEnOrden.value = distribucion.value.seleccion_lote_en_orden === true
+    toast.add({
+      severity: 'success',
+      summary: t('common.success'),
+      detail: t('events.wizard.terrenoLotOpenSaved'),
+      life: 2200,
+    })
+  } catch (error) {
+    toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 4000 })
+  } finally {
+    savingApertura.value = false
   }
 }
 
@@ -331,6 +375,54 @@ onMounted(async () => {
             <span class="stat-card__label">{{ t('events.wizard.terrenoLotesDisponibles') }}</span>
             <strong>{{ lotesDisponiblesCount }}</strong>
             <small>{{ capacidadDisponible }} {{ t('events.wizard.terrenoAcampantes') }}</small>
+          </article>
+          <article class="stat-card lot-open">
+            <label for="fecha_apertura_lote">{{ t('events.wizard.terrenoLotOpenAt') }}</label>
+            <DatePicker
+              id="fecha_apertura_lote"
+              v-model="fechaApertura"
+              date-format="dd/mm/yy"
+              show-time
+              hour-format="12"
+              show-icon
+              show-clear
+              :disabled="!canManage"
+              class="w-full"
+            />
+            <small>{{ t('events.wizard.terrenoLotOpenHint') }}</small>
+            <label class="lot-reveal" for="ver_clubes_asignados">
+              <Checkbox
+                v-model="verClubesAsignados"
+                input-id="ver_clubes_asignados"
+                binary
+                :disabled="!canManage"
+              />
+              <span>
+                <strong>{{ t('events.wizard.terrenoLotRevealClubs') }}</strong>
+                <small>{{ t('events.wizard.terrenoLotRevealClubsHint') }}</small>
+              </span>
+            </label>
+            <label class="lot-reveal" for="inscribir_en_orden">
+              <Checkbox
+                v-model="inscribirEnOrden"
+                input-id="inscribir_en_orden"
+                binary
+                :disabled="!canManage"
+              />
+              <span>
+                <strong>{{ t('events.wizard.terrenoLotOrder') }}</strong>
+                <small>{{ t('events.wizard.terrenoLotOrderHint') }}</small>
+              </span>
+            </label>
+            <Button
+              v-if="canManage"
+              type="button"
+              size="small"
+              icon="pi pi-calendar"
+              :label="t('common.save')"
+              :loading="savingApertura"
+              @click="saveApertura"
+            />
           </article>
         </div>
 
@@ -472,6 +564,55 @@ onMounted(async () => {
 .stat-card small {
   font-size: 0.75rem;
   color: var(--pj-muted, #667);
+}
+
+.stat-card.lot-open {
+  grid-column: 1 / -1;
+  gap: 0.4rem;
+}
+
+.stat-card.lot-open label {
+  color: #071e48;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.stat-card.lot-open small {
+  color: #5b6b82;
+}
+
+.stat-card.lot-open :deep(.p-datepicker-input) {
+  color: #071e48 !important;
+  background: #fff;
+}
+
+.stat-card.lot-open :deep(.p-datepicker-input::placeholder) {
+  color: var(--p-form-field-placeholder-color, #5b6b82);
+}
+
+.lot-reveal {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin-top: 0.25rem;
+  cursor: pointer;
+}
+
+.lot-reveal span {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.lot-reveal strong {
+  color: #071e48;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.lot-reveal small {
+  color: #5b6b82;
+  font-size: 0.78rem;
+  font-weight: 500;
 }
 
 .toolbar {

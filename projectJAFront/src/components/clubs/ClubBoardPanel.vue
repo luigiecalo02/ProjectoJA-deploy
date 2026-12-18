@@ -20,6 +20,7 @@ import { brandConfig } from '@/config/brand'
 import type {
   BoardPosition,
   Club,
+  ClubPersona,
   DirectorsPayload,
   Persona,
 } from '@/modules/clubs/types'
@@ -46,7 +47,9 @@ interface CreateForm {
 
 const props = defineProps<{
   clubId: number
-  lockDirector?: boolean
+  /** Solo el super administrador puede cambiar o quitar un director ya asignado. */
+  canManageDirector?: boolean
+  actorPersonaId?: number | null
   hideHero?: boolean
 }>()
 
@@ -72,6 +75,7 @@ const assignments = reactive<Record<BoardPosition, Assignment | null>>({
   secretaria: null,
   tesorero: null,
 })
+const loadedDirectorPersonaId = ref<number | null>(null)
 
 const drawerOpen = ref(false)
 const editDrawerOpen = ref(false)
@@ -213,6 +217,47 @@ function applyAssignmentsFromClub(clubData: Club): void {
       ? { persona_id: persona.id, persona }
       : null
   }
+  loadedDirectorPersonaId.value = assignments.director?.persona_id ?? null
+}
+
+function directorSeatIsOccupied(): boolean {
+  return loadedDirectorPersonaId.value != null
+}
+
+function canModifyDirectorSeat(): boolean {
+  return !directorSeatIsOccupied() || props.canManageDirector === true
+}
+
+function actorHoldsDirectorSeat(): boolean {
+  return props.actorPersonaId != null
+    && loadedDirectorPersonaId.value === props.actorPersonaId
+}
+
+function personaFromMember(member: ClubPersona): Persona {
+  return {
+    id: member.id,
+    user_id: member.user_id ?? null,
+    tipo_identificacion: member.tipo_identificacion,
+    identificacion: member.identificacion,
+    nombre1: member.nombre1,
+    nombre2: member.nombre2 ?? null,
+    apellido1: member.apellido1,
+    apellido2: member.apellido2 ?? null,
+    fecha_nacimiento: null,
+    sexo: null,
+    telefono: member.telefono ?? null,
+    correo: member.correo ?? null,
+    direccion_actual: null,
+    full_name: member.full_name,
+  }
+}
+
+function memberMatches(member: ClubPersona, search: string): boolean {
+  const query = search.trim().toLowerCase()
+  if (!query) return true
+  return [member.full_name, member.identificacion, member.correo, member.nombre1, member.apellido1]
+    .filter(Boolean)
+    .some((value) => String(value).toLowerCase().includes(query))
 }
 
 async function loadPersonas(search = ''): Promise<void> {
@@ -220,13 +265,27 @@ async function loadPersonas(search = ''): Promise<void> {
   try {
     const padreId =
       club.value?.iglesia_organizacion_id ?? club.value?.organizacion?.padre?.id ?? null
-    const result = await personasService.list({
-      page: 1,
-      per_page: 50,
-      search: search.trim() || undefined,
-      organizacion_padre_id: padreId || undefined,
-    })
-    personas.value = result.items
+    let items: Persona[] = []
+    try {
+      const result = await personasService.list({
+        page: 1,
+        per_page: 100,
+        search: search.trim() || undefined,
+        organizacion_padre_id: padreId || undefined,
+        incluir_club_activo: true,
+      })
+      items = result.items
+    } catch {
+      items = []
+    }
+    const byId = new Map<number, Persona>()
+    for (const member of club.value?.personas ?? []) {
+      if (memberMatches(member, search)) byId.set(member.id, personaFromMember(member))
+    }
+    for (const person of items) byId.set(person.id, person)
+    personas.value = [...byId.values()].sort((left, right) =>
+      left.full_name.localeCompare(right.full_name, 'es'),
+    )
   } finally {
     loadingPersonas.value = false
   }
@@ -248,6 +307,7 @@ async function load(): Promise<void> {
 }
 
 function openChange(position: BoardPosition): void {
+  if (!canOpenChange(position)) return
   activePosition.value = position
   drawerTab.value = 'select'
   createError.value = ''
@@ -355,8 +415,20 @@ async function savePersonaEditAndAssign(): Promise<void> {
   }
 }
 
+function canOpenChange(position: BoardPosition): boolean {
+  return position !== 'director' || canModifyDirectorSeat()
+}
+
+function mayClearDirector(): boolean {
+  if (!directorSeatIsOccupied()) return true
+  if (!props.canManageDirector) return false
+  return !actorHoldsDirectorSeat()
+}
+
 function canClearPosition(position: BoardPosition): boolean {
-  return !(props.lockDirector && position === 'director')
+  if (!assignments[position]) return false
+  if (position !== 'director') return true
+  return mayClearDirector()
 }
 
 function clearPosition(position: BoardPosition): void {
@@ -451,6 +523,9 @@ async function save(): Promise<void> {
       const assigned = assignments[p.key]
 
       if (pending) {
+        if (p.key === 'director' && directorSeatIsOccupied() && !canModifyDirectorSeat()) {
+          continue
+        }
         directors[p.key] = {
           mode: 'select',
           persona_id: pending.persona.id,
@@ -461,6 +536,9 @@ async function save(): Promise<void> {
           },
         }
       } else if (assigned) {
+        if (p.key === 'director' && directorSeatIsOccupied() && !canModifyDirectorSeat()) {
+          continue
+        }
         directors[p.key] = {
           mode: 'select',
           persona_id: assigned.persona_id,
@@ -468,7 +546,7 @@ async function save(): Promise<void> {
             ? { user: { email: assigned.email, name: assigned.persona.full_name } }
             : {}),
         }
-      } else if (props.lockDirector && p.key === 'director') {
+      } else if (p.key === 'director' && directorSeatIsOccupied() && !mayClearDirector()) {
         continue
       } else {
         directors[p.key] = { clear: true }
@@ -594,6 +672,7 @@ onMounted(() => {
                 <strong>{{ t(p.labelKey) }}</strong>
               </div>
               <Button type="button"
+                v-if="canOpenChange(p.key)"
                 :label="assignments[p.key] ? t('clubs.boardChange') : t('clubs.boardAssign')"
                 size="small"
                 text
@@ -634,8 +713,11 @@ onMounted(() => {
               class="role-card__clear"
               @click="clearPosition(p.key)"
             />
-            <small v-else-if="assignments[p.key] && !canClearPosition(p.key)" class="pj-muted">
+            <small v-else-if="p.key === 'director' && assignments[p.key] && !canModifyDirectorSeat()" class="pj-muted">
               {{ t('miClub.directorLocked') }}
+            </small>
+            <small v-else-if="p.key === 'director' && assignments[p.key] && !canClearPosition(p.key)" class="pj-muted">
+              {{ t('miClub.directorSelfLocked') }}
             </small>
           </article>
         </div>
@@ -1109,14 +1191,20 @@ html.dark .role-card--tesorero .role-card__icon {
   margin-bottom: 0.35rem;
 }
 
+.personas-table {
+  color: #071e48;
+}
+
 .persona-cell {
   display: flex;
   align-items: center;
   gap: 0.55rem;
+  color: #071e48;
 }
 
 .persona-cell small {
   display: block;
+  color: #5b6b82;
 }
 
 .create-form,

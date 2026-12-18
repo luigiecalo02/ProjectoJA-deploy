@@ -134,12 +134,32 @@ final class RoleService
 
     public function pagesCatalog(): array
     {
-        return Page::query()
+        $pages = Page::query()
             ->where('is_active', true)
             ->with(['permissions' => fn ($q) => $q->orderBy('sort_order')])
             ->orderBy('sort_order')
             ->get()
             ->all();
+
+        $lotChoice = null;
+        foreach ($pages as $page) {
+            $lotChoice = $page->permissions->first(
+                fn ($permission) => $permission->name === 'events.self_assign',
+            );
+            if ($lotChoice) {
+                break;
+            }
+        }
+        if ($lotChoice) {
+            foreach ($pages as $page) {
+                if ($page->key !== 'campamentos' || $page->permissions->contains('id', $lotChoice->id)) {
+                    continue;
+                }
+                $page->permissions->push($lotChoice);
+            }
+        }
+
+        return $pages;
     }
 
     public function usersCountForRole(Role $role): int

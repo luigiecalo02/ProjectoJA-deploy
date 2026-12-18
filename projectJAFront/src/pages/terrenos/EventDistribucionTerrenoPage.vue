@@ -1,44 +1,44 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import { useMediaQuery } from '@vueuse/core'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
-import SelectButton from 'primevue/selectbutton'
 import Tag from 'primevue/tag'
 import Drawer from 'primevue/drawer'
 import Dialog from 'primevue/dialog'
 import PageLoader from '@/components/PageLoader.vue'
 import TerrenoMapCanvas from '@/components/terrenos/TerrenoMapCanvas.vue'
 import AsignarClubLoteDialog from '@/components/terrenos/AsignarClubLoteDialog.vue'
+import LotAssignmentSuccessDialog from '@/components/terrenos/LotAssignmentSuccessDialog.vue'
+import LotSelectionGuide from '@/components/terrenos/LotSelectionGuide.vue'
 import type { MapFeature } from '@/components/terrenos/TerrenoMapCanvas.vue'
 import { terrenosService } from '@/services/terrenosService'
-import { eventsService } from '@/services/eventsService'
-import { getApiErrorMessage } from '@/services/api'
+import { getApiErrorMessage, resolveFileUrl } from '@/services/api'
 import { usePermission } from '@/composables/usePermission'
 import { useRealtimeChannel } from '@/composables/useRealtimeChannel'
 import { useAuthStore } from '@/stores/auth'
-import type { ClubEvent } from '@/modules/events/types'
 import type {
+  AsignacionLote,
   ConfiguracionTerreno,
   EventoLote,
   EventoTerreno,
   EventoZona,
+  LotAssignmentCardData,
   MapLayerMode,
   Terreno,
 } from '@/modules/terrenos/types'
+import LotTurnWaitingBanner from '@/components/terrenos/LotTurnWaitingBanner.vue'
 
 const { t } = useI18n()
 const route = useRoute()
-const router = useRouter()
 const toast = useToast()
 const { can } = usePermission()
 const auth = useAuthStore()
 
 const eventId = computed(() => Number(route.params.id))
-const event = ref<ClubEvent | null>(null)
 const distribucion = ref<EventoTerreno | null>(null)
 const terrenos = ref<Terreno[]>([])
 const configs = ref<ConfiguracionTerreno[]>([])
@@ -51,6 +51,9 @@ const layer = ref<MapLayerMode>('satellite')
 const selectedLote = ref<EventoLote | null>(null)
 const selectedZona = ref<EventoZona | null>(null)
 const assignVisible = ref(false)
+const successVisible = ref(false)
+const successCard = ref<LotAssignmentCardData | null>(null)
+const guideVisible = ref(false)
 const detachVisible = ref(false)
 const drawerOpen = ref(false)
 const isMobile = useMediaQuery('(max-width: 900px)')
@@ -64,11 +67,40 @@ let realtimeRefreshPending = false
 
 const canAssign = computed(() => can('terrenos.assign') || can('terrenos.update'))
 const canOverride = computed(() => can('terrenos.override_capacity'))
-const isDirectorContext = computed(() => {
-  const role = (auth.contexto?.rol_name || '').toLowerCase()
-  return Boolean(auth.contexto?.organizacion_id) && (role === 'director' || role === 'subdirector')
+const lotSelectionOpen = computed(() => {
+  const raw = distribucion.value?.fecha_apertura_seleccion_lote
+  if (!raw) return true
+  const time = new Date(raw).getTime()
+  return !Number.isNaN(time) && time <= Date.now()
 })
-const canSelfAssign = computed(() => isDirectorContext.value && !canAssign.value)
+const canSelfAssign = computed(() =>
+  can('events.self_assign')
+  && !canAssign.value
+  && lotSelectionOpen.value
+  && distribucion.value?.puede_elegir_en_turno !== false,
+)
+const showLotTurnBanner = computed(() =>
+  can('events.self_assign')
+  && !canAssign.value
+  && !ownAssignment.value
+  && lotSelectionOpen.value
+  && distribucion.value?.puede_elegir_en_turno === false
+  && distribucion.value?.puesto_seleccion_lote != null
+  && distribucion.value?.turno_seleccion_lote != null,
+)
+const lotSelectionClosedLabel = computed(() => {
+  const raw = distribucion.value?.fecha_apertura_seleccion_lote
+  if (!raw) return ''
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString('es-CO', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+})
 
 watch(lotesPanelOpen, async () => {
   await nextTick()
@@ -182,6 +214,57 @@ const ownAssignment = computed(() => {
   )?.lote ?? null
 })
 
+const canOfferLotGuide = computed(() =>
+  Boolean(auth.contexto?.is_club)
+  && !ownAssignment.value
+  && !!distribucion.value,
+)
+
+function guideStorageKey(): string {
+  return `projectja.lot-guide.${eventId.value}`
+}
+
+function cardFromTarjeta(tarjeta: AsignacionLote['tarjeta']): LotAssignmentCardData | null {
+  if (!tarjeta?.club || !tarjeta.codigo) return null
+  return {
+    codigo: tarjeta.codigo,
+    puesto: tarjeta.puesto ?? null,
+    club: tarjeta.club,
+    logoUrl: resolveFileUrl(tarjeta.logo_url),
+    zona: tarjeta.zona,
+    distrito: tarjeta.distrito,
+    iglesia: tarjeta.iglesia,
+  }
+}
+
+function openAssignedCard(): void {
+  const card = cardFromTarjeta(distribucion.value?.lote_asignado_tarjeta)
+  if (!card) return
+  successCard.value = card
+  successVisible.value = true
+}
+
+function openLotGuide(): void {
+  guideVisible.value = true
+}
+
+function closeLotGuide(): void {
+  guideVisible.value = false
+  sessionStorage.setItem(guideStorageKey(), '1')
+}
+
+function maybeOpenLotGuide(): void {
+  if (!canOfferLotGuide.value) return
+  if (sessionStorage.getItem(guideStorageKey()) === '1') return
+  guideVisible.value = true
+}
+
+function focusOwnLot(): void {
+  if (canAssign.value) return
+  const lote = ownAssignment.value
+  if (lote) selectedLote.value = lote
+}
+
 function canChooseLote(lote: EventoLote): boolean {
   return canSelfAssign.value
     && !ownAssignment.value
@@ -234,20 +317,20 @@ async function loadConfigs(terrenoId: number | null): Promise<void> {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const [ev, dist, list] = await Promise.all([
-      eventsService.get(eventId.value),
+    const [dist, list] = await Promise.all([
       terrenosService.getDistribucion(eventId.value),
       canAssign.value
         ? terrenosService.list({ per_page: 100 })
         : Promise.resolve({ items: [] as Terreno[], pagination: null }),
     ])
-    event.value = ev
     distribucion.value = dist
     terrenos.value = list.items
     if (dist) {
       selectedTerrenoId.value = dist.terreno_id
       selectedConfigId.value = dist.configuracion_terreno_id ?? null
       lotesPanelOpen.value = canSelfAssign.value && !isMobile.value
+      focusOwnLot()
+      maybeOpenLotGuide()
     }
   } catch (error) {
     toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 4000 })
@@ -364,6 +447,7 @@ function onLoteContextMenu(payload: { feature: MapFeature; x: number; y: number 
 
 function openAssign(lote: EventoLote): void {
   closeLoteMenu()
+  if (!canAssign.value && !canSelfAssign.value) return
   if (canSelfAssign.value && !canChooseLote(lote)) {
     toast.add({
       severity: 'warn',
@@ -422,22 +506,29 @@ async function submitAssign(payload: {
   if (!selectedLote.value) return
   saving.value = true
   try {
+    let assigned: AsignacionLote | null = null
     if (canSelfAssign.value) {
-      await terrenosService.selfAssignLote(selectedLote.value.id, payload.observaciones)
+      assigned = await terrenosService.selfAssignLote(selectedLote.value.id, payload.observaciones)
     } else if (selectedLote.value.asignacion?.estado === 'activa') {
       if (!payload.club_id) return
       await terrenosService.updateAsignacion(selectedLote.value.asignacion.id, payload)
     } else {
       if (!payload.club_id) return
-      await terrenosService.assignLote(selectedLote.value.id, payload)
+      assigned = await terrenosService.assignLote(selectedLote.value.id, payload)
     }
     assignVisible.value = false
-    toast.add({
-      severity: 'success',
-      summary: t('common.success'),
-      detail: canSelfAssign.value ? t('terrenos.selfAssignSuccess') : t('terrenos.assignSuccess'),
-      life: 2500,
-    })
+    const card = cardFromTarjeta(assigned?.tarjeta)
+    if (card) {
+      successCard.value = card
+      successVisible.value = true
+    } else {
+      toast.add({
+        severity: 'success',
+        summary: t('common.success'),
+        detail: canSelfAssign.value ? t('terrenos.selfAssignSuccess') : t('terrenos.assignSuccess'),
+        life: 2500,
+      })
+    }
     await refreshDistribucion()
   } catch (error) {
     toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 4000 })
@@ -494,26 +585,36 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="distribucion-page">
-    <header class="distribucion-page__toolbar">
-      <Button icon="pi pi-arrow-left" text rounded @click="router.push({ name: 'events' })" />
-      <div class="title">
-        <h1 class="pj-display">{{ t('terrenos.distribucionTitle') }}</h1>
-        <p>{{ event?.nombre || '—' }}</p>
-        <div v-if="distribucion" class="legend toolbar-legend">
-          <span><i class="dot disponible" /> {{ t('terrenos.estado.disponible') }}</span>
-          <span><i class="dot asignado" /> {{ t('terrenos.estado.asignado') }}</span>
-          <span><i class="dot reservado" /> {{ t('terrenos.estado.reservado') }}</span>
-          <span><i class="dot no_disponible" /> {{ t('terrenos.estado.no_disponible') }}</span>
-        </div>
+    <header v-if="distribucion" class="distribucion-page__toolbar">
+      <div class="legend toolbar-legend">
+        <span><i class="dot disponible" /> {{ t('terrenos.estado.disponible') }}</span>
+        <span><i class="dot asignado" /> {{ t('terrenos.estado.asignado') }}</span>
+        <span><i class="dot reservado" /> {{ t('terrenos.estado.reservado') }}</span>
+        <span><i class="dot no_disponible" /> {{ t('terrenos.estado.no_disponible') }}</span>
       </div>
-      <SelectButton
-        v-if="distribucion"
-        v-model="layer"
-        :options="layerOptions"
-        option-label="label"
-        option-value="value"
-        :allow-empty="false"
+      <span class="toolbar-spacer" />
+      <Button
+        v-if="canOfferLotGuide"
+        :label="t('terrenos.lotGuideOpen')"
+        icon="pi pi-compass"
+        size="small"
+        severity="secondary"
+        outlined
+        @click="openLotGuide"
       />
+      <div class="filter-tabs layer-tabs" role="tablist" :aria-label="t('terrenos.toolbar.viewGroup')">
+        <button
+          v-for="option in layerOptions"
+          :key="option.value"
+          type="button"
+          role="tab"
+          :class="{ active: layer === option.value }"
+          :aria-selected="layer === option.value"
+          @click="layer = option.value"
+        >
+          {{ option.label }}
+        </button>
+      </div>
       <Button
         v-if="distribucion && !isMobile"
         :label="lotesPanelOpen ? t('terrenos.hideLotesList') : t('terrenos.showLotesList')"
@@ -575,13 +676,31 @@ onBeforeUnmount(() => {
       <p v-if="selectedTerrenoId && !configs.length" class="muted">{{ t('terrenos.noConfigs') }}</p>
     </div>
 
-    <div v-else-if="ownAssignment" class="self-assignment-banner">
+    <button
+      v-else-if="ownAssignment"
+      type="button"
+      class="self-assignment-banner self-assignment-banner--action"
+      @click="openAssignedCard"
+    >
       <i class="pi pi-map-marker" />
-      <div>
+      <span>
         <strong>{{ t('terrenos.selfAssignCurrent', { code: ownAssignment.codigo }) }}</strong>
         <span>{{ t('terrenos.selfAssignCurrentHint') }}</span>
+      </span>
+    </button>
+
+    <div v-else-if="can('events.self_assign') && !canAssign && !lotSelectionOpen" class="self-assignment-banner">
+      <i class="pi pi-clock" />
+      <div>
+        <strong>{{ t('terrenos.lotSelectionClosed', { when: lotSelectionClosedLabel }) }}</strong>
       </div>
     </div>
+    <LotTurnWaitingBanner
+      v-else-if="showLotTurnBanner && distribucion"
+      :position="distribucion.puesto_seleccion_lote!"
+      :current-position="distribucion.turno_seleccion_lote!"
+      :next-club="distribucion.club_en_turno"
+    />
 
     <div v-if="distribucion" class="distribucion-page__body" :class="{ 'is-panel-hidden': !lotesPanelOpen || isMobile }">
       <div class="map-wrap">
@@ -848,6 +967,13 @@ onBeforeUnmount(() => {
       @submit="submitAssign"
     />
 
+    <LotAssignmentSuccessDialog
+      v-model:visible="successVisible"
+      :card="successCard"
+    />
+
+    <LotSelectionGuide :visible="guideVisible" @close="closeLotGuide" />
+
     <Dialog
       v-model:visible="detachVisible"
       modal
@@ -882,22 +1008,8 @@ onBeforeUnmount(() => {
   gap: 0.5rem;
 }
 
-.title {
+.toolbar-spacer {
   flex: 1;
-}
-
-.title h1,
-.title p {
-  margin: 0;
-}
-
-.title h1 {
-  font-size: 1.2rem;
-}
-
-.title p {
-  color: var(--pj-muted, #667);
-  font-size: 0.9rem;
 }
 
 .self-assignment-banner {
@@ -911,9 +1023,17 @@ onBeforeUnmount(() => {
   color: var(--p-primary-color);
 }
 
-.self-assignment-banner > div {
+.self-assignment-banner > div,
+.self-assignment-banner > span {
   display: flex;
   flex-direction: column;
+}
+
+.self-assignment-banner--action {
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .self-assignment-banner span {
@@ -971,7 +1091,11 @@ onBeforeUnmount(() => {
 }
 
 .toolbar-legend {
-  margin-top: 0.35rem;
+  margin-top: 0;
+}
+
+.layer-tabs {
+  flex: 0 0 auto;
 }
 
 .panel__head-actions {

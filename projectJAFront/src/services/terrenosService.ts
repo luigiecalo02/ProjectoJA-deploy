@@ -175,6 +175,21 @@ export const terrenosService = {
     await api.delete(`/api/v1/events/${eventId}/distribucion`)
   },
 
+  async updateAperturaSeleccion(
+    eventId: number,
+    payload: {
+      fecha_apertura_seleccion_lote: string | null
+      permitir_ver_clubes_asignados: boolean
+      seleccion_lote_en_orden: boolean
+    },
+  ): Promise<EventoTerreno> {
+    const { data } = await api.patch<ApiEnvelope<EventoTerreno>>(
+      `/api/v1/events/${eventId}/distribucion/apertura`,
+      payload,
+    )
+    return data.data
+  },
+
   async createEventoZona(eventoTerrenoId: number, payload: Partial<EventoZona>): Promise<EventoZona> {
     const { data } = await api.post<ApiEnvelope<EventoZona>>(`/api/v1/eventos-terrenos/${eventoTerrenoId}/zonas`, payload)
     return data.data

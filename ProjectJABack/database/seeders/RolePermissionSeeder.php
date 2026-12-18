@@ -83,6 +83,7 @@ class RolePermissionSeeder extends Seeder
                     ['action' => 'evaluate', 'display_name' => 'Evaluar eventos', 'sort_order' => 5],
                     ['action' => 'view_scores', 'display_name' => 'Ver puntajes', 'sort_order' => 6],
                     ['action' => 'change_status', 'display_name' => 'Cambiar estado de eventos', 'sort_order' => 7],
+                    ['action' => 'self_assign', 'display_name' => 'Elegir lote', 'sort_order' => 9],
                 ],
             ],
             [
@@ -434,6 +435,7 @@ class RolePermissionSeeder extends Seeder
             'mis_abonos.update',
             'presupuesto.view',
             'presupuesto.update',
+            'events.self_assign',
         ])->pluck('id');
 
         $director->permissions()->sync($directorPermissions);
@@ -464,6 +466,7 @@ class RolePermissionSeeder extends Seeder
                 'mis_abonos.update',
                 'presupuesto.view',
                 'presupuesto.update',
+                'events.self_assign',
             ])->pluck('id')
         );
 

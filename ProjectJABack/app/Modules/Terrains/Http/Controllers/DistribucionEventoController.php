@@ -18,6 +18,7 @@ use App\Modules\Terrains\Services\AsignacionLoteService;
 use App\Modules\Terrains\Services\DistribucionEventoService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 final class DistribucionEventoController
@@ -31,13 +32,35 @@ final class DistribucionEventoController
     public function show(Request $request, Event $event): JsonResponse
     {
         abort_unless(
-            $request->user()->hasCatalogPermission('terrenos', 'view') || $request->user()->can('view', $event),
+            $request->user()->hasCatalogPermission('terrenos', 'view')
+                || $request->user()->can('view', $event)
+                || $request->user()->hasPermission('events.self_assign'),
             Response::HTTP_FORBIDDEN
         );
 
         $distribucion = $this->distribucionService->getDistribucion($event);
+        if (! $distribucion) {
+            return ApiResponse::success(null);
+        }
 
-        return ApiResponse::success($distribucion ? $this->payloadEventoTerreno($distribucion) : null);
+        $revealAll = $this->viewerSeesAssignedClubs($request, $distribucion);
+        $payload = $this->payloadEventoTerreno(
+            $distribucion,
+            $revealAll,
+            $revealAll ? null : $this->viewerClubId($request),
+        );
+        $orgId = (int) ($request->user()->active_organizacion_id ?? 0);
+        $turno = $this->asignacionService->turnoSeleccionLote((int) $event->id, $orgId);
+        $esperando = $turno['aplica'] && ! $turno['puede'];
+        $payload['puede_elegir_en_turno'] = $turno['puede'];
+        $payload['club_en_turno'] = $revealAll ? $turno['club_en_turno'] : null;
+        $payload['puesto_seleccion_lote'] = $esperando ? $turno['puesto'] : null;
+        $payload['turno_seleccion_lote'] = $esperando ? $turno['turno_actual'] : null;
+        $payload['lote_asignado_tarjeta'] = $orgId > 0
+            ? $this->asignacionService->tarjetaDeOrganizacion((int) $event->id, $orgId)
+            : null;
+
+        return ApiResponse::success($payload);
     }
 
     public function attach(Request $request, Event $event): JsonResponse
@@ -75,6 +98,45 @@ final class DistribucionEventoController
         $this->distribucionService->detach($event);
 
         return ApiResponse::success(null, 'Terreno desasociado del evento');
+    }
+
+    public function updateApertura(Request $request, Event $event): JsonResponse
+    {
+        abort_unless(
+            $request->user()->hasPermission('terrenos.assign') || $request->user()->hasPermission('terrenos.update'),
+            Response::HTTP_FORBIDDEN
+        );
+
+        $data = $request->validate([
+            'fecha_apertura_seleccion_lote' => ['nullable', 'date'],
+            'permitir_ver_clubes_asignados' => ['sometimes', 'boolean'],
+            'seleccion_lote_en_orden' => ['sometimes', 'boolean'],
+        ]);
+
+        $distribucion = EventoTerreno::query()->where('evento_id', $event->id)->first();
+        if (! $distribucion) {
+            throw ValidationException::withMessages([
+                'terreno' => ['El evento no tiene un terreno asociado.'],
+            ]);
+        }
+
+        $changes = [
+            'fecha_apertura_seleccion_lote' => $data['fecha_apertura_seleccion_lote'] ?? null,
+        ];
+        if (array_key_exists('permitir_ver_clubes_asignados', $data)) {
+            $changes['permitir_ver_clubes_asignados'] = (bool) $data['permitir_ver_clubes_asignados'];
+        }
+        if (array_key_exists('seleccion_lote_en_orden', $data)) {
+            $changes['seleccion_lote_en_orden'] = (bool) $data['seleccion_lote_en_orden'];
+        }
+        $distribucion->update($changes);
+
+        $fresh = $this->distribucionService->getDistribucion($event);
+
+        return ApiResponse::success(
+            $fresh ? $this->payloadEventoTerreno($fresh) : null,
+            'Fecha de apertura actualizada',
+        );
     }
 
     public function storeZona(Request $request, EventoTerreno $eventoTerreno): JsonResponse
@@ -212,22 +274,40 @@ final class DistribucionEventoController
         $asignacion = $this->asignacionService->assign($eventoLote, $data, $request->user(), $canOverride);
         $this->notifyDistributionChanged($eventoLote, 'assigned');
 
-        return ApiResponse::success($this->payloadAsignacion($asignacion), 'Lote asignado', Response::HTTP_CREATED);
+        return ApiResponse::success(
+            $this->payloadAsignacionExitosa($asignacion, $eventoLote),
+            'Lote asignado',
+            Response::HTTP_CREATED,
+        );
     }
 
     public function selfAssign(Request $request, EventoLote $eventoLote): JsonResponse
     {
+        abort_unless($request->user()->activeRoleHasPermission('events.self_assign'), Response::HTTP_FORBIDDEN);
+
         $data = $request->validate([
             'observaciones' => ['nullable', 'string', 'max:2000'],
         ]);
         $eventoLote->loadMissing('eventoTerreno.evento');
         $event = $eventoLote->eventoTerreno?->evento;
         abort_unless($event, Response::HTTP_UNPROCESSABLE_ENTITY, 'El lote no pertenece a un evento válido.');
+        if ($eventoLote->eventoTerreno && ! $eventoLote->eventoTerreno->seleccionLoteAbierta()) {
+            throw ValidationException::withMessages([
+                'lote' => ['La selección de lote aún no está abierta.'],
+            ]);
+        }
 
         $inscripcion = $this->inscripcionService->assertInscripcionAprobadaParaLote(
             $request->user(),
             $event,
         );
+        $turno = $this->asignacionService->turnoSeleccionLote((int) $event->id, (int) $inscripcion->organizacion_id);
+        if (! $turno['puede']) {
+            $revelarClub = (bool) $eventoLote->eventoTerreno?->permitir_ver_clubes_asignados;
+            throw ValidationException::withMessages([
+                'lote' => [$this->asignacionService->mensajeEsperaTurnoLote($turno, $revelarClub)],
+            ]);
+        }
         $club = Club::query()
             ->where('organizacion_id', $inscripcion->organizacion_id)
             ->firstOrFail();
@@ -243,7 +323,7 @@ final class DistribucionEventoController
         $this->notifyDistributionChanged($eventoLote, 'assigned');
 
         return ApiResponse::success(
-            $this->payloadAsignacion($asignacion),
+            $this->payloadAsignacionExitosa($asignacion, $eventoLote),
             'Lote elegido correctamente',
             Response::HTTP_CREATED,
         );
@@ -283,7 +363,29 @@ final class DistribucionEventoController
         return ApiResponse::success($this->payloadAsignacion($asignacion), 'Asignación liberada');
     }
 
-    private function payloadEventoTerreno(EventoTerreno $et): array
+    private function viewerSeesAssignedClubs(Request $request, EventoTerreno $et): bool
+    {
+        $user = $request->user();
+        if ($user->hasPermission('terrenos.assign') || $user->hasPermission('terrenos.update')) {
+            return true;
+        }
+
+        return (bool) $et->permitir_ver_clubes_asignados;
+    }
+
+    private function viewerClubId(Request $request): ?int
+    {
+        $orgId = $request->user()?->active_organizacion_id;
+        if (! $orgId) {
+            return null;
+        }
+
+        $clubId = Club::query()->where('organizacion_id', $orgId)->value('id');
+
+        return $clubId ? (int) $clubId : null;
+    }
+
+    private function payloadEventoTerreno(EventoTerreno $et, bool $revealAll = true, ?int $ownClubId = null): array
     {
         return [
             'id' => $et->id,
@@ -292,6 +394,9 @@ final class DistribucionEventoController
             'configuracion_terreno_id' => $et->configuracion_terreno_id,
             'descripcion' => $et->descripcion,
             'estado' => $et->estado,
+            'fecha_apertura_seleccion_lote' => $et->fecha_apertura_seleccion_lote?->toIso8601String(),
+            'permitir_ver_clubes_asignados' => (bool) $et->permitir_ver_clubes_asignados,
+            'seleccion_lote_en_orden' => (bool) $et->seleccion_lote_en_orden,
             'configuracion' => $et->configuracion ? [
                 'id' => $et->configuracion->id,
                 'nombre' => $et->configuracion->nombre,
@@ -308,8 +413,8 @@ final class DistribucionEventoController
                 'metros_por_persona' => $et->terreno->metros_por_persona,
                 'imagen_referencia' => $et->terreno->imagen_referencia,
             ] : null,
-            'zonas' => ($et->zonas ?? collect())->map(fn (EventoZona $z) => $this->payloadEventoZona($z, true))->values(),
-            'lotes' => ($et->lotesSinZona ?? collect())->map(fn (EventoLote $l) => $this->payloadEventoLote($l))->values(),
+            'zonas' => ($et->zonas ?? collect())->map(fn (EventoZona $z) => $this->payloadEventoZona($z, true, $revealAll, $ownClubId))->values(),
+            'lotes' => ($et->lotesSinZona ?? collect())->map(fn (EventoLote $l) => $this->payloadEventoLote($l, $revealAll, $ownClubId))->values(),
             'estructuras' => ($et->estructuras ?? collect())->map(fn (EventoEstructura $e) => $this->payloadEventoEstructura($e))->values(),
         ];
     }
@@ -331,7 +436,7 @@ final class DistribucionEventoController
         ];
     }
 
-    private function payloadEventoZona(EventoZona $zona, bool $withLotes = false): array
+    private function payloadEventoZona(EventoZona $zona, bool $withLotes = false, bool $revealAll = true, ?int $ownClubId = null): array
     {
         $data = [
             'id' => $zona->id,
@@ -348,16 +453,19 @@ final class DistribucionEventoController
         ];
 
         if ($withLotes) {
-            $data['lotes'] = ($zona->lotes ?? collect())->map(fn (EventoLote $l) => $this->payloadEventoLote($l))->values();
+            $data['lotes'] = ($zona->lotes ?? collect())->map(fn (EventoLote $l) => $this->payloadEventoLote($l, $revealAll, $ownClubId))->values();
         }
 
         return $data;
     }
 
-    private function payloadEventoLote(EventoLote $lote): array
+    private function payloadEventoLote(EventoLote $lote, bool $revealAll = true, ?int $ownClubId = null): array
     {
         $activa = ($lote->asignaciones ?? collect())->firstWhere('estado', 'activa')
             ?? ($lote->asignaciones ?? collect())->first();
+        $visible = $activa && (
+            $revealAll || ($ownClubId !== null && (int) $activa->club_id === $ownClubId)
+        );
 
         return [
             'id' => $lote->id,
@@ -374,8 +482,38 @@ final class DistribucionEventoController
             'tipo_capacidad' => $lote->tipo_capacidad,
             'orden' => $lote->orden,
             'estado' => $lote->estado,
-            'asignacion' => $activa ? $this->payloadAsignacion($activa) : null,
+            'asignacion' => $visible ? $this->payloadAsignacion($activa) : null,
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function payloadAsignacionExitosa(AsignacionLote $asignacion, EventoLote $lote): array
+    {
+        $payload = $this->payloadAsignacion($asignacion);
+        $club = $asignacion->club;
+        if (! $club) {
+            $payload['tarjeta'] = null;
+
+            return $payload;
+        }
+
+        $lote->loadMissing('eventoTerreno');
+        $eventoId = (int) ($lote->eventoTerreno?->evento_id ?? 0);
+        $puesto = null;
+        if ($eventoId > 0 && $club->organizacion_id) {
+            $puesto = $this->asignacionService
+                ->turnoSeleccionLote($eventoId, (int) $club->organizacion_id)['puesto'];
+        }
+
+        $payload['tarjeta'] = $this->asignacionService->tarjetaDeClub(
+            $club,
+            (string) $lote->codigo,
+            $puesto,
+        );
+
+        return $payload;
     }
 
     private function payloadAsignacion(AsignacionLote $a): array

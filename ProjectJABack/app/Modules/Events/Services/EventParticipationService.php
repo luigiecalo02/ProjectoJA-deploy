@@ -13,6 +13,7 @@ use App\Modules\Events\Models\EventoEvidencia;
 use App\Modules\Events\Models\EventoInscripcion;
 use App\Modules\Events\Models\EventoInscripcionPersona;
 use App\Modules\Organizations\Models\Organizacion;
+use App\Modules\Terrains\Models\EventoTerreno;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
 use App\Modules\Organizations\Services\OrganizationAccessService;
 use App\Modules\Shared\Models\StoredFile;
@@ -79,6 +80,28 @@ final class EventParticipationService
             'organizacion' => $org,
             'role' => $role ?? 'director',
         ];
+    }
+
+    public function activeClubOrganization(User $actor): ?Organizacion
+    {
+        $orgId = $actor->active_organizacion_id ? (int) $actor->active_organizacion_id : null;
+        if (! $orgId) {
+            return null;
+        }
+
+        $org = Organizacion::query()->find($orgId);
+        if (! $org || ! in_array((int) $org->tipo_organizacion_id, self::CLUB_TIPOS, true)) {
+            return null;
+        }
+
+        if (! $this->orgAccess->bypassesOrganizationScope($actor)) {
+            $accessible = $this->orgAccess->accessibleOrganizationIds($actor);
+            if (! in_array($orgId, $accessible, true)) {
+                return null;
+            }
+        }
+
+        return $org;
     }
 
     public function findRootInscripcion(Event $root, int $organizacionId): ?EventoInscripcion
@@ -256,7 +279,8 @@ final class EventParticipationService
                     'organizacion_id' => (int) $inscripcion->organizacion_id,
                     'total_declarado' => $inscripcion->total_declarado,
                     'observacion_revision' => $inscripcion->observacion_revision,
-                    'puede_elegir_lote' => $inscripcion->estaAprobada(),
+                    'puede_elegir_lote' => $inscripcion->estaAprobada()
+                        && EventoTerreno::seleccionLoteAbiertaParaEvento((int) $root->id),
                     'created_at' => $inscripcion->created_at?->toIso8601String(),
                 ]
                 : null,

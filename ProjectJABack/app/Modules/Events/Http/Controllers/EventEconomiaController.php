@@ -377,12 +377,14 @@ final class EventEconomiaController
                 'pendiente_revision', 'en_revision', 'aprobada', 'no_aprobada',
             ])],
             'observacion_revision' => ['nullable', 'string', 'max:5000'],
+            'fecha_aprobacion' => ['nullable', 'date'],
         ]);
         $ins = $this->inscripcionService->reviewInscripcion(
             $request->user(),
             $eventoInscripcion,
             $data['estado'],
             $data['observacion_revision'] ?? null,
+            $data['fecha_aprobacion'] ?? null,
         );
 
         return ApiResponse::success($this->inscripcionPayload($ins), 'Inscripción actualizada');
@@ -393,7 +395,14 @@ final class EventEconomiaController
         $items = collect($this->inscripcionService->listInscripcionesParaRevision($request->user(), $event))
             ->map(fn (EventoInscripcion $i) => $this->inscripcionPayload($i));
 
-        return ApiResponse::success($items);
+        return ApiResponse::success($items, 'OK', 200, null, [
+            'evento' => [
+                'id' => $event->id,
+                'name' => $event->name,
+                'image_url' => $event->image_url,
+                'banner_url' => $event->banner_url,
+            ],
+        ]);
     }
 
     public function showInscripcion(Request $request, EventoInscripcion $eventoInscripcion): JsonResponse

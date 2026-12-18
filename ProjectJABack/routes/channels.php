@@ -20,7 +20,10 @@ Broadcast::channel('organizations', function (User $user) {
 Broadcast::channel('events.{eventId}.distribution', function (User $user, int $eventId) {
     $event = Event::query()->find($eventId);
 
-    return $event && $user->can('view', $event);
+    return $event && (
+        $user->can('view', $event)
+        || $user->hasPermission('events.self_assign')
+    );
 });
 
 Broadcast::channel('events.{eventId}.cabanas', function (User $user, int $eventId) {

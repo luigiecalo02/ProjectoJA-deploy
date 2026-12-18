@@ -52,11 +52,10 @@ final class AuthController
 
     public function me(Request $request): JsonResponse
     {
-        $user = $this->sessionContext->ensureContext(
-            $request->user()->load(['persona'])
-        );
+        $actor = $request->user()->load(['persona']);
+        $user = $this->sessionContext->ensureContext($actor);
 
-        return ApiResponse::success($this->userPayload($user));
+        return ApiResponse::success($this->userPayload($user, $this->resolveImpersonator($actor)));
     }
 
     public function contextOptions(Request $request): JsonResponse
@@ -116,24 +115,26 @@ final class AuthController
             'rol_id' => ['required', 'integer', 'exists:roles,id'],
         ]);
 
+        $actor = $request->user();
         $user = $this->sessionContext->setContext(
-            $request->user(),
+            $actor,
             isset($data['organizacion_id']) ? (int) $data['organizacion_id'] : null,
             (int) $data['rol_id'],
         );
 
         return ApiResponse::success(
-            $this->userPayload($user),
+            $this->userPayload($user, $this->resolveImpersonator($actor)),
             'Contexto de sesión actualizado'
         );
     }
 
     public function clearContext(Request $request): JsonResponse
     {
-        $user = $this->sessionContext->clearContext($request->user());
+        $actor = $request->user();
+        $user = $this->sessionContext->clearContext($actor);
 
         return ApiResponse::success(
-            $this->userPayload($user),
+            $this->userPayload($user, $this->resolveImpersonator($actor)),
             'Contexto de sesión limpiado'
         );
     }

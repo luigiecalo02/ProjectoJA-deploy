@@ -19,6 +19,48 @@ export function toApiDateOrEmpty(value: Date | null): string {
   return toApiDate(value)
 }
 
+/** Fecha y hora de pared, sin convertir de zona. El API la guarda tal cual. */
+export function toApiDateTime(value: Date | null): string {
+  const current = value ?? new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${current.getFullYear()}-${pad(current.getMonth() + 1)}-${pad(current.getDate())} ${pad(current.getHours())}:${pad(current.getMinutes())}:00`
+}
+
+/** Lee Y-M-D y hora del texto, sin correr el día por la zona horaria. */
+export function dateTimeOnly(value: string | Date | null | undefined): Date | null {
+  if (!value) return null
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null
+    return new Date(value.getFullYear(), value.getMonth(), value.getDate(), value.getHours(), value.getMinutes(), 0, 0)
+  }
+  const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/)
+  if (!match) return null
+  return new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    Number(match[4] ?? 0),
+    Number(match[5] ?? 0),
+    0,
+    0,
+  )
+}
+
+export function formatDateTimeOnly(
+  value: string | Date | null | undefined,
+  locale = 'es-CO',
+): string {
+  const date = dateTimeOnly(value)
+  if (!date) return '—'
+  return date.toLocaleString(locale, {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
 /** Convierte ISO/API/Date a Date local a medianoche del día calendario. */
 export function dateOnly(value: string | Date | null | undefined): Date | null {
   if (!value) return null

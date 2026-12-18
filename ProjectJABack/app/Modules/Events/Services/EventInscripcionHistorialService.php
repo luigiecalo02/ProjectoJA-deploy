@@ -84,6 +84,8 @@ final class EventInscripcionHistorialService
                 ['total' => 0.0, 'participantes' => []],
                 $anterior,
                 $actor,
+                null,
+                false,
             );
             $inscripcion->comprobantes()
                 ->whereNull('movimiento_id')
@@ -96,6 +98,8 @@ final class EventInscripcionHistorialService
         }
 
         $esPrimerMovimiento = ! $inscripcion->movimientos()->exists();
+        $esModificacion = $tieneHistorial || $anteriorTieneDetalle;
+        $cambios['resumen'] = $this->resumenDelMovimiento($anterior, $nuevo, $esModificacion);
         $movimiento = $this->crearMovimiento(
             $inscripcion,
             $esPrimerMovimiento
@@ -105,6 +109,7 @@ final class EventInscripcionHistorialService
             $nuevo,
             $actor,
             $cambios,
+            $esModificacion,
         );
         if ($esPrimerMovimiento) {
             $inscripcion->comprobantes()
@@ -125,9 +130,12 @@ final class EventInscripcionHistorialService
         array $nuevo,
         User $actor,
         ?array $cambios = null,
+        bool $esModificacion = false,
     ): EventoInscripcionMovimiento {
         $totalAnterior = (float) ($anterior['total'] ?? 0);
         $totalNuevo = (float) ($nuevo['total'] ?? 0);
+        $cambios ??= $this->calcularCambios($anterior, $nuevo);
+        $cambios['resumen'] ??= $this->resumenDelMovimiento($anterior, $nuevo, $esModificacion);
 
         return EventoInscripcionMovimiento::query()->create([
             'inscripcion_id' => $inscripcion->id,
@@ -137,7 +145,7 @@ final class EventInscripcionHistorialService
             'total_nuevo' => $totalNuevo,
             'valor_diferencia' => round($totalNuevo - $totalAnterior, 2),
             'snapshot' => $nuevo,
-            'cambios' => $cambios ?? $this->calcularCambios($anterior, $nuevo),
+            'cambios' => $cambios,
             'creado_por' => $actor->id,
         ]);
     }
@@ -225,6 +233,103 @@ final class EventInscripcionHistorialService
                 ]];
             });
         });
+    }
+
+    /**
+     * @param  array<string, mixed>  $anterior
+     * @param  array<string, mixed>  $nuevo
+     * @return array{filas: list<array<string, mixed>>, total: float}
+     */
+    private function resumenDelMovimiento(array $anterior, array $nuevo, bool $esModificacion): array
+    {
+        $antes = collect($anterior['participantes'] ?? [])->keyBy('ref');
+        $despues = collect($nuevo['participantes'] ?? [])->keyBy('ref');
+        $filas = [];
+
+        foreach ($despues as $ref => $actual) {
+            $previo = $antes->get($ref);
+            $fila = $this->filaResumen($actual, is_array($previo) ? $previo : null, $esModificacion);
+            $cambio = ! $esModificacion ? 'actual' : ($previo ? 'modificado' : 'nuevo');
+            $fila['cambio'] = $cambio;
+            if ($esModificacion && $previo && ! $this->filaResumenCambio($fila, $previo, $actual)) {
+                continue;
+            }
+            $filas[] = $fila;
+        }
+
+        if ($esModificacion) {
+            foreach ($antes as $ref => $previo) {
+                if ($despues->has($ref) || ! is_array($previo)) {
+                    continue;
+                }
+                $servicios = $this->totalServicios($previo);
+                $inscripcion = (float) ($previo['valor_inscripcion'] ?? 0);
+                $seguro = (float) ($previo['valor_seguro'] ?? 0);
+                $filas[] = [
+                    'ref' => (string) $ref,
+                    'nombre' => (string) ($previo['nombre'] ?? $previo['identificacion'] ?? $ref),
+                    'tipo' => (string) ($previo['tipo'] ?? ''),
+                    'valor_inscripcion' => round(-$inscripcion, 2),
+                    'valor_seguro' => round(-$seguro, 2),
+                    'servicios' => round(-$servicios, 2),
+                    'total' => round(-($inscripcion + $seguro + $servicios), 2),
+                    'cambio' => 'retirado',
+                ];
+            }
+        }
+
+        $total = round((float) collect($filas)->sum('total'), 2);
+
+        return [
+            'filas' => $filas,
+            'total' => max(0, $total),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $actual
+     * @param  array<string, mixed>|null  $previo
+     * @return array<string, mixed>
+     */
+    private function filaResumen(array $actual, ?array $previo, bool $esModificacion): array
+    {
+        $inscripcion = (float) ($actual['valor_inscripcion'] ?? 0) - (float) ($previo['valor_inscripcion'] ?? 0);
+        $seguro = (float) ($actual['valor_seguro'] ?? 0) - (float) ($previo['valor_seguro'] ?? 0);
+        $servicios = $this->totalServicios($actual) - $this->totalServicios($previo);
+
+        return [
+            'ref' => (string) ($actual['ref'] ?? ''),
+            'nombre' => (string) ($actual['nombre'] ?? $actual['identificacion'] ?? $actual['ref'] ?? ''),
+            'tipo' => (string) ($actual['tipo'] ?? ''),
+            'valor_inscripcion' => round($esModificacion ? $inscripcion : (float) ($actual['valor_inscripcion'] ?? 0), 2),
+            'valor_seguro' => round($esModificacion ? $seguro : (float) ($actual['valor_seguro'] ?? 0), 2),
+            'servicios' => round($esModificacion ? $servicios : $this->totalServicios($actual), 2),
+            'total' => round($esModificacion
+                ? $inscripcion + $seguro + $servicios
+                : (float) ($actual['valor_inscripcion'] ?? 0) + (float) ($actual['valor_seguro'] ?? 0) + $this->totalServicios($actual), 2),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $fila
+     * @param  array<string, mixed>  $previo
+     * @param  array<string, mixed>  $actual
+     */
+    private function filaResumenCambio(array $fila, array $previo, array $actual): bool
+    {
+        if (abs((float) $fila['valor_inscripcion']) >= 0.01
+            || abs((float) $fila['valor_seguro']) >= 0.01
+            || abs((float) $fila['servicios']) >= 0.01) {
+            return true;
+        }
+
+        return $this->sinServicios($previo) !== $this->sinServicios($actual);
+    }
+
+    /** @param array<string, mixed>|null $participante */
+    private function totalServicios(?array $participante): float
+    {
+        return (float) collect($participante['servicios'] ?? [])->sum('valor_total');
     }
 
     /** @param array<string, list<array<string, mixed>>> $cambios */

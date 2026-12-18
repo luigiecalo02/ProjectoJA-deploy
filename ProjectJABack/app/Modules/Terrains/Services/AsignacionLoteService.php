@@ -4,15 +4,22 @@ namespace App\Modules\Terrains\Services;
 
 use App\Models\User;
 use App\Modules\Clubs\Models\Club;
+use App\Modules\Clubs\Services\ClubService;
 use App\Modules\Events\Models\Event;
 use App\Modules\Events\Models\EventoInscripcion;
+use App\Modules\Shared\Services\PublicFileService;
 use App\Modules\Terrains\Models\AsignacionLote;
 use App\Modules\Terrains\Models\EventoLote;
+use App\Modules\Terrains\Models\EventoTerreno;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 final class AsignacionLoteService
 {
+    public function __construct(
+        private readonly ClubService $clubs,
+        private readonly PublicFileService $publicFiles,
+    ) {}
     public function assign(
         EventoLote $lote,
         array $data,
@@ -66,6 +73,196 @@ final class AsignacionLoteService
         });
     }
 
+    /**
+     * Turno de selección cuando el evento exige el orden de aprobación.
+     *
+     * @return array{aplica: bool, puede: bool, club_en_turno: ?string, puesto: ?int, turno_actual: ?int}
+     */
+    public function turnoSeleccionLote(int $eventoId, int $organizacionId): array
+    {
+        $terreno = EventoTerreno::query()->where('evento_id', $eventoId)->first();
+        if (! $terreno || ! $terreno->seleccion_lote_en_orden) {
+            return [
+                'aplica' => false,
+                'puede' => true,
+                'club_en_turno' => null,
+                'puesto' => $this->puestoAprobacion($eventoId, $organizacionId),
+                'turno_actual' => null,
+            ];
+        }
+
+        $rootId = $this->resolveRootEventId($eventoId);
+        $inscripciones = EventoInscripcion::query()
+            ->where('evento_id', $rootId)
+            ->where('tipo', EventoInscripcion::TIPO_CLUB)
+            ->where('estado', EventoInscripcion::ESTADO_APROBADA)
+            ->with('organizacion:id,nombre')
+            ->orderByRaw('CASE WHEN revisado_at IS NULL THEN 1 ELSE 0 END')
+            ->orderBy('revisado_at')
+            ->orderBy('id')
+            ->get();
+
+        $asignadas = AsignacionLote::query()
+            ->where('estado', AsignacionLote::ESTADO_ACTIVA)
+            ->whereHas(
+                'eventoLote.eventoTerreno',
+                fn ($query) => $query->where('evento_id', $eventoId),
+            )
+            ->with('club:id,organizacion_id')
+            ->get()
+            ->map(fn (AsignacionLote $asignacion) => (int) ($asignacion->club?->organizacion_id ?? 0))
+            ->filter(fn (int $id) => $id > 0)
+            ->all();
+
+        $siguiente = $inscripciones->first(
+            fn (EventoInscripcion $inscripcion) => ! in_array((int) $inscripcion->organizacion_id, $asignadas, true),
+        );
+
+        $puede = $siguiente !== null && (int) $siguiente->organizacion_id === $organizacionId;
+        $puesto = null;
+        $turnoActual = null;
+        foreach ($inscripciones->values() as $index => $inscripcion) {
+            $numero = $index + 1;
+            if ($organizacionId > 0 && (int) $inscripcion->organizacion_id === $organizacionId) {
+                $puesto = $numero;
+            }
+            if ($siguiente !== null && (int) $inscripcion->id === (int) $siguiente->id) {
+                $turnoActual = $numero;
+            }
+        }
+
+        return [
+            'aplica' => true,
+            'puede' => $puede,
+            'club_en_turno' => $puede ? null : ($siguiente?->organizacion?->nombre),
+            'puesto' => $puesto,
+            'turno_actual' => $turnoActual,
+        ];
+    }
+
+    private function puestoAprobacion(int $eventoId, int $organizacionId): ?int
+    {
+        if ($eventoId <= 0 || $organizacionId <= 0) {
+            return null;
+        }
+
+        $rootId = $this->resolveRootEventId($eventoId);
+        $ids = EventoInscripcion::query()
+            ->where('evento_id', $rootId)
+            ->where('tipo', EventoInscripcion::TIPO_CLUB)
+            ->where('estado', EventoInscripcion::ESTADO_APROBADA)
+            ->orderByRaw('CASE WHEN revisado_at IS NULL THEN 1 ELSE 0 END')
+            ->orderBy('revisado_at')
+            ->orderBy('id')
+            ->pluck('organizacion_id');
+
+        $index = $ids->search(fn ($id) => (int) $id === $organizacionId);
+
+        return $index === false ? null : ((int) $index) + 1;
+    }
+
+    /**
+     * @return array{evento_lote_id: int, codigo: string}|null
+     */
+    public function loteActivoDeOrganizacion(int $eventoId, int $organizacionId): ?array
+    {
+        if ($eventoId <= 0 || $organizacionId <= 0) {
+            return null;
+        }
+
+        $asignacion = AsignacionLote::query()
+            ->where('estado', AsignacionLote::ESTADO_ACTIVA)
+            ->whereHas('club', fn ($query) => $query->where('organizacion_id', $organizacionId))
+            ->whereHas(
+                'eventoLote.eventoTerreno',
+                fn ($query) => $query->where('evento_id', $eventoId),
+            )
+            ->with('eventoLote:id,codigo')
+            ->first();
+
+        $codigo = $asignacion?->eventoLote?->codigo;
+        if (! $asignacion || $codigo === null || $codigo === '') {
+            return null;
+        }
+
+        return [
+            'evento_lote_id' => (int) $asignacion->evento_lote_id,
+            'codigo' => (string) $codigo,
+        ];
+    }
+
+    /**
+     * Tarjeta de la asignación: lote, club y su ubicación en la organización.
+     *
+     * @return array{
+     *     codigo: string,
+     *     puesto: int|null,
+     *     club: string,
+     *     logo_url: string|null,
+     *     zona: string|null,
+     *     distrito: string|null,
+     *     iglesia: string|null
+     * }
+     */
+    public function tarjetaDeClub(Club $club, string $codigo, ?int $puesto = null): array
+    {
+        $ubicacion = $this->clubs->ubicacionDeClub($club);
+
+        return [
+            'codigo' => $codigo,
+            'puesto' => $puesto,
+            'club' => $club->nombre,
+            'logo_url' => $this->publicFiles->url($club->logo),
+            'zona' => $ubicacion['zona'],
+            'distrito' => $ubicacion['distrito'],
+            'iglesia' => $ubicacion['iglesia'],
+        ];
+    }
+
+    /**
+     * @return array{
+     *     codigo: string,
+     *     puesto: int|null,
+     *     club: string,
+     *     logo_url: string|null,
+     *     zona: string|null,
+     *     distrito: string|null,
+     *     iglesia: string|null
+     * }|null
+     */
+    public function tarjetaDeOrganizacion(int $eventoId, int $organizacionId): ?array
+    {
+        $lote = $this->loteActivoDeOrganizacion($eventoId, $organizacionId);
+        if (! $lote) {
+            return null;
+        }
+
+        $club = Club::query()->where('organizacion_id', $organizacionId)->first();
+        if (! $club) {
+            return null;
+        }
+
+        $puesto = $this->turnoSeleccionLote($eventoId, $organizacionId)['puesto'];
+
+        return $this->tarjetaDeClub($club, $lote['codigo'], $puesto);
+    }
+
+    /**
+     * @param  array{club_en_turno: ?string, puesto: ?int, turno_actual: ?int}  $turno
+     */
+    public function mensajeEsperaTurnoLote(array $turno, bool $revelarClub): string
+    {
+        if (! $revelarClub && $turno['puesto'] && $turno['turno_actual']) {
+            return "Todavía no es el turno de tu club. Tu puesto es el {$turno['puesto']}. Van por el {$turno['turno_actual']}.";
+        }
+
+        if ($revelarClub && ! empty($turno['club_en_turno'])) {
+            return "Todavía no es el turno de tu club. Sigue {$turno['club_en_turno']}.";
+        }
+
+        return 'Todavía no es el turno de tu club para elegir lote.';
+    }
+
     public function assignForDirector(
         EventoLote $lote,
         Club $club,
@@ -75,7 +272,7 @@ final class AsignacionLoteService
     ): AsignacionLote {
         if ($lote->estado !== EventoLote::ESTADO_DISPONIBLE) {
             throw ValidationException::withMessages([
-                'lote' => ['El director solo puede elegir lotes disponibles.'],
+                'lote' => ['Solo puedes elegir un lote que esté disponible.'],
             ]);
         }
 

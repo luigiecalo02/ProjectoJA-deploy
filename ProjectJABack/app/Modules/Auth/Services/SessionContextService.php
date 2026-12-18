@@ -254,7 +254,7 @@ final class SessionContextService
 
         $user->clearPermissionCache();
 
-        return $user->fresh();
+        return $this->freshWithToken($user);
     }
 
     public function clearContext(User $user): User
@@ -272,7 +272,22 @@ final class SessionContextService
 
         $user->clearPermissionCache();
 
-        return $user->fresh();
+        return $this->freshWithToken($user);
+    }
+
+    /**
+     * Recarga el usuario y conserva el token de la petición.
+     * Sin el token se pierde la marca de impersonación.
+     */
+    private function freshWithToken(User $user): User
+    {
+        $fresh = $user->fresh() ?? $user;
+        $token = $user->currentAccessToken();
+        if ($token) {
+            $fresh->withAccessToken($token);
+        }
+
+        return $fresh;
     }
 
     /**
@@ -393,7 +408,7 @@ final class SessionContextService
 
             $user->forceFill(['active_organizacion_id' => $rootId])->save();
 
-            return $user->fresh() ?? $user;
+            return $this->freshWithToken($user);
         }
 
         $current = $this->current($user);

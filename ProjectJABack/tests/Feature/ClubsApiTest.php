@@ -10,6 +10,7 @@ use App\Modules\Organizations\Models\Departamento;
 use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Organizations\Models\Pais;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
+use App\Modules\Organizations\Models\PersonaOrganizacionRol;
 use App\Modules\Users\Models\Permission;
 use App\Modules\Users\Models\Role;
 use Database\Seeders\OrganizacionCatalogSeeder;
@@ -512,5 +513,166 @@ class ClubsApiTest extends TestCase
             'organizacion_id' => $clubOrg->id,
             'estado' => false,
         ]);
+    }
+
+    public function test_changing_director_removes_the_role_from_the_previous_person(): void
+    {
+        $super = $this->superAdmin();
+        Sanctum::actingAs($super);
+        [$club, $clubOrg] = $this->makeClub('Club Uno', 'CLB-1');
+        [, $otherOrg] = $this->makeClub('Club Dos', 'CLB-2');
+
+        $holder = User::factory()->create(['email' => 'holder.director@test.local']);
+        $replacement = User::factory()->create(['email' => 'nuevo.director@test.local']);
+
+        $this->putJson("/api/v1/clubs/{$club->id}/directors", [
+            'directors' => ['director' => ['mode' => 'select', 'user_id' => $holder->id]],
+        ])->assertOk();
+
+        $holder->refresh();
+        $this->attachDirectorRole($holder, (int) $otherOrg->id);
+        $this->assertTrue($this->hasDirectorRole($holder, (int) $clubOrg->id));
+        $this->assertTrue($this->hasDirectorRole($holder, (int) $otherOrg->id));
+
+        $this->putJson("/api/v1/clubs/{$club->id}/directors", [
+            'directors' => ['director' => ['mode' => 'select', 'user_id' => $replacement->id]],
+        ])->assertOk();
+
+        $holder->refresh();
+        $replacement->refresh();
+        $this->assertFalse($this->hasDirectorRole($holder, (int) $clubOrg->id));
+        $this->assertTrue($this->hasDirectorRole($holder, (int) $otherOrg->id));
+        $this->assertTrue($this->hasDirectorRole($replacement, (int) $clubOrg->id));
+    }
+
+    public function test_only_super_admin_can_change_or_clear_an_assigned_director(): void
+    {
+        Sanctum::actingAs($this->admin());
+        [$club, $clubOrg] = $this->makeClub('Club Protegido', 'CLB-P');
+        $holder = User::factory()->create(['email' => 'director.protegido@test.local']);
+        $other = User::factory()->create(['email' => 'otro.director@test.local']);
+
+        $this->putJson("/api/v1/clubs/{$club->id}/directors", [
+            'directors' => ['director' => ['mode' => 'select', 'user_id' => $holder->id]],
+        ])->assertOk();
+        $holder->refresh();
+
+        $this->putJson("/api/v1/clubs/{$club->id}/directors", [
+            'directors' => ['director' => ['clear' => true]],
+        ])->assertStatus(422)->assertJsonValidationErrors(['directors.director']);
+
+        $this->putJson("/api/v1/clubs/{$club->id}/directors", [
+            'directors' => ['director' => ['mode' => 'select', 'user_id' => $other->id]],
+        ])->assertStatus(422)->assertJsonValidationErrors(['directors.director']);
+
+        $this->assertTrue($this->hasDirectorRole($holder, (int) $clubOrg->id));
+        $this->assertFalse($other->fresh()->hasRole('director'));
+
+        Sanctum::actingAs($this->superAdmin());
+        $this->putJson("/api/v1/clubs/{$club->id}/directors", [
+            'directors' => ['director' => ['clear' => true]],
+        ])->assertOk();
+
+        $this->assertFalse($this->hasDirectorRole($holder->fresh(), (int) $clubOrg->id));
+    }
+
+    public function test_director_cannot_remove_their_own_post(): void
+    {
+        $super = $this->superAdmin();
+        Sanctum::actingAs($super);
+        [$club, $clubOrg] = $this->makeClub('Club Propio', 'CLB-OWN');
+
+        $this->putJson("/api/v1/clubs/{$club->id}/directors", [
+            'directors' => [
+                'director' => [
+                    'mode' => 'create',
+                    'user' => [
+                        'name' => 'Director Super',
+                        'email' => 'director.super@test.local',
+                        'password' => 'Password1!',
+                    ],
+                    'persona' => [
+                        'tipo_identificacion' => 'CC',
+                        'identificacion' => '900100299',
+                        'nombre1' => 'Director',
+                        'apellido1' => 'Super',
+                    ],
+                ],
+            ],
+        ])->assertOk();
+
+        $director = User::query()->where('email', 'director.super@test.local')->firstOrFail();
+        $director->forceFill(['is_super' => true])->save();
+        Sanctum::actingAs($director);
+
+        $this->putJson("/api/v1/clubs/{$club->id}/directors", [
+            'directors' => ['director' => ['clear' => true]],
+        ])->assertStatus(422)->assertJsonValidationErrors(['directors.director']);
+
+        $this->assertTrue($this->hasDirectorRole($director->fresh(), (int) $clubOrg->id));
+    }
+
+    private function superAdmin(): User
+    {
+        $user = User::factory()->create(['email' => 'super-'.uniqid().'@test.local']);
+        $user->forceFill(['is_super' => true])->save();
+
+        return $user;
+    }
+
+    /**
+     * @return array{0: Club, 1: Organizacion}
+     */
+    private function makeClub(string $name, string $code): array
+    {
+        $iglesia = $this->createIglesia();
+        $clubOrg = Organizacion::query()->create([
+            'organizacion_padre_id' => $iglesia->id,
+            'tipo_organizacion_id' => Organizacion::TIPO_CLUB,
+            'nombre' => $name.' Org',
+            'codigo' => $code,
+            'estado' => true,
+        ]);
+        $club = Club::query()->create([
+            'organizacion_id' => $clubOrg->id,
+            'nombre' => $name,
+            'is_active' => true,
+            'tipos' => ['conquistadores'],
+        ]);
+
+        return [$club, $clubOrg];
+    }
+
+    private function attachDirectorRole(User $user, int $organizacionId): void
+    {
+        $personaOrg = PersonaOrganizacion::query()->firstOrCreate(
+            [
+                'persona_id' => $user->persona_id,
+                'organizacion_id' => $organizacionId,
+            ],
+            [
+                'fecha_inicio' => now()->toDateString(),
+                'estado' => true,
+            ],
+        );
+        PersonaOrganizacionRol::query()->firstOrCreate([
+            'persona_organizacion_id' => $personaOrg->id,
+            'rol_id' => Role::query()->where('name', 'director')->value('id'),
+        ]);
+    }
+
+    private function hasDirectorRole(User $user, int $organizacionId): bool
+    {
+        if (! $user->persona_id) {
+            return false;
+        }
+
+        return PersonaOrganizacionRol::query()
+            ->join('persona_organizacion', 'persona_organizacion.id', '=', 'persona_organizacion_rol.persona_organizacion_id')
+            ->join('roles', 'roles.id', '=', 'persona_organizacion_rol.rol_id')
+            ->where('persona_organizacion.persona_id', $user->persona_id)
+            ->where('persona_organizacion.organizacion_id', $organizacionId)
+            ->where('roles.name', 'director')
+            ->exists();
     }
 }

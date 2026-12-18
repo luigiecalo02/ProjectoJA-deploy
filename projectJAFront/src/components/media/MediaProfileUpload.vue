@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
+import ImageCropDialog from '@/components/media/ImageCropDialog.vue'
 import MediaUploadShell from '@/components/media/MediaUploadShell.vue'
 import { useMediaPicker } from '@/composables/useMediaPicker'
 import { MEDIA_UPLOAD_KIND } from '@/modules/media/types'
+import { prepareUploadFile } from '@/utils/optimizeImage'
 
 const props = withDefaults(
   defineProps<{
@@ -29,26 +32,35 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const toast = useToast()
-const { inputRef, openPicker, takeFiles } = useMediaPicker({
+const { inputRef, openPicker } = useMediaPicker({
   accept: 'image/jpeg,image/png,image/webp',
   maxBytes: 5 * 1024 * 1024,
-  optimizeImages: true,
+  optimizeImages: false,
 })
+const cropVisible = ref(false)
+const pendingFile = ref<File | null>(null)
+const maxBytes = 5 * 1024 * 1024
 
-async function apply(files: File[]): Promise<void> {
-  if (props.disabled || props.busy) return
-  const file = files[0]
-  if (file) emit('select', file)
+function onInput(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || props.disabled || props.busy) return
+  if (file.size > maxBytes) {
+    toast.add({ severity: 'warn', summary: t('common.error'), detail: t('media.tooLarge'), life: 3000 })
+    return
+  }
+  pendingFile.value = file
+  cropVisible.value = true
 }
 
-async function onInput(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  try {
-    await apply(await takeFiles(input.files))
-  } catch {
-    toast.add({ severity: 'warn', summary: t('common.error'), detail: t('media.tooLarge'), life: 3000 })
-  }
-  input.value = ''
+function onCropVisible(value: boolean): void {
+  cropVisible.value = value
+  if (!value) pendingFile.value = null
+}
+
+async function onCropped(file: File): Promise<void> {
+  emit('select', await prepareUploadFile(file))
 }
 </script>
 
@@ -72,7 +84,7 @@ async function onInput(event: Event): Promise<void> {
       >
         <img v-if="src" :src="src" alt="" />
         <i v-else class="pi pi-user" />
-        <span class="profile__cam" aria-hidden="true"><i class="pi pi-camera" /></span>
+        <span class="profile__cam"><i class="pi pi-camera" /></span>
       </button>
       <input
         ref="inputRef"
@@ -83,28 +95,26 @@ async function onInput(event: Event): Promise<void> {
         @change="onInput"
       />
     </div>
-    <template #actions>
+    <template v-if="showRemove && src" #actions>
       <div class="actions">
         <Button
-          :label="t('media.selectImage')"
-          icon="pi pi-upload"
-          :size="compact || dense ? 'small' : undefined"
-          :loading="busy"
-          :disabled="disabled"
-          @click="openPicker()"
-        />
-        <Button
-          v-if="showRemove && src"
           :label="t('media.removePhoto')"
           icon="pi pi-trash"
           severity="danger"
           outlined
+          :size="compact || dense ? 'small' : undefined"
           :disabled="disabled || busy"
           @click="emit('remove')"
         />
       </div>
     </template>
   </MediaUploadShell>
+  <ImageCropDialog
+    :visible="cropVisible"
+    :file="pendingFile"
+    @update:visible="onCropVisible"
+    @confirm="onCropped"
+  />
 </template>
 
 <style scoped>
@@ -156,8 +166,11 @@ async function onInput(event: Event): Promise<void> {
   color: #fff;
   display: grid;
   place-items: center;
-  pointer-events: none;
+  cursor: pointer;
   box-shadow: 0 4px 10px rgb(79 70 229 / 35%);
+}
+.profile__preview:disabled .profile__cam {
+  cursor: not-allowed;
 }
 .actions { display: grid; gap: 0.5rem; }
 .sr-only {

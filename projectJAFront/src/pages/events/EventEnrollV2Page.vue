@@ -12,6 +12,11 @@ import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
 import Select from 'primevue/select'
+import Tab from 'primevue/tab'
+import TabList from 'primevue/tablist'
+import TabPanel from 'primevue/tabpanel'
+import TabPanels from 'primevue/tabpanels'
+import Tabs from 'primevue/tabs'
 import PageLoader from '@/components/PageLoader.vue'
 import AppStackDrawer from '@/components/drawers/AppStackDrawer.vue'
 import MediaDocumentsUpload from '@/components/media/MediaDocumentsUpload.vue'
@@ -23,6 +28,7 @@ import {
 } from '@/modules/media/types'
 import { usePageChrome } from '@/composables/usePageChrome'
 import { eventListLocation } from '@/modules/events/eventListRoute'
+import { buildMovementResumen } from '@/modules/events/movementResumen'
 import { eventsService } from '@/services/eventsService'
 import { personasService } from '@/services/clubsService'
 import { getApiErrorMessage, resolveFileUrl } from '@/services/api'
@@ -36,6 +42,7 @@ import type {
   EventoInscripcionComprobanteComentario,
   EventoInscripcionMovimiento,
   EventoInscripcionMovimientoParticipante,
+  EventoInscripcionMovimientoResumen,
   EventoProductoServicioOferta,
   OfficialRosterImportResult,
   RosterCobertura,
@@ -107,6 +114,7 @@ const savingDraft = ref(false)
 const uploading = ref(false)
 const editingReceiptId = ref<number | null>(null)
 const currentStep = ref<Step>('participantes')
+const paymentTab = ref<'abono' | 'historial' | 'listado'>('abono')
 const pendingEnrollment = ref(false)
 const roster = ref<RosterCobertura | null>(null)
 const offers = ref<EventoProductoServicioOferta[]>([])
@@ -161,7 +169,6 @@ const companionForm = reactive({
   parentesco: '',
   menor: false,
   pasadia: false,
-  pasadiaDias: 1,
 })
 
 const comprobanteForm = reactive({
@@ -273,6 +280,12 @@ function serviceDraft(participantRef: string, offerId: number): ServiceDraft {
   return serviceDrafts[key]
 }
 
+function reservationQuantity(offerId: number, cantidad: number): number {
+  const offer = offers.value.find((item) => item.id === offerId)
+  if (offer?.producto?.tipo === 'PASADIA') return 1
+  return Math.max(1, cantidad)
+}
+
 function basePrice(participant: ParticipantDraft): number {
   const event = roster.value?.evento
   if (!event?.requiere_pago) return 0
@@ -360,6 +373,7 @@ function insuranceChecked(participant: ParticipantDraft): boolean {
 }
 
 function setInsuranceChecked(participant: ParticipantDraft, checked: boolean): void {
+  if (!checked && insuranceLocked(participant)) return
   participant.pagarSeguro = checked
   if (!checked) participant.retainedInsuranceValue = 0
   if (checked) participant.seleccionado = true
@@ -598,6 +612,51 @@ const currentMovement = computed<EventoInscripcionMovimiento | null>(() => {
   const movimientos = inscripcion.value?.movimientos ?? []
   return movimientos.length ? movimientos[movimientos.length - 1] : null
 })
+
+function movementIsCommitted(movement: EventoInscripcionMovimiento): boolean {
+  const difference = Math.max(0, Number(movement.valor_diferencia))
+  const approved = Number(movement.total_aprobado ?? 0)
+  const consigned = Number(movement.total_consignado ?? 0)
+  const isLast = movement.id === currentMovement.value?.id
+  if (inscripcion.value?.estado === 'aprobada' && isLast) return true
+  if (difference <= 0.009) return false
+  return approved + 0.009 >= difference || consigned + 0.009 >= difference
+}
+
+const committedByRef = computed(() => {
+  const rows = new Map<string, EventoInscripcionMovimientoParticipante>()
+  for (const movement of inscripcion.value?.movimientos ?? []) {
+    if (!movementIsCommitted(movement)) continue
+    for (const participant of movement.snapshot?.participantes ?? []) {
+      rows.set(participant.ref, participant)
+    }
+  }
+  return rows
+})
+
+function committedParticipant(ref: string): EventoInscripcionMovimientoParticipante | null {
+  return committedByRef.value.get(ref) ?? null
+}
+
+function participantLocked(participant: ParticipantDraft): boolean {
+  return committedByRef.value.has(participant.ref)
+}
+
+function insuranceLocked(participant: ParticipantDraft): boolean {
+  return Number(committedParticipant(participant.ref)?.valor_seguro ?? 0) > 0
+}
+
+function lockedServiceQuantity(participant: ParticipantDraft, offerId: number): number {
+  const service = committedParticipant(participant.ref)?.servicios?.find(
+    (item) => Number(item.evento_producto_servicio_id) === offerId,
+  )
+  return Math.max(0, Number(service?.cantidad ?? 0))
+}
+
+function toggleMember(member: ParticipantDraft): void {
+  if (participantLocked(member)) return
+  member.seleccionado = !member.seleccionado
+}
 const movementHistory = computed(() => [...(inscripcion.value?.movimientos ?? [])].reverse())
 
 function movementPaymentState(movimiento: EventoInscripcionMovimiento | null) {
@@ -622,12 +681,51 @@ function suggestedPayment(): number | null {
   return movementPaymentState(paymentMovement.value).saldo || paymentSummary.value.saldo || null
 }
 
-function movementChangeCount(movement: EventoInscripcionMovimiento): number {
-  return Object.values(movement.cambios).reduce((sum, items) => sum + items.length, 0)
-}
-
 function receiptsForMovement(movementId: number): EventoInscripcionComprobante[] {
   return comprobantes.value.filter((receipt) => receipt.movimiento_id === movementId)
+}
+
+function movementResumen(movement: EventoInscripcionMovimiento): EventoInscripcionMovimientoResumen {
+  return buildMovementResumen(movement, inscripcion.value?.movimientos ?? [])
+}
+
+function movementChangeLabel(change: string): string {
+  if (change === 'nuevo') return t('events.enrollSummaryNew')
+  if (change === 'retirado') return t('events.enrollSummaryRemoved')
+  if (change === 'modificado') return t('events.enrollSummaryModified')
+  return ''
+}
+
+const movementDetail = ref<EventoInscripcionMovimiento | null>(null)
+const movementReceipt = ref<EventoInscripcionMovimiento | null>(null)
+const movementReceiptId = ref<number | null>(null)
+const movementReceipts = computed(() =>
+  movementReceipt.value ? receiptsForMovement(movementReceipt.value.id) : [],
+)
+const movementReceiptCurrent = computed(() =>
+  movementReceipts.value.find((receipt) => receipt.id === movementReceiptId.value) ?? null,
+)
+const movementReceiptUrl = computed(
+  () => resolveFileUrl(movementReceiptCurrent.value?.archivo_url) || movementReceiptCurrent.value?.archivo_url || '',
+)
+
+function openMovementDetail(movement: EventoInscripcionMovimiento): void {
+  movementDetail.value = movement
+}
+
+function closeMovementDetail(): void {
+  movementDetail.value = null
+}
+
+function openMovementReceipt(movement: EventoInscripcionMovimiento): void {
+  const receipts = receiptsForMovement(movement.id)
+  movementReceipt.value = movement
+  movementReceiptId.value = receipts.find((receipt) => receipt.archivo_url)?.id ?? receipts[0]?.id ?? null
+}
+
+function closeMovementReceipt(): void {
+  movementReceipt.value = null
+  movementReceiptId.value = null
 }
 
 function onReceiptCommentAdded(
@@ -692,7 +790,6 @@ function resetCompanionForm(): void {
   companionForm.parentesco = ''
   companionForm.menor = false
   companionForm.pasadia = false
-  companionForm.pasadiaDias = 1
   selectedCompanionPersona.value = null
   companionCandidates.value = []
 }
@@ -756,7 +853,7 @@ function appendCompanion(persona: EventoAcompanantePersona): void {
   if (dayPassOffer?.id && participant.tipo === 'visitante_pasadia') {
     const draft = serviceDraft(participant.ref, dayPassOffer.id)
     draft.enabled = true
-    draft.cantidad = Math.max(1, companionForm.pasadiaDias)
+    draft.cantidad = 1
   }
   companionDialog.value = false
   resetCompanionForm()
@@ -844,6 +941,7 @@ async function addCompanion(): Promise<void> {
 }
 
 function removeCompanion(ref: string): void {
+  if (committedByRef.value.has(ref)) return
   companions.value = companions.value.filter((companion) => companion.ref !== ref)
   for (const key of Object.keys(serviceDrafts)) {
     if (key.startsWith(`${ref}:`)) delete serviceDrafts[key]
@@ -1117,8 +1215,8 @@ async function applyImportedRoster(result: Awaited<ReturnType<typeof eventsServi
     if (row) {
       const inscribe = Boolean(row.inscripcion)
       const asegura = Boolean(row.seguro)
-      draft.seleccionado = inscribe || asegura
-      if (!draft.cubierta) draft.pagarSeguro = asegura
+      draft.seleccionado = inscribe || asegura || participantLocked(draft)
+      if (!draft.cubierta) draft.pagarSeguro = asegura || insuranceLocked(draft)
       if (row.cargo_directiva) draft.cargoDirectiva = row.cargo_directiva
     }
     return draft
@@ -1174,7 +1272,7 @@ function applyDraftReservas(reservas: EventoInscripcionEnrollPayload['reservas']
   for (const reserva of reservas ?? []) {
     serviceDrafts[serviceKey(reserva.participante_ref, reserva.evento_producto_servicio_id)] = {
       enabled: true,
-      cantidad: Math.max(1, Number(reserva.cantidad ?? 1)),
+      cantidad: reservationQuantity(reserva.evento_producto_servicio_id, Number(reserva.cantidad ?? 1)),
     }
   }
 }
@@ -1261,7 +1359,7 @@ function hydrateExistingEnrollment(existing: EventoInscripcion): void {
       const key = serviceKey(participant.ref, reserva.evento_producto_servicio_id)
       serviceDrafts[key] = {
         enabled: true,
-        cantidad: Math.max(1, Number(reserva.cantidad ?? 1)),
+        cantidad: reservationQuantity(reserva.evento_producto_servicio_id, Number(reserva.cantidad ?? 1)),
       }
     }
   }
@@ -1315,7 +1413,10 @@ function preparePaymentStep(): void {
 
 function goToStep(step: Step): void {
   if (step === 'pago' && !inscripcion.value && !hasPendingEnrollmentSave.value) return
-  if (step === 'pago') preparePaymentStep()
+  if (step === 'pago') {
+    paymentTab.value = 'abono'
+    preparePaymentStep()
+  }
   currentStep.value = step
 }
 
@@ -1420,6 +1521,7 @@ async function submitEnroll(): Promise<void> {
     pendingEnrollment.value = false
     comprobanteForm.archivo = null
     comprobanteForm.valor = suggestedPayment()
+    paymentTab.value = 'abono'
     currentStep.value = 'pago'
     toast.add({
       severity: 'success',
@@ -1666,7 +1768,8 @@ onMounted(() => void loadData())
                     :class="{ 'is-on': member.seleccionado }"
                     :aria-pressed="member.seleccionado"
                     :aria-label="member.nombre"
-                    @click="member.seleccionado = !member.seleccionado"
+                    :disabled="participantLocked(member)"
+                    @click="toggleMember(member)"
                   />
                   <span class="member-card__avatar" :data-tone="index % 4">{{ memberInitials(member.nombre) }}</span>
                   <div class="member-card__body">
@@ -1678,6 +1781,7 @@ onMounted(() => void loadData())
                           :model-value="insuranceChecked(member)"
                           binary
                           :aria-label="t('events.insuranceTitle')"
+                          :disabled="insuranceLocked(member)"
                           @update:model-value="setInsuranceChecked(member, Boolean($event))"
                           @click.stop
                         />
@@ -1695,6 +1799,7 @@ onMounted(() => void loadData())
                     :options="descuentoOptions"
                     option-label="label"
                     option-value="value"
+                    :disabled="!member.seleccionado || participantLocked(member)"
                     class="discount-select"
                   />
                 </div>
@@ -1702,13 +1807,13 @@ onMounted(() => void loadData())
                   <div v-for="offer in tableOffers" :key="offer.id" class="member-card__service">
                     <template v-if="offer.id && canUseOffer(member, offer)">
                       <label class="service-toggle">
-                        <Checkbox v-model="serviceDraft(member.ref, offer.id).enabled" binary :disabled="!member.seleccionado" />
+                        <Checkbox v-model="serviceDraft(member.ref, offer.id).enabled" binary :disabled="!member.seleccionado || lockedServiceQuantity(member, offer.id) > 0" />
                         <span>{{ offer.producto?.nombre }}</span>
                       </label>
                       <InputNumber
                         v-if="serviceDraft(member.ref, offer.id).enabled"
                         v-model="serviceDraft(member.ref, offer.id).cantidad"
-                        :min="1"
+                        :min="Math.max(1, lockedServiceQuantity(member, offer.id))"
                         :suffix="serviceQuantitySuffix(offer)"
                         show-buttons
                         button-layout="horizontal"
@@ -1739,7 +1844,7 @@ onMounted(() => void loadData())
                   <tr v-for="member in members" :key="member.ref" :class="{ muted: !member.seleccionado }">
                     <td>
                       <div class="participant-cell">
-                        <Checkbox v-model="member.seleccionado" binary />
+                        <Checkbox v-model="member.seleccionado" binary :disabled="participantLocked(member)" />
                         <div>
                           <strong>{{ member.nombre }}</strong>
                           <small>{{ member.identificacion }}<template v-if="age(member.fechaNacimiento) !== null"> · {{ age(member.fechaNacimiento) }} años</template></small>
@@ -1754,6 +1859,7 @@ onMounted(() => void loadData())
                           :model-value="insuranceChecked(member)"
                           binary
                           :aria-label="t('events.insuranceTitle')"
+                          :disabled="insuranceLocked(member)"
                           @update:model-value="setInsuranceChecked(member, Boolean($event))"
                         />
                         <span
@@ -1767,15 +1873,15 @@ onMounted(() => void loadData())
                     </td>
                     <td>{{ money(enrollmentPrice(member)) }}</td>
                     <td>
-                      <Select v-model="member.descuentoCodigo" :options="descuentoOptions" option-label="label" option-value="value" :disabled="!member.seleccionado" class="discount-select" />
+                      <Select v-model="member.descuentoCodigo" :options="descuentoOptions" option-label="label" option-value="value" :disabled="!member.seleccionado || participantLocked(member)" class="discount-select" />
                     </td>
                     <td v-for="offer in tableOffers" :key="offer.id">
                       <div v-if="offer.id && canUseOffer(member, offer)" class="service-cell">
                         <label class="service-toggle">
-                          <Checkbox v-model="serviceDraft(member.ref, offer.id).enabled" binary :disabled="!member.seleccionado" />
+                          <Checkbox v-model="serviceDraft(member.ref, offer.id).enabled" binary :disabled="!member.seleccionado || lockedServiceQuantity(member, offer.id) > 0" />
                           <span>{{ serviceDraft(member.ref, offer.id).enabled ? t('common.yes') : t('common.no') }}</span>
                         </label>
-                        <InputNumber v-if="serviceDraft(member.ref, offer.id).enabled" v-model="serviceDraft(member.ref, offer.id).cantidad" :min="1" :suffix="serviceQuantitySuffix(offer)" show-buttons button-layout="horizontal" :disabled="!member.seleccionado" class="days-input" />
+                        <InputNumber v-if="serviceDraft(member.ref, offer.id).enabled" v-model="serviceDraft(member.ref, offer.id).cantidad" :min="Math.max(1, lockedServiceQuantity(member, offer.id))" :suffix="serviceQuantitySuffix(offer)" show-buttons button-layout="horizontal" :disabled="!member.seleccionado" class="days-input" />
                         <small>{{ money(serviceTotal(member, offer)) }}</small>
                       </div>
                       <span v-else class="not-applicable">—</span>
@@ -1828,16 +1934,25 @@ onMounted(() => void loadData())
                     <td v-for="offer in tableOffers" :key="offer.id">
                       <div v-if="offer.id && canUseOffer(companion, offer)" class="service-cell">
                         <label class="service-toggle">
-                          <Checkbox v-model="serviceDraft(companion.ref, offer.id).enabled" binary />
+                          <Checkbox v-model="serviceDraft(companion.ref, offer.id).enabled" binary :disabled="lockedServiceQuantity(companion, offer.id) > 0" />
                           <span>{{ serviceDraft(companion.ref, offer.id).enabled ? t('common.yes') : t('common.no') }}</span>
                         </label>
-                        <InputNumber v-if="serviceDraft(companion.ref, offer.id).enabled" v-model="serviceDraft(companion.ref, offer.id).cantidad" :min="1" :suffix="serviceQuantitySuffix(offer)" show-buttons button-layout="horizontal" class="days-input" />
+                        <InputNumber v-if="serviceDraft(companion.ref, offer.id).enabled" v-model="serviceDraft(companion.ref, offer.id).cantidad" :min="Math.max(1, lockedServiceQuantity(companion, offer.id))" :suffix="serviceQuantitySuffix(offer)" show-buttons button-layout="horizontal" class="days-input" />
                         <small>{{ money(serviceTotal(companion, offer)) }}</small>
                       </div>
                       <span v-else class="not-applicable">—</span>
                     </td>
                     <td><strong>{{ money(participantTotal(companion)) }}</strong></td>
-                    <td><Button icon="pi pi-trash" text rounded severity="danger" @click="removeCompanion(companion.ref)" /></td>
+                    <td>
+                      <Button
+                        v-if="!participantLocked(companion)"
+                        icon="pi pi-trash"
+                        text
+                        rounded
+                        severity="danger"
+                        @click="removeCompanion(companion.ref)"
+                      />
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -1876,21 +1991,19 @@ onMounted(() => void loadData())
                       <small>{{ money(insurancePrice(visitor)) }}</small>
                     </td>
                     <td v-for="offer in dayPassOffers" :key="offer.id">
-                      <div v-if="offer.id" class="service-cell service-cell--stack">
-                        <InputNumber
-                          v-model="serviceDraft(visitor.ref, offer.id).cantidad"
-                          :min="1"
-                          :suffix="serviceQuantitySuffix(offer)"
-                          show-buttons
-                          button-layout="horizontal"
-                          class="days-input"
-                          @update:model-value="serviceDraft(visitor.ref, offer.id).enabled = true"
-                        />
-                        <small>{{ money(serviceTotal(visitor, offer)) }}</small>
-                      </div>
+                      <small v-if="offer.id">{{ money(serviceTotal(visitor, offer)) }}</small>
                     </td>
                     <td><strong>{{ money(participantTotal(visitor)) }}</strong></td>
-                    <td><Button icon="pi pi-trash" text rounded severity="danger" @click="removeCompanion(visitor.ref)" /></td>
+                    <td>
+                      <Button
+                        v-if="!participantLocked(visitor)"
+                        icon="pi pi-trash"
+                        text
+                        rounded
+                        severity="danger"
+                        @click="removeCompanion(visitor.ref)"
+                      />
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -1909,8 +2022,11 @@ onMounted(() => void loadData())
             <div><dt>{{ t('events.enrollRegistrations') }}</dt><dd>{{ money(totals.inscripciones) }}</dd></div>
             <div><dt>{{ t('events.insuranceTitle') }}</dt><dd>{{ money(totals.seguros) }}</dd></div>
             <div><dt>{{ t('events.servicesTitle') }}</dt><dd>{{ money(totals.servicios) }}</dd></div>
+            <div v-if="isEnrollmentModification"><dt>{{ t('events.enrollAmountPaid') }}</dt><dd>{{ money(paymentSummary.totalConsignado) }}</dd></div>
+            <div v-if="isEnrollmentModification"><dt>{{ t('events.enrollNewAmountToReport') }}</dt><dd>{{ money(summaryAmountToPay) }}</dd></div>
           </dl>
           <div class="grand-total"><span>{{ t('events.enrollTotalPay') }}</span><strong>{{ money(totals.total) }}</strong></div>
+          <p v-if="committedByRef.size" class="pj-muted enroll-draft-hint">{{ t('events.enrollCommittedHint') }}</p>
           <p class="pj-muted enroll-draft-hint">{{ t('events.enrollDraftHint') }}</p>
           <div v-if="isMobile" class="summary-excel-actions">
             <Button
@@ -2021,6 +2137,23 @@ onMounted(() => void loadData())
 
       <section v-show="currentStep === 'pago'" class="enroll-card payment-step">
         <h2>{{ t('events.enrollStepPayment') }}</h2>
+        <Tabs v-model:value="paymentTab" class="payment-tabs">
+          <TabList>
+            <Tab value="abono">
+              <i class="pi pi-wallet" />
+              <span>{{ t('events.enrollPaymentTabDeposit') }}</span>
+            </Tab>
+            <Tab value="historial">
+              <i class="pi pi-history" />
+              <span>{{ t('events.enrollPaymentTabHistory') }}</span>
+            </Tab>
+            <Tab value="listado">
+              <i class="pi pi-list" />
+              <span>{{ t('events.enrollPaymentTabRoster') }}</span>
+            </Tab>
+          </TabList>
+          <TabPanels>
+            <TabPanel value="abono">
         <aside v-if="roster?.evento.requiere_pago" class="bank-account-card">
           <h3>{{ t('events.enrollBankAccountTitle') }}</h3>
           <p v-if="roster.evento.metodo_pago" class="pj-muted">{{ roster.evento.metodo_pago }}</p>
@@ -2136,123 +2269,42 @@ onMounted(() => void loadData())
             />
           </div>
         </div>
-        <div v-if="!pendingEnrollment" v-for="receipt in comprobantes" :key="receipt.id" class="receipt-row">
-          <div>
-            <strong>{{ money(receipt.valor) }}</strong>
-            <small>{{ receipt.archivo_nombre }}</small>
-            <small v-if="receipt.movimiento_numero">{{ t('events.enrollChangeNumber', { number: receipt.movimiento_numero }) }}</small>
-          </div>
-          <span>{{ t(`events.comprobanteEstado.${receipt.estado}`, receipt.estado) }}</span>
-          <div class="receipt-row__actions">
-            <Button
-              v-if="receipt.archivo_url"
-              icon="pi pi-eye"
-              text
-              rounded
-              :aria-label="t('common.view')"
-              @click="openReceiptPreview(receipt)"
-            />
-            <Button
-              v-if="receipt.estado !== 'aprobado'"
-              icon="pi pi-pencil"
-              text
-              rounded
-              :aria-label="t('events.comprobantesReplace')"
-              @click="startReplacingComprobante(receipt)"
-            />
-            <Button v-if="receipt.estado === 'pendiente'" icon="pi pi-trash" text rounded severity="danger" @click="removeComprobante(receipt.id)" />
-          </div>
-          <ComprobanteComments
-            class="receipt-row__comments"
-            :comprobante-id="receipt.id"
-            :comentarios="receipt.comentarios ?? []"
-            @added="onReceiptCommentAdded(receipt.id, $event)"
-          />
-        </div>
+            </TabPanel>
+            <TabPanel value="historial">
         <section v-if="movementHistory.length" class="movement-history">
-          <h3>{{ t('events.enrollHistoryTitle') }}</h3>
-          <details v-for="movement in movementHistory" :key="movement.id">
-            <summary>
-              <span>
+          <article v-for="movement in movementHistory" :key="movement.id" class="movement-row">
+            <div class="movement-row__main">
+              <div>
                 <strong>{{ t('events.enrollChangeNumber', { number: movement.numero }) }}</strong>
-                · {{ movementChangeCount(movement) }} {{ t('events.enrollRecordedChanges') }}
-                ·
-                {{
-                  receiptsForMovement(movement.id).length
-                    ? t('events.enrollChangeHasReceipt')
-                    : t('events.enrollChangeReceiptMissing')
-                }}
-              </span>
-              <span>{{ money(movement.valor_diferencia) }} → {{ money(movement.total_nuevo) }}</span>
-            </summary>
-            <div class="history-detail">
-              <p>
-                {{ t('events.enrollPreviousTotal') }}: {{ money(movement.total_anterior) }}
-                · {{ t('events.enrollUpdatedTotal') }}: {{ money(movement.total_nuevo) }}
-              </p>
-              <ul class="change-list">
-                <li v-for="item in movement.cambios.participantes_agregados" :key="`hpa-${movement.id}-${item.ref}`">
-                  {{ t('events.enrollParticipantAdded') }}: {{ item.nombre }}
-                </li>
-                <li v-for="item in movement.cambios.participantes_retirados" :key="`hpr-${movement.id}-${item.ref}`">
-                  {{ t('events.enrollParticipantRemoved') }}: {{ item.nombre }}
-                </li>
-                <li v-for="item in movement.cambios.servicios_agregados" :key="`hsa-${movement.id}-${item.participante_ref}-${item.clave}`">
-                  {{ t('events.enrollServiceAdded') }}: {{ item.producto }} — {{ item.participante_nombre }}
-                </li>
-                <li v-for="item in movement.cambios.participantes_modificados" :key="`hpm-${movement.id}-${item.ref}`">
-                  {{ t('events.enrollParticipantUpdated') }}: {{ item.nombre }}
-                </li>
-                <li v-for="item in movement.cambios.servicios_modificados" :key="`hsm-${movement.id}-${item.clave}`">
-                  {{ t('events.enrollServiceUpdated') }}: {{ item.nuevo.producto }} — {{ item.nuevo.participante_nombre }}
-                </li>
-                <li v-for="item in movement.cambios.servicios_retirados" :key="`hsr-${movement.id}-${item.participante_ref}-${item.clave}`">
-                  {{ t('events.enrollServiceRemoved') }}: {{ item.producto }} — {{ item.participante_nombre }}
-                </li>
-              </ul>
-              <div class="movement-receipts">
-                <h4>{{ t('events.revisionMovementReceipts') }}</h4>
-                <p v-if="!receiptsForMovement(movement.id).length" class="pj-muted">
-                  {{ t('events.comprobantesEmpty') }}
-                </p>
-                <div
-                  v-for="receipt in receiptsForMovement(movement.id)"
-                  :key="`movement-receipt-${movement.id}-${receipt.id}`"
-                  class="movement-receipt"
-                >
-                  <div>
-                    <strong>{{ money(receipt.valor) }}</strong>
-                    <small>{{ receipt.archivo_nombre }}</small>
-                  </div>
-                  <span>{{ t(`events.comprobanteEstado.${receipt.estado}`, receipt.estado) }}</span>
-                  <div class="receipt-row__actions">
-                    <Button
-                      v-if="receipt.archivo_url"
-                      icon="pi pi-eye"
-                      text
-                      rounded
-                      size="small"
-                      :aria-label="t('common.view')"
-                      @click="openReceiptPreview(receipt)"
-                    />
-                    <Button
-                      v-if="receipt.estado !== 'aprobado'"
-                      icon="pi pi-pencil"
-                      text
-                      rounded
-                      size="small"
-                      :aria-label="t('events.comprobantesReplace')"
-                      @click="startReplacingComprobante(receipt)"
-                    />
-                  </div>
-                </div>
+                <small>{{ t('events.enrollNewValueToPay') }} {{ money(movementResumen(movement).total) }}</small>
               </div>
-              <strong>{{ movement.snapshot.participantes.length }} {{ t('events.revisionMembers') }}</strong>
+              <div class="movement-row__actions">
+                <Button
+                  icon="pi pi-list"
+                  :label="t('events.enrollHistoryViewDetail')"
+                  outlined
+                  @click="openMovementDetail(movement)"
+                />
+                <Button
+                  icon="pi pi-file"
+                  :label="t('events.enrollHistoryViewReceipt')"
+                  @click="openMovementReceipt(movement)"
+                />
+              </div>
             </div>
-          </details>
+            <ComprobanteComments
+              v-for="receipt in receiptsForMovement(movement.id)"
+              :key="`movement-comments-${receipt.id}`"
+              :comprobante-id="receipt.id"
+              :comentarios="receipt.comentarios ?? []"
+              @added="onReceiptCommentAdded(receipt.id, $event)"
+            />
+          </article>
         </section>
+        <p v-else class="pj-muted">{{ t('events.enrollHistoryEmpty') }}</p>
+            </TabPanel>
+            <TabPanel value="listado">
         <section v-if="currentMovement" class="overall-enrollment">
-          <h3>{{ t('events.enrollOverallListTitle') }}</h3>
           <div class="overall-table-wrap">
             <table class="overall-table">
               <thead>
@@ -2309,6 +2361,10 @@ onMounted(() => void loadData())
             <strong>{{ money(currentMovement.total_nuevo) }}</strong>
           </div>
         </section>
+        <p v-else class="pj-muted">{{ t('events.enrollOverallEmpty') }}</p>
+            </TabPanel>
+          </TabPanels>
+        </Tabs>
       </section>
 
       <footer v-if="currentStep !== 'participantes'" class="enroll-footer">
@@ -2339,6 +2395,97 @@ onMounted(() => void loadData())
         <Button v-else :label="t('events.enrollWizardFinish')" icon="pi pi-check" @click="router.push(eventListLocation(route.query.from))" />
       </footer>
     </template>
+
+    <Dialog
+      :visible="Boolean(movementDetail)"
+      modal
+      :header="movementDetail ? t('events.enrollChangeNumber', { number: movementDetail.numero }) : t('events.enrollHistoryTitle')"
+      :style="{ width: 'min(52rem, 96vw)' }"
+      @update:visible="(open: boolean) => { if (!open) closeMovementDetail() }"
+    >
+      <div v-if="movementDetail" class="movement-detail">
+        <div class="summary-table-wrap">
+          <table class="summary-table">
+            <thead>
+              <tr>
+                <th>{{ t('events.enrollParticipant') }}</th>
+                <th>{{ t('events.enrollmentValue') }}</th>
+                <th>{{ t('events.insuranceTitle') }}</th>
+                <th>{{ t('events.servicesTitle') }}</th>
+                <th>{{ t('events.enrollNewValueToPay') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in movementResumen(movementDetail).filas" :key="`${movementDetail.id}-${row.ref}-${row.cambio}`">
+                <td :data-label="t('events.enrollParticipant')">
+                  <strong>{{ row.nombre }}</strong>
+                  <span>{{ participantTypeLabel(row.tipo as ParticipantType) }}</span>
+                  <small v-if="movementChangeLabel(row.cambio)" class="summary-change-label">
+                    {{ movementChangeLabel(row.cambio) }}
+                  </small>
+                </td>
+                <td :data-label="t('events.enrollmentValue')" :class="{ 'negative-value': row.valor_inscripcion < 0 }">
+                  {{ money(row.valor_inscripcion) }}
+                </td>
+                <td :data-label="t('events.insuranceTitle')" :class="{ 'negative-value': row.valor_seguro < 0 }">
+                  {{ money(row.valor_seguro) }}
+                </td>
+                <td :data-label="t('events.servicesTitle')" :class="{ 'negative-value': row.servicios < 0 }">
+                  {{ money(row.servicios) }}
+                </td>
+                <td :data-label="t('events.enrollNewValueToPay')" class="summary-row-total" :class="{ 'negative-value': row.total < 0 }">
+                  {{ money(row.total) }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="grand-total summary-total">
+          <span>{{ t('events.enrollNewValueToPay') }}</span>
+          <strong>{{ money(movementResumen(movementDetail).total) }}</strong>
+        </div>
+      </div>
+    </Dialog>
+
+    <Dialog
+      :visible="Boolean(movementReceipt)"
+      modal
+      :header="movementReceipt ? t('events.enrollChangeNumber', { number: movementReceipt.numero }) : t('events.comprobantesTitle')"
+      :style="{ width: 'min(52rem, 96vw)' }"
+      @update:visible="(open: boolean) => { if (!open) closeMovementReceipt() }"
+    >
+      <div v-if="movementReceipt" class="movement-detail">
+        <div v-if="movementReceipts.length > 1" class="movement-detail__picker">
+          <button
+            v-for="receipt in movementReceipts"
+            :key="receipt.id"
+            type="button"
+            :class="{ 'is-active': receipt.id === movementReceiptId }"
+            @click="movementReceiptId = receipt.id"
+          >
+            {{ money(receipt.valor) }}
+            · {{ t(`events.comprobanteEstado.${receipt.estado}`, receipt.estado) }}
+          </button>
+        </div>
+        <p v-if="movementReceiptCurrent" class="movement-receipt-status" :data-state="movementReceiptCurrent.estado">
+          {{ t(`events.comprobanteEstado.${movementReceiptCurrent.estado}`, movementReceiptCurrent.estado) }}
+          · {{ money(movementReceiptCurrent.valor) }}
+        </p>
+        <div v-if="movementReceiptUrl" class="receipt-preview">
+          <iframe
+            v-if="movementReceiptCurrent && receiptPreviewIsPdf(movementReceiptCurrent)"
+            :src="movementReceiptUrl"
+            :title="movementReceiptCurrent.archivo_nombre || t('common.view')"
+          />
+          <img
+            v-else
+            :src="movementReceiptUrl"
+            :alt="movementReceiptCurrent?.archivo_nombre || t('common.view')"
+          />
+        </div>
+        <p v-else class="pj-muted">{{ t('events.comprobantesEmpty') }}</p>
+      </div>
+    </Dialog>
 
     <Dialog
       :visible="Boolean(receiptPreview)"
@@ -2423,17 +2570,6 @@ onMounted(() => void loadData())
         <label v-if="companionDialogKind === 'acompanante'">
           <span>{{ t('events.enrollCompanionRelationship') }}</span>
           <InputText v-model="companionForm.parentesco" />
-        </label>
-        <label v-if="companionDialogKind === 'pasadia'">
-          <span>{{ t('events.enrollDayPassDays') }}</span>
-          <InputNumber
-            v-model="companionForm.pasadiaDias"
-            :min="1"
-            show-buttons
-            button-layout="horizontal"
-            :suffix="` ${t('events.enrollDays')}`"
-            class="day-pass-dialog-input"
-          />
         </label>
         <small v-if="companionDialogKind === 'pasadia'" class="day-pass-hint">
           {{ t('events.enrollDayVisitorHint') }}
@@ -3009,7 +3145,7 @@ onMounted(() => void loadData())
 .summary-card dl { margin: 0; }
 .summary-card dl div { display: flex; justify-content: space-between; padding: .35rem 0; }
 .summary-card dd { margin: 0; }
-.grand-total { display: flex; justify-content: space-between; align-items: center; margin: 1rem 0; padding: .85rem; border-radius: 8px; background: color-mix(in srgb, var(--p-primary-color) 10%, transparent); }
+.grand-total { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 1rem 0; padding: .85rem; border-radius: 8px; background: color-mix(in srgb, var(--p-primary-color) 10%, transparent); }
 .grand-total strong { color: var(--p-primary-color); font-size: 1.3rem; }
 .summary-step, .payment-step { width: 100%; max-width: min(62rem, 100%); min-width: 0; margin: 0 auto; }
 .summary-table-wrap { overflow-x: auto; max-width: 100%; min-width: 0; margin-top: 1rem; border: 1px solid var(--pj-border); border-radius: 10px; }
@@ -3024,6 +3160,19 @@ onMounted(() => void loadData())
 .summary-row-total { color: var(--p-primary-color); font-weight: 800; white-space: nowrap; }
 .negative-value { color: var(--p-red-600); }
 .summary-total { max-width: 24rem; margin-left: auto; }
+.payment-tabs :deep(.p-tablist-tab-list) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+.payment-tabs :deep(.p-tab) {
+  width: 100%;
+  min-width: 0;
+  padding-inline: .35rem;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
+}
 .payment-summary { display: grid; grid-template-columns: repeat(4, minmax(9rem, 1fr)); gap: .65rem; margin: 1rem 0; }
 .payment-summary > div { display: flex; flex-direction: column; padding: .75rem; border: 1px solid var(--pj-border); border-radius: 8px; }
 .payment-summary strong { font-size: 1.1rem; }
@@ -3031,10 +3180,60 @@ onMounted(() => void loadData())
 .payment-summary__balance strong { color: var(--p-primary-color); }
 .change-list { display: grid; gap: .35rem; margin: .75rem 0; padding-left: 1.2rem; }
 .change-list i { margin-right: .3rem; color: var(--p-primary-color); }
-.movement-history { margin-top: 1.25rem; }
-.movement-history details { border: 1px solid var(--pj-border); border-radius: 8px; margin-bottom: .5rem; }
-.movement-history summary { display: flex; justify-content: space-between; gap: .75rem; padding: .75rem; cursor: pointer; }
-.history-detail { padding: 0 .75rem .75rem; border-top: 1px solid var(--pj-border); }
+.movement-history { display: grid; gap: .65rem; }
+.movement-row {
+  display: grid;
+  gap: .35rem;
+  padding: .8rem .9rem;
+  border: 1px solid #e6edf5;
+  border-radius: 14px;
+  background: #fff;
+}
+.movement-row__main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.movement-row__main > div:first-child { display: grid; gap: .15rem; min-width: 0; }
+.movement-row strong { color: #071e48; }
+.movement-row small { color: #5b6b82; }
+.movement-row__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
+.movement-row :deep(.p-textarea),
+.movement-row :deep(.receipt-comment p),
+.movement-row :deep(.receipt-comment strong) {
+  color: #071e48;
+}
+.movement-row :deep(.p-textarea::placeholder),
+.movement-row :deep(.receipt-comments__empty) {
+  color: #5b6b82;
+}
+.movement-detail { display: grid; gap: .75rem; }
+.movement-detail__picker { display: flex; flex-wrap: wrap; gap: .4rem; }
+.movement-detail__picker button {
+  padding: .35rem .7rem;
+  border: 1px solid #d5deea;
+  border-radius: 999px;
+  background: #fff;
+  color: #071e48;
+  cursor: pointer;
+}
+.movement-detail__picker button.is-active { border-color: #1d4ed8; color: #1d4ed8; }
+.movement-receipt-status {
+  width: fit-content;
+  margin: 0;
+  padding: .3rem .7rem;
+  border-radius: 999px;
+  background: #eef5ff;
+  color: #071e48;
+  font-weight: 700;
+}
+.movement-receipt-status[data-state='aprobado'] { background: #e8f8ef; color: #166534; }
+.movement-receipt-status[data-state='rechazado'] { background: #fee2e2; color: #991b1b; }
+@media (max-width: 720px) {
+  .movement-row__main { align-items: stretch; flex-direction: column; }
+  .movement-row__actions { justify-content: stretch; }
+}
 .overall-enrollment { margin-top: 1.25rem; }
 .overall-table-wrap { overflow-x: auto; border: 1px solid var(--pj-border); border-radius: 10px; }
 .overall-table { width: 100%; min-width: 47rem; border-collapse: collapse; font-size: .82rem; }
@@ -3144,7 +3343,6 @@ onMounted(() => void loadData())
 .companion-option small { color: var(--pj-text-muted); }
 .companion-form .minor-check { grid-column: 1 / -1; flex-direction: row; align-items: center; }
 .day-pass-hint { grid-column: 1 / -1; margin-top: -.45rem; color: var(--pj-text-muted); }
-.day-pass-dialog-input { max-width: 11rem; }
 @media (max-width: 1000px) {
   .enroll-layout { grid-template-columns: 1fr; }
   .summary-card { position: static; }

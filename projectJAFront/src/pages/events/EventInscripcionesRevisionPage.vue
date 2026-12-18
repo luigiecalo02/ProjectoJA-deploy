@@ -1,18 +1,22 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
+import DatePicker from 'primevue/datepicker'
 import Textarea from 'primevue/textarea'
 import Select from 'primevue/select'
 import PageLoader from '@/components/PageLoader.vue'
 import AppSearchField from '@/components/AppSearchField.vue'
 import AppStackDrawer from '@/components/drawers/AppStackDrawer.vue'
 import MovementReviewPanel from '@/components/events/MovementReviewPanel.vue'
+import { dateTimeOnly, formatDateTimeOnly, toApiDateTime } from '@/modules/events/dateUtils'
 import { eventsService } from '@/services/eventsService'
 import { getApiErrorMessage } from '@/services/api'
+import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
+import { extractBannerHeroVars } from '@/utils/dominantColor'
 import type {
   EventoInscripcion,
   EventoInscripcionComprobante,
@@ -20,6 +24,7 @@ import type {
   EventoInscripcionEstado,
   EventoInscripcionMovimiento,
   EventoComprobanteEstado,
+  RevisionEvento,
 } from '@/modules/events/types'
 
 const { t } = useI18n()
@@ -39,15 +44,56 @@ const movementDrawerVisible = computed({
 
 const loading = ref(true)
 const saving = ref(false)
+const revisionEvent = ref<RevisionEvento | null>(null)
 const inscripciones = ref<EventoInscripcion[]>([])
 const selectedId = ref<number | null>(null)
 const detail = ref<EventoInscripcion | null>(null)
 const revisionObservacion = ref('')
+const fechaAprobacion = ref<Date | null>(null)
 const clubSearch = ref('')
-const activeTab = ref<'participants' | 'history' | 'decision'>('participants')
+const listTab = ref<'review' | 'approved'>('review')
+const activeTab = ref<'participants' | 'history' | 'decision'>('history')
+const reviewTabsRef = ref<HTMLElement | null>(null)
 const expandedParticipantIds = ref<Set<number>>(new Set())
 
+watch([activeTab, detail], async () => {
+  await nextTick()
+  reviewTabsRef.value?.querySelector('.is-active')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+})
+
 const eventId = computed(() => Number(route.params.id))
+const bannerUrl = computed(() => resolveAssetUrl(revisionEvent.value?.banner_url))
+const eventLogoUrl = computed(() => resolveAssetUrl(revisionEvent.value?.image_url))
+const heroCoverUrl = computed(() => bannerUrl.value)
+const showEventLogo = computed(() => Boolean(eventLogoUrl.value))
+const heroTheme = ref<Record<string, string>>({})
+let heroThemeSequence = 0
+const heroStyle = computed(() => {
+  const url = heroCoverUrl.value
+  if (!url) return undefined
+  return {
+    '--hero-image': toCssImageUrl(url),
+    ...heroTheme.value,
+  }
+})
+
+watch(
+  heroCoverUrl,
+  async (url) => {
+    heroTheme.value = {}
+    if (!url) return
+    const sequence = ++heroThemeSequence
+    try {
+      const vars = await extractBannerHeroVars(url)
+      if (sequence !== heroThemeSequence) return
+      heroTheme.value = vars
+    } catch {
+      if (sequence !== heroThemeSequence) return
+      heroTheme.value = {}
+    }
+  },
+  { immediate: true },
+)
 function inscriptionTitle(item: EventoInscripcion): string {
   if (item.tipo === 'individual') {
     return item.persona?.full_name
@@ -65,6 +111,24 @@ const filteredInscripciones = computed(() => {
     || (item.persona?.identificacion || '').toLocaleLowerCase('es').includes(term),
   )
 })
+
+function approvalTime(item: EventoInscripcion): number {
+  return dateTimeOnly(item.revisado_at)?.getTime() ?? Number.MAX_SAFE_INTEGER
+}
+
+const pendingInscripciones = computed(() =>
+  filteredInscripciones.value.filter((item) => item.estado !== 'aprobada'),
+)
+
+const approvedInscripciones = computed(() =>
+  filteredInscripciones.value
+    .filter((item) => item.estado === 'aprobada')
+    .sort((left, right) => approvalTime(left) - approvalTime(right) || left.id - right.id),
+)
+
+const visibleInscripciones = computed(() =>
+  listTab.value === 'approved' ? approvedInscripciones.value : pendingInscripciones.value,
+)
 
 const inscripcionEstadoOptions = computed(() => [
   { label: t('events.revisionEstado.pendiente_revision'), value: 'pendiente_revision' },
@@ -167,7 +231,9 @@ function openMovement(movement: EventoInscripcionMovimiento): void {
 async function loadList(): Promise<void> {
   loading.value = true
   try {
-    inscripciones.value = await eventsService.inscripcionesRevision(eventId.value)
+    const result = await eventsService.inscripcionesRevision(eventId.value)
+    revisionEvent.value = result.evento
+    inscripciones.value = result.items
     if (inscripciones.value.length && !selectedId.value && !isMobile.value) {
       await selectInscripcion(inscripciones.value[0].id)
     }
@@ -189,10 +255,14 @@ function closeDetailSheet(): void {
 
 async function selectInscripcion(id: number): Promise<void> {
   selectedId.value = id
+  activeTab.value = 'history'
   if (isMobile.value) detailSheetVisible.value = true
   try {
     detail.value = await eventsService.getInscripcion(id)
     revisionObservacion.value = detail.value.observacion_revision ?? ''
+    fechaAprobacion.value = detail.value.estado === 'aprobada'
+      ? dateTimeOnly(detail.value.revisado_at) ?? new Date()
+      : new Date()
   } catch (error) {
     toast.add({
       severity: 'error',
@@ -254,8 +324,12 @@ async function updateInscripcionEstado(estado: EventoInscripcionEstado): Promise
     await eventsService.reviewInscripcion(detail.value.id, {
       estado,
       observacion_revision: revisionObservacion.value.trim() || null,
+      fecha_aprobacion: estado === 'aprobada'
+        ? toApiDateTime(fechaAprobacion.value ?? new Date())
+        : null,
     })
     await loadList()
+    listTab.value = estado === 'aprobada' ? 'approved' : 'review'
     if (selectedId.value) await selectInscripcion(selectedId.value)
     toast.add({
       severity: 'success',
@@ -301,6 +375,30 @@ onMounted(() => {
       </div>
     </header>
 
+    <article
+      v-if="revisionEvent"
+      class="revision-event"
+      :class="{
+        'has-cover': Boolean(heroCoverUrl),
+        'has-logo': showEventLogo,
+      }"
+      :style="heroStyle"
+    >
+      <div class="revision-event__identity">
+        <img
+          v-if="showEventLogo && eventLogoUrl"
+          class="revision-event__logo"
+          :src="eventLogoUrl"
+          :alt="revisionEvent.name"
+        />
+        <span v-else-if="!heroCoverUrl" class="revision-event__mark">{{ initials(revisionEvent.name) }}</span>
+        <div>
+          <small>{{ t('events.revisionTitle') }}</small>
+          <h2>{{ revisionEvent.name }}</h2>
+        </div>
+      </div>
+    </article>
+
     <PageLoader v-if="loading && !inscripciones.length" :label="t('common.loading')" />
 
     <div v-else class="revision-layout">
@@ -314,37 +412,69 @@ onMounted(() => {
           class="club-search"
           :placeholder="t('events.revisionSearchClub')"
         />
+        <div class="filter-tabs" role="tablist" :aria-label="t('events.revisionListTitle')">
+          <button
+            type="button"
+            role="tab"
+            :class="{ active: listTab === 'review' }"
+            :aria-selected="listTab === 'review'"
+            @click="listTab = 'review'"
+          >
+            {{ t('events.revisionPendingList') }} ({{ pendingInscripciones.length }})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :class="{ active: listTab === 'approved' }"
+            :aria-selected="listTab === 'approved'"
+            @click="listTab = 'approved'"
+          >
+            {{ t('events.revisionApprovedList') }} ({{ approvedInscripciones.length }})
+          </button>
+        </div>
         <p v-if="!inscripciones.length" class="pj-muted">{{ t('events.revisionEmpty') }}</p>
         <p v-else-if="!filteredInscripciones.length" class="revision-list__empty pj-muted">
           {{ t('events.revisionNoClubMatches') }}
         </p>
-        <button
-          v-for="item in filteredInscripciones"
-          :key="item.id"
-          type="button"
-          class="revision-list__item"
-          :class="{ 'is-active': selectedId === item.id }"
-          @click="selectInscripcion(item.id)"
-        >
-          <span class="club-logo club-logo--small">
-            <img
-              v-if="item.organizacion?.logo_url"
-              :src="item.organizacion.logo_url"
-              :alt="item.organizacion.nombre"
-            />
-            <span v-else>{{ initials(inscriptionTitle(item)) }}</span>
-          </span>
-          <span class="revision-list__content">
-            <strong>{{ inscriptionTitle(item) }}</strong>
-            <small>{{ item.personas?.length ?? 0 }} {{ t('events.revisionMembers') }}</small>
-            <span class="revision-list__meta">
-              <span class="status-pill" :class="`status-pill--${item.estado}`">
-                {{ estadoLabel(item.estado) }}
-              </span>
-              <strong>{{ money(item.total_declarado) }}</strong>
+        <p v-else-if="!visibleInscripciones.length" class="revision-list__empty pj-muted">
+          {{ t('events.revisionTabEmpty') }}
+        </p>
+        <section v-else class="revision-list__group">
+          <button
+            v-for="(item, index) in visibleInscripciones"
+            :key="item.id"
+            type="button"
+            class="revision-list__item"
+            :class="{ 'is-active': selectedId === item.id }"
+            @click="selectInscripcion(item.id)"
+          >
+            <span class="club-logo club-logo--small">
+              <img
+                v-if="resolveAssetUrl(item.organizacion?.logo_url)"
+                :src="resolveAssetUrl(item.organizacion?.logo_url) || ''"
+                :alt="item.organizacion.nombre"
+              />
+              <span v-else>{{ initials(inscriptionTitle(item)) }}</span>
             </span>
-          </span>
-        </button>
+            <span class="revision-list__content">
+              <strong>{{ inscriptionTitle(item) }}</strong>
+              <small>
+                <template v-if="listTab === 'approved'">
+                  {{ t('events.revisionApprovalOrder', { number: index + 1 }) }}
+                  · {{ formatDateTimeOnly(item.revisado_at) }}
+                  ·
+                </template>
+                {{ item.personas?.length ?? 0 }} {{ t('events.revisionMembers') }}
+              </small>
+              <span class="revision-list__meta">
+                <span class="status-pill" :class="`status-pill--${item.estado}`">
+                  {{ estadoLabel(item.estado) }}
+                </span>
+                <strong>{{ money(item.total_declarado) }}</strong>
+              </span>
+            </span>
+          </button>
+        </section>
       </aside>
 
       <div
@@ -375,8 +505,8 @@ onMounted(() => {
           <div class="club-identity">
             <span class="club-logo">
               <img
-                v-if="detail.organizacion?.logo_url"
-                :src="detail.organizacion.logo_url"
+                v-if="resolveAssetUrl(detail.organizacion?.logo_url)"
+                :src="resolveAssetUrl(detail.organizacion?.logo_url) || ''"
                 :alt="detail.organizacion.nombre"
               />
               <span v-else>{{ initials(inscriptionTitle(detail)) }}</span>
@@ -427,16 +557,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <nav class="review-tabs" :aria-label="t('events.revisionTabsLabel')">
-          <button
-            type="button"
-            :class="{ 'is-active': activeTab === 'participants' }"
-            @click="activeTab = 'participants'"
-          >
-            <i class="pi pi-users" />
-            {{ t('events.revisionMembersTitle') }}
-            <span>{{ detail.personas?.length ?? 0 }}</span>
-          </button>
+        <nav ref="reviewTabsRef" class="review-tabs" :aria-label="t('events.revisionTabsLabel')">
           <button
             type="button"
             :class="{ 'is-active': activeTab === 'history' }"
@@ -453,6 +574,15 @@ onMounted(() => {
           >
             <i class="pi pi-verified" />
             {{ t('events.revisionDecisionTitle') }}
+          </button>
+          <button
+            type="button"
+            :class="{ 'is-active': activeTab === 'participants' }"
+            @click="activeTab = 'participants'"
+          >
+            <i class="pi pi-users" />
+            {{ t('events.revisionMembersTitle') }}
+            <span>{{ detail.personas?.length ?? 0 }}</span>
           </button>
         </nav>
 
@@ -591,6 +721,7 @@ onMounted(() => {
             <div class="movement-review__body">
               <MovementReviewPanel
                 :movement="movement"
+                :movements="detail.movimientos ?? []"
                 :saving="saving"
                 @review="updateComprobante"
                 @comment-added="onReceiptCommentAdded"
@@ -619,9 +750,31 @@ onMounted(() => {
             />
             <small>{{ t('events.revisionObservationHint') }}</small>
           </div>
+          <div class="approval-date">
+            <label for="fecha_aprobacion">{{ t('events.revisionApprovalDate') }}</label>
+            <DatePicker
+              id="fecha_aprobacion"
+              v-model="fechaAprobacion"
+              date-format="dd/mm/yy"
+              show-time
+              hour-format="12"
+              show-icon
+              class="w-full"
+            />
+            <small>{{ t('events.revisionApprovalDateHint') }}</small>
+          </div>
           <div class="revision-actions">
             <Button type="button" severity="success" icon="pi pi-check" :label="t('events.revisionApprove')" :loading="saving" @click="updateInscripcionEstado('aprobada')" />
             <Button type="button" severity="danger" outlined icon="pi pi-times" :label="t('events.revisionReject')" :loading="saving" @click="updateInscripcionEstado('no_aprobada')" />
+            <Button
+              v-if="detail.estado === 'aprobada'"
+              type="button"
+              outlined
+              icon="pi pi-calendar"
+              :label="t('events.revisionSaveApprovalDate')"
+              :loading="saving"
+              @click="updateInscripcionEstado('aprobada')"
+            />
             <Select
               :model-value="detail.estado"
               :options="inscripcionEstadoOptions"
@@ -648,6 +801,7 @@ onMounted(() => {
       <MovementReviewPanel
         v-if="selectedMovement"
         :movement="selectedMovement"
+        :movements="detail?.movimientos ?? []"
         :saving="saving"
         @review="updateComprobante"
         @comment-added="onReceiptCommentAdded"
@@ -665,6 +819,78 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+
+.revision-event {
+  display: flex;
+  align-items: flex-end;
+  min-height: 7.4rem;
+  margin-bottom: 1rem;
+  padding: 0.9rem 1rem;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #071e48;
+  color: #fff;
+}
+
+.revision-event.has-cover {
+  color: var(--hero-text, #fff);
+  background-image:
+    var(--hero-overlay, linear-gradient(180deg, rgba(7, 18, 42, 0.22) 0%, rgba(7, 18, 42, 0.78) 100%)),
+    var(--hero-image);
+  background-size: cover;
+  background-position: center;
+}
+
+.revision-event.has-cover.has-logo {
+  overflow: visible;
+  margin-bottom: 2.15rem;
+  align-items: flex-end;
+}
+
+.revision-event__identity {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.revision-event__identity h2 {
+  margin: 0;
+  color: inherit;
+  font-size: 1.15rem;
+  line-height: 1.2;
+}
+
+.revision-event__identity small {
+  display: block;
+  margin-bottom: 0.15rem;
+  color: var(--hero-muted, rgba(255, 255, 255, 0.82));
+  font-size: 0.72rem;
+}
+
+.revision-event__logo,
+.revision-event__mark {
+  width: 4.1rem;
+  height: 4.1rem;
+  flex: 0 0 auto;
+  border-radius: 0.85rem;
+  border: 3px solid #fff;
+  background: #fff;
+  object-fit: cover;
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.28);
+}
+
+.revision-event.has-cover.has-logo .revision-event__logo {
+  margin-bottom: -1.85rem;
+}
+
+.revision-event__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #071e48;
+  font-weight: 700;
 }
 
 .revision-layout {
@@ -704,6 +930,20 @@ onMounted(() => {
 
 .revision-list__head h2 {
   margin: 0;
+  color: #071e48;
+}
+
+.revision-list .filter-tabs {
+  flex-wrap: nowrap;
+  margin-bottom: 0.35rem;
+}
+
+.revision-list .filter-tabs > button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0.48rem 0.35rem;
+  font-size: 0.74rem;
+  white-space: nowrap;
 }
 
 .revision-list__head span {
@@ -757,9 +997,14 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.revision-list__content > strong {
+  color: #071e48;
+}
+
 .revision-list__content > small {
-  color: var(--pj-text-muted);
+  color: #5b6b82;
   font-size: 0.75rem;
+  white-space: normal;
 }
 
 .revision-list__meta {
@@ -793,7 +1038,10 @@ onMounted(() => {
 .club-logo img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  min-width: 0;
+  min-height: 0;
+  object-fit: cover;
+  display: block;
 }
 
 .club-logo--small {
@@ -881,10 +1129,15 @@ onMounted(() => {
 }
 
 .review-tabs {
+  flex-wrap: nowrap;
+  justify-content: safe center;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
 }
 
 .review-tabs > button {
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 
@@ -1230,6 +1483,33 @@ onMounted(() => {
   flex: 0 0 100%;
 }
 
+.approval-date {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-width: 22rem;
+  margin-top: 0.85rem;
+}
+
+.approval-date label {
+  color: #071e48;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.approval-date small {
+  color: #5b6b82;
+}
+
+.approval-date :deep(.p-datepicker-input) {
+  color: #071e48 !important;
+  background: #fff;
+}
+
+.approval-date :deep(.p-datepicker-input::placeholder) {
+  color: var(--p-form-field-placeholder-color, #5b6b82);
+}
+
 .revision-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1396,7 +1676,7 @@ onMounted(() => {
 
   .revision-detail.is-sheet .revision-detail__head {
     flex-shrink: 0;
-    padding-right: 2.4rem;
+    padding-right: 2.6rem;
     background: var(--pj-bg-elevated);
     z-index: 3;
   }
@@ -1419,26 +1699,63 @@ onMounted(() => {
 
   .revision-sheet__close {
     position: absolute;
-    top: 0.85rem;
-    right: 0.75rem;
-    z-index: 2;
+    top: 0.72rem;
+    right: 0.7rem;
+    z-index: 20;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2rem;
-    height: 2rem;
+    width: 2.15rem;
+    height: 2.15rem;
     margin: 0;
     padding: 0;
-    border: 0;
-    border-radius: 8px;
-    background: color-mix(in srgb, #1e3a8a 10%, transparent);
-    color: #1e3a8a;
+    border: 1px solid #cbd5e1;
+    border-radius: 999px;
+    background: #f8fafc;
+    color: #071e48;
     cursor: pointer;
     flex-shrink: 0;
   }
 
+  .revision-sheet__close i {
+    font-size: 0.95rem;
+    color: #071e48;
+  }
+
   .summary-strip {
-    grid-template-columns: repeat(2, minmax(8rem, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .summary-strip > div {
+    min-width: 0;
+    padding: 0.55rem 0.6rem;
+  }
+
+  .summary-strip span {
+    line-height: 1.2;
+  }
+
+  .summary-strip strong {
+    font-size: 0.82rem;
+    overflow-wrap: anywhere;
+  }
+
+  .revision-detail.is-sheet .review-tabs {
+    flex-wrap: nowrap;
+    justify-content: safe center;
+    gap: 0.1rem;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+  }
+
+  .revision-detail.is-sheet .review-tabs > button {
+    flex: 1 1 auto;
+    min-width: max-content;
+    padding: 0.48rem 0.55rem;
+    font-size: 0.78rem;
+    white-space: nowrap;
   }
 
   .persona-review {
@@ -1456,10 +1773,6 @@ onMounted(() => {
 }
 
 @media (max-width: 540px) {
-  .summary-strip {
-    grid-template-columns: 1fr;
-  }
-
   .comprobante-review__info {
     flex-wrap: wrap;
   }

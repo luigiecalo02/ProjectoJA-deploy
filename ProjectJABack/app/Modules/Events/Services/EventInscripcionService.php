@@ -10,6 +10,7 @@ use App\Modules\Events\Models\Event;
 use App\Modules\Events\Models\EventoInscripcion;
 use App\Modules\Events\Models\EventoInscripcionComprobante;
 use App\Modules\Events\Models\EventoInscripcionComprobanteComentario;
+use App\Modules\Events\Models\EventoInscripcionMovimiento;
 use App\Modules\Events\Models\EventoInscripcionPersona;
 use App\Modules\Events\Models\EventoPago;
 use App\Modules\Events\Models\EventoProductoServicio;
@@ -107,6 +108,10 @@ final class EventInscripcionService
         return DB::transaction(function () use ($actor, $root, $ctx, $participantes, $data, $comprobante, $comprobanteValor) {
             $existing = $this->participation->findRootInscripcion($root, $ctx['organizacion_id']);
             $esOficialPrevia = $existing?->esOficial() ?? false;
+            if ($esOficialPrevia && $existing) {
+                $existing->loadMissing(['movimientos.comprobantes']);
+                $this->assertNoReduceComprometido($existing, $participantes, $data['reservas'] ?? []);
+            }
             $snapshotAnterior = $esOficialPrevia
                 ? $this->historialService->snapshot($existing)
                 : ['total' => 0.0, 'participantes' => []];
@@ -218,8 +223,18 @@ final class EventInscripcionService
                 $lineasPorReferencia
             );
 
+            $totalDeclarado = $totalInscripcion + $totalSeguros + $totalReservas;
+            if ($esOficialPrevia && $existing) {
+                $piso = $this->snapshotComprometido($existing);
+                if ($piso !== null && $totalDeclarado + 0.009 < (float) ($piso['total'] ?? 0)) {
+                    throw ValidationException::withMessages([
+                        'participantes' => ['No se puede reducir el valor ya abonado o aprobado. Solo puedes agregar seguros, servicios o participantes.'],
+                    ]);
+                }
+            }
+
             $inscripcion->update([
-                'total_declarado' => $totalInscripcion + $totalSeguros + $totalReservas,
+                'total_declarado' => $totalDeclarado,
                 'estado' => EventoInscripcion::ESTADO_PENDIENTE_REVISION,
             ]);
 
@@ -587,6 +602,7 @@ final class EventInscripcionService
         EventoInscripcion $inscripcion,
         string $estado,
         ?string $observacion = null,
+        ?string $fechaAprobacion = null,
     ): EventoInscripcion {
         $evento = Event::query()->findOrFail($inscripcion->evento_id);
         $this->assertEventSupervisor($actor, $evento);
@@ -615,14 +631,17 @@ final class EventInscripcionService
             ]);
         }
 
+        $yaAprobada = $inscripcion->estaAprobada();
         $inscripcion->update([
             'estado' => $estado,
             'observacion_revision' => $observacion,
             'revisado_por' => $actor->id,
-            'revisado_at' => now(),
+            'revisado_at' => $estado === EventoInscripcion::ESTADO_APROBADA
+                ? $this->fechaDeAprobacion($fechaAprobacion)
+                : now(),
         ]);
 
-        if ($estado === EventoInscripcion::ESTADO_APROBADA) {
+        if ($estado === EventoInscripcion::ESTADO_APROBADA && ! $yaAprobada) {
             $this->seguroService->crearMarcadosPendientes($inscripcion);
             Seguro::query()
                 ->where('inscripcion_id', $inscripcion->id)
@@ -664,6 +683,32 @@ final class EventInscripcionService
         ]);
     }
 
+    private function fechaDeAprobacion(?string $value): \Illuminate\Support\Carbon
+    {
+        $value = trim((string) $value);
+        if ($value === '') {
+            return now();
+        }
+
+        try {
+            if (preg_match('/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/', $value, $match) === 1) {
+                return \Illuminate\Support\Carbon::createFromFormat(
+                    'Y-m-d H:i:s',
+                    $match[1].' '.$match[2].':00',
+                    'UTC',
+                );
+            }
+
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) === 1) {
+                return \Illuminate\Support\Carbon::createFromFormat('Y-m-d', $value, 'UTC')->startOfDay();
+            }
+
+            return \Illuminate\Support\Carbon::parse($value);
+        } catch (\Throwable) {
+            return now();
+        }
+    }
+
     /**
      * @return list<EventoInscripcion>
      */
@@ -701,9 +746,17 @@ final class EventInscripcionService
 
     public function assertInscripcionAprobadaParaLote(User $actor, Event $event): EventoInscripcion
     {
-        $ctx = $this->participation->assertClubDirectorContext($actor);
+        if (! $actor->activeRoleHasPermission('events.self_assign')) {
+            throw new AccessDeniedHttpException('No tienes permiso para elegir lote.');
+        }
+
+        $organizacion = $this->participation->activeClubOrganization($actor);
+        if (! $organizacion) {
+            throw new AccessDeniedHttpException('Selecciona un contexto de club para elegir lote.');
+        }
+
         $root = $this->resolveRoot($event);
-        $inscripcion = $this->participation->findRootInscripcion($root, $ctx['organizacion_id']);
+        $inscripcion = $this->participation->findRootInscripcion($root, (int) $organizacion->id);
         if (! $inscripcion || ! $inscripcion->estaAprobada()) {
             throw ValidationException::withMessages([
                 'inscripcion' => ['Debes tener la inscripción aprobada por el supervisor para elegir lote.'],
@@ -735,6 +788,110 @@ final class EventInscripcionService
             'hash' => $stored->hash,
             'uploaded_by' => $actorId,
         ]);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $participantes
+     * @param  list<array<string, mixed>>  $reservas
+     */
+    private function assertNoReduceComprometido(
+        EventoInscripcion $inscripcion,
+        array $participantes,
+        array $reservas,
+    ): void {
+        $piso = $this->snapshotComprometido($inscripcion);
+        if ($piso === null) {
+            return;
+        }
+
+        $entrantes = collect($participantes)->keyBy(fn (array $row) => (string) ($row['ref'] ?? ''));
+        $reservasPorRef = [];
+        foreach ($reservas as $reserva) {
+            $ref = (string) ($reserva['participante_ref'] ?? '');
+            $ofertaId = (int) ($reserva['evento_producto_servicio_id'] ?? 0);
+            if ($ref === '' || $ofertaId <= 0) {
+                continue;
+            }
+            $reservasPorRef[$ref][$ofertaId] = max(
+                (int) ($reservasPorRef[$ref][$ofertaId] ?? 0),
+                (int) ($reserva['cantidad'] ?? 0),
+            );
+        }
+
+        foreach ($piso['participantes'] ?? [] as $anterior) {
+            $ref = (string) ($anterior['ref'] ?? '');
+            $nuevo = $entrantes->get($ref);
+            if (! is_array($nuevo)) {
+                throw ValidationException::withMessages([
+                    'participantes' => ['No se puede retirar a '.$this->nombreComprometido($anterior).' porque su inscripción ya fue abonada o aprobada. Puedes agregar seguros, servicios o participantes.'],
+                ]);
+            }
+            if ((float) ($anterior['valor_seguro'] ?? 0) > 0 && array_key_exists('incluir_seguro', $nuevo) && ! $nuevo['incluir_seguro']) {
+                throw ValidationException::withMessages([
+                    'participantes' => ['No se puede quitar el seguro de '.$this->nombreComprometido($anterior).' porque ya fue abonado o aprobado.'],
+                ]);
+            }
+            foreach ($anterior['servicios'] ?? [] as $servicio) {
+                $ofertaId = (int) ($servicio['evento_producto_servicio_id'] ?? 0);
+                $cantidad = (int) ($servicio['cantidad'] ?? 0);
+                if ($ofertaId <= 0 || $cantidad <= 0) {
+                    continue;
+                }
+                $nuevaCantidad = (int) ($reservasPorRef[$ref][$ofertaId] ?? 0);
+                if ($nuevaCantidad < $cantidad) {
+                    $nombre = (string) ($servicio['producto'] ?? 'el servicio');
+                    throw ValidationException::withMessages([
+                        'reservas' => ['No se puede reducir '.$nombre.' de '.$this->nombreComprometido($anterior).' porque ya fue abonado o aprobado. Puedes agregar servicios.'],
+                    ]);
+                }
+            }
+        }
+    }
+
+    /** @return array<string, mixed>|null */
+    private function snapshotComprometido(EventoInscripcion $inscripcion): ?array
+    {
+        $inscripcion->loadMissing(['movimientos.comprobantes']);
+        $ultimoId = (int) $inscripcion->movimientos->max('id');
+        $piso = null;
+        foreach ($inscripcion->movimientos->sortBy('id') as $movimiento) {
+            if (! $movimiento instanceof EventoInscripcionMovimiento) {
+                continue;
+            }
+            if ($this->movimientoComprometido($movimiento, $inscripcion, $ultimoId)) {
+                $piso = is_array($movimiento->snapshot) ? $movimiento->snapshot : null;
+            }
+        }
+
+        return $piso;
+    }
+
+    private function movimientoComprometido(
+        EventoInscripcionMovimiento $movimiento,
+        EventoInscripcion $inscripcion,
+        int $ultimoId,
+    ): bool {
+        $diferencia = max(0, (float) $movimiento->valor_diferencia);
+        $comprobantes = $movimiento->comprobantes;
+        $aprobado = (float) $comprobantes
+            ->where('estado', EventoInscripcionComprobante::ESTADO_APROBADO)
+            ->sum('valor');
+        $consignado = (float) $comprobantes
+            ->where('estado', '!=', EventoInscripcionComprobante::ESTADO_RECHAZADO)
+            ->sum('valor');
+        if ($diferencia > 0.009) {
+            return $aprobado + 0.009 >= $diferencia || $consignado + 0.009 >= $diferencia;
+        }
+
+        return $inscripcion->estaAprobada() && (int) $movimiento->id === $ultimoId;
+    }
+
+    /** @param array<string, mixed> $participante */
+    private function nombreComprometido(array $participante): string
+    {
+        $nombre = trim((string) ($participante['nombre'] ?? ''));
+
+        return $nombre !== '' ? $nombre : (string) ($participante['identificacion'] ?? $participante['ref'] ?? 'un participante');
     }
 
     /**

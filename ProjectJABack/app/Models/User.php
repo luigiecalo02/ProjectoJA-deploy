@@ -23,6 +23,9 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, HasPushSubscriptions, Notifiable, SoftDeletes;
 
+    /** @var list<string>|null */
+    private ?array $cachedActiveRolePermissions = null;
+
     protected $fillable = [
         'persona_id',
         'active_organizacion_id',
@@ -132,6 +135,35 @@ class User extends Authenticatable
         }
 
         return in_array($permission, $this->permissionNames(), true);
+    }
+
+    /**
+     * Permiso del rol activo, sin el acceso total del super administrador.
+     */
+    public function activeRoleHasPermission(string $permission): bool
+    {
+        if (! $this->active_rol_id) {
+            return $this->hasPermission($permission);
+        }
+
+        return in_array($permission, $this->activeRolePermissionNames(), true);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function activeRolePermissionNames(): array
+    {
+        if ($this->cachedActiveRolePermissions !== null) {
+            return $this->cachedActiveRolePermissions;
+        }
+
+        $role = Role::query()->with('permissions')->find($this->active_rol_id);
+        $this->cachedActiveRolePermissions = $role
+            ? $role->permissions->pluck('name')->unique()->values()->all()
+            : [];
+
+        return $this->cachedActiveRolePermissions;
     }
 
     public function hasCatalogPermission(string $module, string $action): bool

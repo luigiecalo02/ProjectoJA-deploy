@@ -31,7 +31,6 @@ import { audienceKeyFromTipo } from '@/modules/events/audienceTipo'
 import { cssColor } from '@/utils/color'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import { summarizeEventPack, type FieldEventSummary } from '@/modules/fieldMode/packSummary'
-
 const ESTADOS_ACTIVOS = ['publicado', 'en_proceso'] as const
 
 const { t } = useI18n()
@@ -213,13 +212,84 @@ function canReviewInscripciones(_event: ClubEvent): boolean {
   return can('events.update')
 }
 
-function canAccessDistribucion(event: ClubEvent): boolean {
-  if (isClubDirectorContext.value) return event.puede_elegir_lote === true
+function canOrganizeDistribucion(): boolean {
   return canCatalog('terrenos', 'view') || can('terrenos.assign')
 }
 
-function distribucionButtonLabel(): string {
-  return isClubDirectorContext.value ? t('terrenos.elegirLote') : t('terrenos.distribucion')
+function clubOwnCount(value: number | null | undefined): string | null {
+  if (!isClubDirectorContext.value || value == null) return null
+  return String(value)
+}
+
+function hasAssignedLot(event: ClubEvent): boolean {
+  return !!event.lote_asignado_codigo
+}
+
+function lotAssignmentCard(event: ClubEvent) {
+  const card = event.lote_asignado_tarjeta
+  if (!hasAssignedLot(event) || !card?.club || !card.codigo) return null
+  return {
+    codigo: card.codigo,
+    puesto: card.puesto ?? event.puesto_seleccion_lote ?? null,
+    club: card.club,
+    logoUrl: resolveFileUrl(card.logo_url),
+    zona: card.zona,
+    distrito: card.distrito,
+    iglesia: card.iglesia,
+  }
+}
+
+function canAccessDistribucion(event: ClubEvent): boolean {
+  if (canOrganizeDistribucion()) return true
+  return can('events.self_assign') && (
+    event.puede_elegir_lote === true
+    || hasAssignedLot(event)
+    || waitingLotTurn(event)
+  )
+}
+
+function distribucionButtonLabel(event: ClubEvent): string {
+  if (can('events.self_assign') && !canOrganizeDistribucion()) {
+    if (hasAssignedLot(event)) return t('terrenos.verMiPuesto', { code: event.lote_asignado_codigo })
+    if (waitingLotTurn(event)) return t('terrenos.lotViewMap')
+    return t('terrenos.elegirLote')
+  }
+  return t('terrenos.distribucion')
+}
+
+function showLotSelect(event: ClubEvent): boolean {
+  return event.inscripcion_estado === 'aprobada'
+    && can('events.self_assign')
+    && event.puede_elegir_lote === true
+    && !hasAssignedLot(event)
+}
+
+function lotOpensAt(event: ClubEvent): string | null {
+  if (
+    event.inscripcion_estado !== 'aprobada'
+    || !can('events.self_assign')
+    || event.puede_elegir_lote
+    || hasAssignedLot(event)
+    || waitingLotTurn(event)
+  ) {
+    return null
+  }
+  const raw = event.fecha_apertura_seleccion_lote
+  if (!raw) return null
+  const time = new Date(raw).getTime()
+  if (Number.isNaN(time) || time <= Date.now()) return null
+  return raw
+}
+
+function waitingLotTurn(event: ClubEvent): boolean {
+  return event.inscripcion_estado === 'aprobada'
+    && can('events.self_assign')
+    && !hasAssignedLot(event)
+    && (event.espera_turno_lote_activo === true || !!event.espera_turno_lote)
+}
+
+function goSelectLot(event: ClubEvent): void {
+  router.push({ name: 'events.distribucion', params: { id: event.id } })
 }
 
 function canAccessAlojamiento(event: ClubEvent): boolean {
@@ -822,7 +892,7 @@ function menuItemsFor(event: ClubEvent): MenuItem[] {
   }
   if (canAccessDistribucion(event)) {
     items.push({
-      label: distribucionButtonLabel(),
+      label: distribucionButtonLabel(event),
       icon: 'pi pi-map',
       command: () => router.push({ name: 'events.distribucion', params: { id: event.id } }),
     })
@@ -1048,6 +1118,8 @@ async function loadTiposEvento(): Promise<void> {
           :place-label="event.lugar || t('events.wizard.previewPlace')"
           :clubs-count="String(event.clubes_inscritos_count ?? 0)"
           :participants-count="String(event.inscritos_count ?? 0)"
+          :own-enrolled-count="clubOwnCount(event.club_inscritos_propios)"
+          :own-companions-count="clubOwnCount(event.club_acompanantes_propios)"
           :inscription-label="enrollmentLabel(event)"
           :starts-at="event.starts_at"
           :ends-at="event.ends_at"
@@ -1055,8 +1127,18 @@ async function loadTiposEvento(): Promise<void> {
           :enroll-label="enrollButtonLabel(event)"
           :show-participate="canParticipate(event)"
           :participate-label="t('events.participate')"
+          :show-lot-select="showLotSelect(event)"
+          :lot-select-label="t('terrenos.seleccionarLote')"
+          :lot-opens-at="lotOpensAt(event)"
+          :lot-assigned-code="hasAssignedLot(event) ? event.lote_asignado_codigo : null"
+          :lot-assignment="lotAssignmentCard(event)"
+          :lot-position="event.puesto_seleccion_lote ?? null"
+          :lot-current-position="event.turno_seleccion_lote ?? null"
+          :lot-next-club="waitingLotTurn(event) ? event.espera_turno_lote || null : null"
+          :lot-waiting="waitingLotTurn(event)"
           @enroll="goEnroll(event)"
           @participate="goParticipate(event)"
+          @select-lot="goSelectLot(event)"
         >
           <template v-if="canChangeEstado()" #status>
             <EventEstadoSelect

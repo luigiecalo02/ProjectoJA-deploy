@@ -40,6 +40,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('events/{event}/distribucion', [DistribucionEventoController::class, 'show']);
     Route::post('events/{event}/distribucion', [DistribucionEventoController::class, 'attach']);
+    Route::patch('events/{event}/distribucion/apertura', [DistribucionEventoController::class, 'updateApertura']);
     Route::delete('events/{event}/distribucion', [DistribucionEventoController::class, 'detach']);
 
     Route::post('eventos-terrenos/{eventoTerreno}/zonas', [DistribucionEventoController::class, 'storeZona']);

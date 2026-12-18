@@ -1114,30 +1114,37 @@ defineExpose({ fitAll, lockAndFit })
   z-index: 20;
   display: flex;
   width: 46px;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, 0);
   flex-direction: column;
   align-items: center;
   pointer-events: none;
 }
 
 :global(.lote-club-logo-overlay__avatar) {
+  position: relative;
   display: grid;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   box-sizing: border-box;
   overflow: hidden;
   place-items: center;
+  transform: translateY(-50%);
   border: 3px solid #fff;
   border-radius: 50%;
-  background: #1d4ed8;
-  color: #fff;
+  background: #fff;
+  color: #1d4ed8;
   box-shadow: 0 2px 7px rgb(0 0 0 / 35%);
 }
 
 :global(.lote-club-logo-overlay__avatar img) {
+  position: absolute;
+  inset: 0;
+  display: block;
   width: 100%;
   height: 100%;
+  border-radius: 50%;
   object-fit: cover;
+  object-position: center;
 }
 
 :global(.lote-club-logo-overlay__avatar strong) {

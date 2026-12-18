@@ -36,6 +36,7 @@ final class PersonaController
                 'organizacion_padre_id',
                 'solo_tipo_club',
                 'include_inactive',
+                'incluir_club_activo',
             ]),
             (int) $request->integer('per_page', 20),
         );

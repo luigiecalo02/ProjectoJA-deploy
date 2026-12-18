@@ -15,6 +15,7 @@ import type {
   OfficialRosterImportResult,
   RosterCobertura,
   EventoInscripcion,
+  RevisionEvento,
   EventoInscripcionEnrollPayload,
   EventoInscripcionRevisionPayload,
   EventoComprobanteRevisionPayload,
@@ -398,11 +399,18 @@ export const eventsService = {
     return data.data
   },
 
-  async inscripcionesRevision(eventId: number): Promise<EventoInscripcion[]> {
+  async inscripcionesRevision(eventId: number): Promise<{
+    items: EventoInscripcion[]
+    evento: RevisionEvento | null
+  }> {
     const { data } = await api.get<ApiEnvelope<EventoInscripcion[]>>(
       `/api/v1/events/${eventId}/inscripciones-revision`,
     )
-    return data.data ?? []
+    const evento = data.meta?.evento
+    return {
+      items: data.data ?? [],
+      evento: evento && typeof evento === 'object' ? (evento as RevisionEvento) : null,
+    }
   },
 
   async getInscripcion(inscripcionId: number): Promise<EventoInscripcion> {

@@ -2,6 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { pad2, useEventCountdown } from '@/composables/useEventCountdown'
+import LotAssignmentCard from '@/components/terrenos/LotAssignmentCard.vue'
+import LotTurnWaitingBanner from '@/components/terrenos/LotTurnWaitingBanner.vue'
+import type { LotAssignmentCardData } from '@/modules/terrenos/types'
 
 let clipSequence = 0
 
@@ -16,6 +19,8 @@ const props = defineProps<{
   placeLabel: string
   clubsCount: string
   participantsCount: string
+  ownEnrolledCount?: string | null
+  ownCompanionsCount?: string | null
   inscriptionLabel: string
   startsAt?: Date | string | null
   endsAt?: Date | string | null
@@ -23,6 +28,15 @@ const props = defineProps<{
   enrollLabel?: string
   showParticipate?: boolean
   participateLabel?: string
+  showLotSelect?: boolean
+  lotSelectLabel?: string
+  lotOpensAt?: Date | string | null
+  lotAssignedCode?: string | null
+  lotAssignment?: LotAssignmentCardData | null
+  lotPosition?: number | null
+  lotCurrentPosition?: number | null
+  lotNextClub?: string | null
+  lotWaiting?: boolean
 }>()
 
 const clipId = `campamento-banner-clip-${++clipSequence}`
@@ -72,10 +86,34 @@ function updateWave(): void {
 defineEmits<{
   enroll: []
   participate: []
+  selectLot: []
 }>()
 
 const { t } = useI18n()
 const { state: countdown } = useEventCountdown(toRef(props, 'startsAt'), toRef(props, 'endsAt'))
+const lotOpensAt = toRef(props, 'lotOpensAt')
+const lotHasNoEnd = computed(() => null as string | null)
+const { state: lotCountdown } = useEventCountdown(lotOpensAt, lotHasNoEnd)
+
+const lotCountdownActive = computed(() => {
+  const current = lotCountdown.value
+  return !!props.lotOpensAt && !!current && !current.running && !current.expired
+})
+
+const showLotAssigned = computed(() => !!props.lotAssignedCode)
+
+const showLotWaiting = computed(() =>
+  !showLotAssigned.value
+  && !!props.lotWaiting
+  && props.lotPosition != null
+  && props.lotCurrentPosition != null,
+)
+
+const showLotSelectNow = computed(
+  () => !showLotAssigned.value && !showLotWaiting.value && !lotCountdownActive.value && (
+    props.showLotSelect || (!!props.lotOpensAt && !!lotCountdown.value && !lotCountdownActive.value)
+  ),
+)
 
 const datesLabel = computed(() => {
   if (!props.startsAt || !props.endsAt) return '—'
@@ -196,9 +234,88 @@ onBeforeUnmount(() => {
           </span>
         </div>
       </div>
+      <div v-if="ownEnrolledCount != null" class="campamento-card__stats campamento-card__stats--club">
+        <div class="campamento-card__tile campamento-card__tile--plain">
+          <span class="campamento-card__ico campamento-card__ico--own"><i class="pi pi-id-card" /></span>
+          <span>
+            <small>{{ t('campamentos.ownEnrolled') }}</small>
+            <strong>{{ ownEnrolledCount }}</strong>
+          </span>
+        </div>
+        <div class="campamento-card__tile campamento-card__tile--plain">
+          <span class="campamento-card__ico campamento-card__ico--companions"><i class="pi pi-users" /></span>
+          <span>
+            <small>{{ t('campamentos.ownCompanions') }}</small>
+            <strong>{{ ownCompanionsCount ?? '0' }}</strong>
+          </span>
+        </div>
+      </div>
 
       <div v-if="$slots.extra" class="campamento-card__extra">
         <slot name="extra" />
+      </div>
+
+      <div v-if="showLotAssigned" class="lot-banner lot-banner--assigned">
+        <LotAssignmentCard
+          v-if="lotAssignment"
+          class="lot-banner__card"
+          :card="lotAssignment"
+        />
+        <div v-else class="lot-banner__main">
+          <span class="lot-banner__bubble"><i class="pi pi-map" /></span>
+          <span>
+            <small>{{ t('terrenos.lotAssignedTitle') }}</small>
+            <strong>
+              {{
+                lotPosition
+                  ? t('terrenos.lotAssignedLine', { code: lotAssignedCode, puesto: lotPosition })
+                  : t('terrenos.lotAssignedCode', { code: lotAssignedCode })
+              }}
+            </strong>
+          </span>
+        </div>
+        <div v-if="!lotAssignment" class="lot-banner__side">
+          <span class="lot-banner__bubble lot-banner__bubble--check"><i class="pi pi-check" /></span>
+          <strong>{{ t('terrenos.lotAssignedDone') }}</strong>
+        </div>
+        <button type="button" class="lot-banner__map" @click="$emit('selectLot')">
+          <i class="pi pi-map-marker" />
+          {{ t('terrenos.lotViewMap') }}
+        </button>
+      </div>
+      <LotTurnWaitingBanner
+        v-else-if="showLotWaiting && lotPosition != null && lotCurrentPosition != null"
+        :position="lotPosition"
+        :current-position="lotCurrentPosition"
+        :next-club="lotNextClub"
+        show-map
+        @view-map="$emit('selectLot')"
+      />
+      <div v-else-if="showLotSelectNow" class="lot-banner lot-banner--ready">
+        <div class="lot-banner__main">
+          <span class="lot-banner__bubble"><i class="pi pi-calendar" /></span>
+          <span>
+            <small>{{ t('terrenos.lotSelectTitle') }}</small>
+            <strong>{{ t('terrenos.lotNotSelectedTitle') }}</strong>
+            <span>{{ t('terrenos.lotSelectHint') }}</span>
+          </span>
+        </div>
+        <button type="button" class="lot-banner__go" @click="$emit('selectLot')">
+          {{ lotSelectLabel || t('terrenos.seleccionarLote') }}
+          <i class="pi pi-angle-right" />
+        </button>
+      </div>
+      <div v-else-if="lotCountdownActive && lotCountdown" class="campamento-card__lot-wait">
+        <span>
+          <i class="pi pi-clock" />
+          {{ t('terrenos.lotSelectionCountdown') }}
+        </span>
+        <div class="campamento-card__clock">
+          <span><b>{{ lotCountdown.days }}</b><small>d</small></span>
+          <span><b>{{ pad2(lotCountdown.hours) }}</b><small>h</small></span>
+          <span><b>{{ pad2(lotCountdown.minutes) }}</b><small>m</small></span>
+          <span><b>{{ pad2(lotCountdown.seconds) }}</b><small>s</small></span>
+        </div>
       </div>
 
       <div v-if="showEnroll || showParticipate" class="campamento-card__actions">
@@ -535,6 +652,10 @@ onBeforeUnmount(() => {
   gap: 0.65rem;
 }
 
+.campamento-card__stats--club {
+  grid-template-columns: 1fr 1fr;
+}
+
 .campamento-card__tile {
   display: flex;
   align-items: center;
@@ -616,11 +737,225 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 
+.campamento-card__ico--own {
+  border-radius: 12px;
+  background: #eef3f8;
+  color: #0b2f6b;
+  box-shadow: none;
+}
+
+.campamento-card__ico--companions {
+  border-radius: 12px;
+  background: #f3eef8;
+  color: #5b3a8c;
+  box-shadow: none;
+}
+
 .campamento-card__extra {
   position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
+}
+
+.lot-banner {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 18px;
+  border: 1px solid transparent;
+}
+
+.lot-banner--assigned {
+  background: #f3fbf6;
+  border-color: #b7e7c9;
+}
+
+.lot-banner__card {
+  grid-column: 1 / -1;
+}
+
+.lot-banner--wait {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  background: #f4f8ff;
+  border-color: #d5e4fb;
+}
+
+.lot-banner--ready {
+  grid-template-columns: minmax(0, 1fr) auto;
+  background: #fff8e8;
+  border-color: #f3d48a;
+}
+
+.lot-banner__main,
+.lot-banner__side {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.lot-banner--wait .lot-banner__side,
+.lot-banner--assigned .lot-banner__side {
+  padding-left: 0.75rem;
+  border-left: 1px solid #d7e3f0;
+}
+
+.lot-banner--assigned .lot-banner__side {
+  border-left-color: #c9ead6;
+}
+
+.lot-banner__bubble {
+  flex: 0 0 auto;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: #e7f8ee;
+  color: #15803d;
+  font-size: 1.05rem;
+}
+
+.lot-banner--wait .lot-banner__bubble {
+  background: #e7f0ff;
+  color: #2563eb;
+}
+
+.lot-banner--ready .lot-banner__bubble {
+  background: #fff1cc;
+  color: #b45309;
+}
+
+.lot-banner__bubble--check {
+  width: 1.7rem;
+  height: 1.7rem;
+  font-size: 0.8rem;
+  background: #22c55e;
+  color: #fff;
+}
+
+.lot-banner small {
+  display: block;
+  color: #5b6b82;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.lot-banner strong {
+  display: block;
+  margin-top: 0.08rem;
+  color: #14532d;
+  font-size: 1.02rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.lot-banner--wait strong,
+.lot-banner--ready strong {
+  color: #0b2f6b;
+}
+
+.lot-banner__club {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.lot-banner__club em {
+  margin-left: 0;
+}
+
+.lot-banner span span,
+.lot-banner__side > strong {
+  color: #166534;
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.lot-banner--wait .lot-banner__main > span > span,
+.lot-banner--wait .lot-banner__side > span > span,
+.lot-banner--ready .lot-banner__main > span > span {
+  display: block;
+  margin-top: 0.12rem;
+  color: #5b6b82;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.lot-banner em {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.35rem;
+  padding: 0.08rem 0.45rem;
+  border-radius: 999px;
+  background: #f5c518;
+  color: #1f2937;
+  font-style: normal;
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.lot-banner__map,
+.lot-banner__go {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 800;
+}
+
+.lot-banner__map {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 999px;
+  background: #166534;
+  color: #fff;
+}
+
+.lot-banner__go {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.7rem 1rem;
+  border-radius: 999px;
+  background: #f5b400;
+  color: #1f2937;
+  white-space: nowrap;
+}
+
+.campamento-card__lot-wait {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: 16px;
+  background: #e8f6ee;
+  border: 1px solid #c9ead6;
+  color: #14532d;
+}
+
+.campamento-card__lot-wait > span {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #166534;
+}
+
+.campamento-card__lot-wait .campamento-card__clock b {
+  color: #166534;
+}
+
+.campamento-card__lot-wait .campamento-card__clock small {
+  color: #3f7d57;
 }
 
 .campamento-card__actions {
@@ -633,6 +968,21 @@ onBeforeUnmount(() => {
 
 .campamento-card__actions:has(.campamento-card__btn:only-child) {
   grid-template-columns: 1fr;
+}
+
+.campamento-card__btn--wide {
+  grid-column: 1 / -1;
+}
+
+.campamento-card__btn--lot {
+  border: 1px solid #c9ead6;
+  color: #166534;
+  background: #e8f6ee;
+  box-shadow: none;
+}
+
+.campamento-card__btn--lot:hover {
+  background: #d7f0e1;
 }
 
 .campamento-card__btn {
@@ -662,6 +1012,20 @@ onBeforeUnmount(() => {
 
   .campamento-card__stats {
     gap: 0.35rem;
+  }
+
+  .lot-banner,
+  .lot-banner--wait,
+  .lot-banner--ready {
+    grid-template-columns: 1fr;
+  }
+
+  .lot-banner--wait .lot-banner__side,
+  .lot-banner--assigned .lot-banner__side {
+    padding-left: 0;
+    border-left: 0;
+    padding-top: 0.65rem;
+    border-top: 1px solid #d7e3f0;
   }
 
   .campamento-card__tile {
@@ -725,8 +1089,12 @@ onBeforeUnmount(() => {
 .campamento-card__btn--solid {
   border: none;
   color: #fff;
-  background: linear-gradient(180deg, #2f6fed, #1d4ed8);
-  box-shadow: 0 8px 16px rgba(29, 78, 216, 0.28);
+  background: var(--p-primary-color, #0b2f6b);
+  box-shadow: none;
+}
+
+.campamento-card__btn--solid:hover {
+  background: var(--p-primary-hover-color, #092654);
 }
 
 </style>

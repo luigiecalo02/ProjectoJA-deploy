@@ -75,9 +75,21 @@ const sidebarTitle = computed(
   () => auth.contexto?.organizacion_nombre?.trim() || t('app.name'),
 )
 
+function clubMinistryLabel(tipo: string): string | null {
+  if (tipo === 'conquistadores') return t('clubs.typeConquistadores')
+  if (tipo === 'aventureros') return t('clubs.typeAventureros')
+  if (tipo === 'guias_mayores') return t('clubs.typeGuias')
+  return null
+}
+
 const sidebarSubtitle = computed(() => {
-  if (auth.contexto?.tipo_nombre) return auth.contexto.tipo_nombre
-  return t('app.tagline')
+  const base = auth.contexto?.tipo_nombre?.trim() || t('app.tagline')
+  if (!auth.contexto?.is_club) return base
+  const types = (auth.contexto.club_tipos ?? [])
+    .map((tipo) => clubMinistryLabel(tipo))
+    .filter((label): label is string => !!label && label.toLowerCase() !== base.toLowerCase())
+  if (!types.length) return base
+  return `${base} · ${types.join(' · ')}`
 })
 
 const sidebarImage = computed(() => {
@@ -268,6 +280,8 @@ async function logout(): Promise<void> {
 }
 
 async function returnToAdmin(): Promise<void> {
+  closeUserMenu()
+  drawerOpen.value = false
   stoppingImpersonation.value = true
   try {
     await auth.stopImpersonation()
@@ -348,20 +362,6 @@ onBeforeUnmount(() => {
     }"
   >
     <FieldModeBanner />
-    <div v-if="auth.isImpersonating" class="impersonation-banner" role="status">
-      <span>
-        <i class="pi pi-eye" />
-        {{ t('users.impersonatingAs', { name: auth.user?.name || '' }) }}
-        <em v-if="auth.impersonator?.name">{{ t('users.impersonatingFrom', { name: auth.impersonator.name }) }}</em>
-      </span>
-      <Button
-        size="small"
-        icon="pi pi-undo"
-        :label="t('users.stopImpersonation')"
-        :loading="stoppingImpersonation"
-        @click="returnToAdmin"
-      />
-    </div>
     <aside class="app-sidebar desktop-only">
       <div class="app-sidebar__brand">
         <img
@@ -473,6 +473,16 @@ onBeforeUnmount(() => {
                 <button type="button" class="user-menu__item" @click="toggleTheme">
                   <i :class="theme.isDark ? 'pi pi-sun' : 'pi pi-moon'" aria-hidden="true" />
                   <span>{{ theme.isDark ? t('nav.themeLight') : t('nav.themeDark') }}</span>
+                </button>
+                <button
+                  v-if="auth.isImpersonating"
+                  type="button"
+                  class="user-menu__item"
+                  :disabled="stoppingImpersonation"
+                  @click="returnToAdmin"
+                >
+                  <i class="pi pi-undo" aria-hidden="true" />
+                  <span>{{ t('users.stopImpersonation') }}</span>
                 </button>
                 <div class="user-menu__separator" role="separator" />
                 <button
@@ -586,6 +596,16 @@ onBeforeUnmount(() => {
       </nav>
       <div class="mobile-drawer__footer">
         <p v-if="auth.user?.name" class="mobile-drawer__user">{{ auth.user.name }}</p>
+        <Button
+          v-if="auth.isImpersonating"
+          type="button"
+          outlined
+          fluid
+          icon="pi pi-undo"
+          :label="t('users.stopImpersonation')"
+          :loading="stoppingImpersonation"
+          @click="returnToAdmin"
+        />
         <Button
           type="button"
           severity="danger"
@@ -723,32 +743,6 @@ html.dark .user-menu__item--danger {
   display: grid;
   grid-template-columns: 1fr;
   overflow-x: clip;
-}
-
-.impersonation-banner {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.55rem 1rem;
-  background: #b45309;
-  color: #fff7ed;
-  z-index: 20;
-}
-
-.impersonation-banner span {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.65rem;
-  font-weight: 700;
-}
-
-.impersonation-banner em {
-  font-style: normal;
-  font-weight: 500;
-  opacity: 0.9;
 }
 
 .app-sidebar {
@@ -1285,6 +1279,37 @@ html.dark .user-menu__item--danger {
 @media (min-width: 900px) {
   .app-shell {
     grid-template-columns: var(--pj-sidebar-width) 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100vh;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+
+  .app-shell :deep(.field-banner) {
+    grid-row: 1;
+  }
+
+  .app-sidebar,
+  .app-main {
+    grid-row: 2;
+    min-height: 0;
+    height: 100%;
+    max-height: 100%;
+  }
+
+  .app-sidebar {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .app-sidebar__nav {
+    overscroll-behavior: contain;
+  }
+
+  .app-main {
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .desktop-only {

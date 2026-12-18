@@ -372,6 +372,32 @@ final class ClubService
     }
 
     /**
+     * Iglesia, zona y distrito a los que pertenece el club.
+     *
+     * @return array{iglesia: string|null, zona: string|null, distrito: string|null}
+     */
+    public function ubicacionDeClub(Club $club): array
+    {
+        $iglesiaId = $this->iglesiaIdOfClub($club);
+        if (! $iglesiaId) {
+            return [
+                'iglesia' => null,
+                'zona' => null,
+                'distrito' => $club->distrito,
+            ];
+        }
+
+        $labels = $this->locationLabelsFromIglesia($iglesiaId);
+        $iglesia = Organizacion::query()->where('id', $iglesiaId)->value('nombre');
+
+        return [
+            'iglesia' => is_string($iglesia) && $iglesia !== '' ? $iglesia : null,
+            'zona' => $labels['zona'],
+            'distrito' => $labels['distrito'] ?: $club->distrito,
+        ];
+    }
+
+    /**
      * @return array{zona: string|null, distrito: string|null}
      */
     private function zonaYDistritoDesdeIglesia(Organizacion $iglesia): array
@@ -786,7 +812,9 @@ final class ClubService
      */
     public function syncDirectors(Club $club, array $directors, User $actor): Club
     {
-        return DB::transaction(function () use ($club, $directors) {
+        return DB::transaction(function () use ($club, $directors, $actor) {
+            $this->assertDirectorModificationAllowed($actor, $club, $directors);
+
             foreach (Club::BOARD_POSITIONS as $position) {
                 if (! array_key_exists($position, $directors)) {
                     continue;
@@ -829,6 +857,49 @@ final class ClubService
 
             return $club;
         });
+    }
+
+    /**
+     * Cambiar o quitar al director ya asignado queda reservado al super
+     * administrador. Quien ocupa el cargo no puede dejarse el puesto vacío.
+     *
+     * @param  array<string, array<string, mixed>|null>  $directors
+     */
+    private function assertDirectorModificationAllowed(User $actor, Club $club, array $directors): void
+    {
+        if (! array_key_exists(Club::BOARD_DIRECTOR, $directors)) {
+            return;
+        }
+
+        $roleName = Club::roleForBoardPosition(Club::BOARD_DIRECTOR, $club->tipos);
+        $current = $this->currentBoardHolder($club, $roleName);
+        if ($current === null) {
+            return;
+        }
+
+        $payload = $directors[Club::BOARD_DIRECTOR];
+        $clearing = $payload === null || ($payload['clear'] ?? false) === true;
+        $nextPersonaId = ! $clearing && isset($payload['persona_id'])
+            ? (int) $payload['persona_id']
+            : null;
+
+        if (! $clearing && $nextPersonaId !== null && $nextPersonaId === (int) $current['persona_id']) {
+            return;
+        }
+
+        if (! $actor->isSuperAdmin()) {
+            throw ValidationException::withMessages([
+                'directors.director' => ['Solo el super administrador puede modificar al director del club.'],
+            ]);
+        }
+
+        $actorIsHolder = $actor->persona_id
+            && (int) $actor->persona_id === (int) $current['persona_id'];
+        if ($actorIsHolder && $clearing) {
+            throw ValidationException::withMessages([
+                'directors.director' => ['El director no puede quitarse del cargo.'],
+            ]);
+        }
     }
 
     /**
@@ -912,20 +983,7 @@ final class ClubService
             return;
         }
 
-        // Al reemplazar/limpiar, solo quitar el rol de la persona si no le queda
-        // ninguna otra organización tipo Club activa donde aún tenga ese mismo rol
-        // (la asignación actual, que todavía no se ha quitado, cuenta como una).
-        $otherAssignments = PersonaOrganizacionRol::query()
-            ->join('persona_organizacion', 'persona_organizacion.id', '=', 'persona_organizacion_rol.persona_organizacion_id')
-            ->join('clubes', 'clubes.organizacion_id', '=', 'persona_organizacion.organizacion_id')
-            ->where('persona_organizacion.persona_id', $user->persona_id)
-            ->where('persona_organizacion.estado', true)
-            ->where('persona_organizacion_rol.rol_id', $roleId)
-            ->count();
-
-        if ($otherAssignments <= 1) {
-            $this->detachPersonaOrgRole($user, $club, (int) $roleId);
-        }
+        $this->detachPersonaOrgRole($user, $club, (int) $roleId);
     }
 
     /**

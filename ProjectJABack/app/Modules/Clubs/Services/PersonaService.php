@@ -188,6 +188,8 @@ final class PersonaService
             && $filters['include_inactive'] !== ''
             && filter_var($filters['include_inactive'], FILTER_VALIDATE_BOOLEAN);
         $activeClubOrgId = $this->orgAccess->activeClubOrganizationId($actor);
+        $includeActiveClub = array_key_exists('incluir_club_activo', $filters)
+            && filter_var($filters['incluir_club_activo'], FILTER_VALIDATE_BOOLEAN);
 
         $familyOrgIds = null;
         if (! empty($filters['organizacion_padre_id'])) {
@@ -200,6 +202,9 @@ final class PersonaService
                 ->map(fn ($id) => (int) $id)
                 ->values()
                 ->all();
+            if ($includeActiveClub && $activeClubOrgId !== null && ! in_array($activeClubOrgId, $familyOrgIds, true)) {
+                $familyOrgIds[] = $activeClubOrgId;
+            }
 
             $canSeeFamily = $this->orgAccess->bypassesOrganizationScope($actor)
                 || $this->orgAccess->canAccessOrganization($actor, $padreId);
@@ -224,6 +229,9 @@ final class PersonaService
             }
         } else {
             $scopeOrgIds = $this->personaDirectoryOrganizationIds($actor, $soloTipoClub);
+            if ($includeActiveClub && $activeClubOrgId !== null && is_array($scopeOrgIds) && ! in_array($activeClubOrgId, $scopeOrgIds, true)) {
+                $scopeOrgIds[] = $activeClubOrgId;
+            }
             if ($scopeOrgIds !== null) {
                 if ($scopeOrgIds === []) {
                     $query->whereRaw('1 = 0');
@@ -241,7 +249,7 @@ final class PersonaService
             }
         }
 
-        if ($activeClubOrgId !== null && ! $soloTipoClub) {
+        if ($activeClubOrgId !== null && ! $soloTipoClub && ! $includeActiveClub) {
             $query->whereDoesntHave(
                 'organizaciones',
                 fn ($q) => $q->where('organizacion_id', $activeClubOrgId)->where('estado', true)

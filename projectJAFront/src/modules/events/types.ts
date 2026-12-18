@@ -782,6 +782,21 @@ export interface ClubEvent {
   inscripcion_estado?: EventoInscripcionEstado | string | null
   inscripcion_id?: number | null
   puede_elegir_lote?: boolean
+  lote_asignado_codigo?: string | null
+  lote_asignado_tarjeta?: {
+    codigo: string
+    puesto?: number | null
+    club: string
+    logo_url?: string | null
+    zona?: string | null
+    distrito?: string | null
+    iglesia?: string | null
+  } | null
+  fecha_apertura_seleccion_lote?: string | null
+  espera_turno_lote?: string | null
+  espera_turno_lote_activo?: boolean
+  puesto_seleccion_lote?: number | null
+  turno_seleccion_lote?: number | null
   requiere_alojamiento?: boolean
   puede_elegir_cama?: boolean
   alojamiento_asignado?: boolean
@@ -804,6 +819,8 @@ export interface ClubEvent {
   inscrito?: boolean
   inscritos_count?: number
   clubes_inscritos_count?: number
+  club_inscritos_propios?: number | null
+  club_acompanantes_propios?: number | null
   archivos?: EventoArchivoMaterial[]
   created_by: number | null
   juez_ids?: number[]
@@ -1185,6 +1202,22 @@ export interface EventoInscripcionMovimientoParticipante {
   servicios?: EventoInscripcionMovimientoServicio[]
 }
 
+export interface EventoInscripcionMovimientoResumenFila {
+  ref: string
+  nombre: string
+  tipo: string
+  valor_inscripcion: number
+  valor_seguro: number
+  servicios: number
+  total: number
+  cambio: 'actual' | 'nuevo' | 'modificado' | 'retirado' | string
+}
+
+export interface EventoInscripcionMovimientoResumen {
+  filas: EventoInscripcionMovimientoResumenFila[]
+  total: number
+}
+
 export interface EventoInscripcionMovimiento {
   id: number
   numero: number
@@ -1212,6 +1245,7 @@ export interface EventoInscripcionMovimiento {
       anterior: EventoInscripcionMovimientoServicio
       nuevo: EventoInscripcionMovimientoServicio
     }>
+    resumen?: EventoInscripcionMovimientoResumen
   }
   total_consignado: number
   total_aprobado: number
@@ -1253,6 +1287,13 @@ export interface EventoInscripcionReserva {
   fecha_inicio?: string | null
   fecha_fin?: string | null
   fecha?: string | null
+}
+
+export interface RevisionEvento {
+  id: number
+  name: string
+  image_url?: string | null
+  banner_url?: string | null
 }
 
 export interface EventoInscripcion {
@@ -1317,6 +1358,7 @@ export interface EventoInscripcionEnrollPayload {
 export interface EventoInscripcionRevisionPayload {
   estado: EventoInscripcionEstado
   observacion_revision?: string | null
+  fecha_aprobacion?: string | null
 }
 
 export interface EventoComprobanteRevisionPayload {

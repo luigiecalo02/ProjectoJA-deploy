@@ -18,9 +18,12 @@ final class PageController
     {
         abort_unless($request->user()?->hasPermission('roles.update'), Response::HTTP_FORBIDDEN);
 
+        $pages = $this->pageService->list();
+        $this->showLotChoiceOnEventPages($pages);
+
         return ApiResponse::success(array_map(
             fn (Page $page) => $this->payload($page),
-            $this->pageService->list(),
+            $pages,
         ));
     }
 
@@ -80,6 +83,37 @@ final class PageController
         $this->pageService->delete($page);
 
         return ApiResponse::success(null, 'Página eliminada');
+    }
+
+    /**
+     * Elegir lote se usa desde Eventos y Campamentos, así que el permiso se muestra en ambas páginas.
+     *
+     * @param  list<Page>  $pages
+     */
+    private function showLotChoiceOnEventPages(array $pages): void
+    {
+        $permission = null;
+        foreach ($pages as $page) {
+            $permission = $page->permissions->first(
+                fn ($item) => $item->name === 'events.self_assign',
+            );
+            if ($permission) {
+                break;
+            }
+        }
+        if (! $permission) {
+            return;
+        }
+
+        foreach ($pages as $page) {
+            if (! in_array($page->key, ['events', 'campamentos'], true)) {
+                continue;
+            }
+            if ($page->permissions->contains('id', $permission->id)) {
+                continue;
+            }
+            $page->permissions->push($permission);
+        }
     }
 
     /**

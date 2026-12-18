@@ -44,6 +44,19 @@ function cardStyle(option: AuthContextOption): Record<string, string> | undefine
   }
 }
 
+function ministryLabel(option: AuthContextOption): string {
+  if (!option.is_club) return ''
+  const labels = (option.club_tipos ?? [])
+    .map((tipo) => {
+      if (tipo === 'conquistadores') return t('clubs.typeConquistadores')
+      if (tipo === 'aventureros') return t('clubs.typeAventureros')
+      if (tipo === 'guias_mayores') return t('clubs.typeGuias')
+      return ''
+    })
+    .filter((label) => label !== '')
+  return labels.join(' · ')
+}
+
 function cardClasses(option: AuthContextOption): string[] {
   const classes = [`context-card--${option.theme || 'slate'}`]
   if (option.is_club && option.color_principal) {
@@ -141,6 +154,9 @@ onMounted(async () => {
             </span>
             <div>
               <h2>{{ option.organizacion_nombre }}</h2>
+              <small v-if="ministryLabel(option)" class="context-card__ministry">
+                {{ ministryLabel(option) }}
+              </small>
               <strong>{{ option.rol_display_name }}</strong>
             </div>
           </div>
@@ -273,8 +289,17 @@ onMounted(async () => {
 .context-card__head h2 {
   margin: 0;
   font-size: 1rem;
-  color: #0f172a;
+  color: #071e48;
   line-height: 1.25;
+}
+
+.context-card__ministry {
+  display: block;
+  margin-top: 0.15rem;
+  color: #5b6b82;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.2;
 }
 
 .context-card__head strong {

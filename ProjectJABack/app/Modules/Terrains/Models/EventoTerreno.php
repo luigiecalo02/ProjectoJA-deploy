@@ -17,7 +17,35 @@ class EventoTerreno extends Model
         'configuracion_terreno_id',
         'descripcion',
         'estado',
+        'fecha_apertura_seleccion_lote',
+        'permitir_ver_clubes_asignados',
+        'seleccion_lote_en_orden',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'fecha_apertura_seleccion_lote' => 'datetime',
+            'permitir_ver_clubes_asignados' => 'boolean',
+            'seleccion_lote_en_orden' => 'boolean',
+        ];
+    }
+
+    public function seleccionLoteAbierta(): bool
+    {
+        if ($this->fecha_apertura_seleccion_lote === null) {
+            return true;
+        }
+
+        return now()->greaterThanOrEqualTo($this->fecha_apertura_seleccion_lote);
+    }
+
+    public static function seleccionLoteAbiertaParaEvento(int $eventoId): bool
+    {
+        $terreno = static::query()->where('evento_id', $eventoId)->first();
+
+        return $terreno === null || $terreno->seleccionLoteAbierta();
+    }
 
     public function evento(): BelongsTo
     {

@@ -135,6 +135,7 @@ export const personasService = {
     organizacion_id?: number | null
     organizacion_padre_id?: number | null
     solo_tipo_club?: boolean
+    incluir_club_activo?: boolean
   } = {}): Promise<PersonasPage> {
     const { data } = await api.get<ApiEnvelope<Persona[]>>('/api/v1/personas', {
       params: {
@@ -146,6 +147,7 @@ export const personasService = {
         organizacion_id: params.organizacion_id || undefined,
         organizacion_padre_id: params.organizacion_padre_id || undefined,
         solo_tipo_club: params.solo_tipo_club ? 1 : undefined,
+        incluir_club_activo: params.incluir_club_activo ? 1 : undefined,
       },
     })
     return { items: data.data ?? [], pagination: data.pagination }

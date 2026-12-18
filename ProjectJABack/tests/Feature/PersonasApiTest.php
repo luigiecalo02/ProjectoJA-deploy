@@ -192,6 +192,38 @@ class PersonasApiTest extends TestCase
         $this->assertFalse($memberIds->contains($inSibling->id));
     }
 
+    public function test_board_picker_lists_club_members_and_organization_personas(): void
+    {
+        $ctx = $this->clubActorWithFamily();
+
+        $inChurch = Persona::query()->create([
+            'tipo_identificacion' => 'CC',
+            'identificacion' => '111-board',
+            'nombre1' => 'Iglesia',
+            'apellido1' => 'Persona',
+        ]);
+        $inMine = Persona::query()->create([
+            'tipo_identificacion' => 'CC',
+            'identificacion' => '333-board',
+            'nombre1' => 'Integrante',
+            'apellido1' => 'Local',
+        ]);
+
+        $this->attachPersonaToOrg($inChurch, $ctx['iglesia']->id);
+        $this->attachPersonaToOrg($inMine, $ctx['mine']->id);
+
+        Sanctum::actingAs($ctx['user']);
+
+        $ids = collect(
+            $this->getJson('/api/v1/personas?organizacion_padre_id='.$ctx['iglesia']->id.'&incluir_club_activo=1')
+                ->assertOk()
+                ->json('data')
+        )->pluck('id');
+
+        $this->assertTrue($ids->contains($inChurch->id));
+        $this->assertTrue($ids->contains($inMine->id));
+    }
+
     public function test_club_context_creates_persona_in_parent_or_sibling_not_current_club(): void
     {
         $ctx = $this->clubActorWithFamily();

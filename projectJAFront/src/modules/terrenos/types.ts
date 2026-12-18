@@ -109,6 +109,16 @@ export type TerrenoFormPayload = {
   estado?: string
 }
 
+export type LotAssignmentCardData = {
+  codigo: string
+  puesto?: number | null
+  club: string
+  logoUrl?: string | null
+  zona?: string | null
+  distrito?: string | null
+  iglesia?: string | null
+}
+
 export type AsignacionLote = {
   id: number
   evento_lote_id: number
@@ -117,6 +127,15 @@ export type AsignacionLote = {
   observaciones?: string | null
   estado: string
   asignado_por?: number | null
+  tarjeta?: {
+    codigo: string
+    puesto?: number | null
+    club: string
+    logo_url?: string | null
+    zona?: string | null
+    distrito?: string | null
+    iglesia?: string | null
+  } | null
   club?: {
     id: number
     nombre: string
@@ -180,6 +199,14 @@ export type EventoTerreno = {
   configuracion_terreno_id?: number | null
   descripcion?: string | null
   estado: string
+  fecha_apertura_seleccion_lote?: string | null
+  permitir_ver_clubes_asignados?: boolean
+  seleccion_lote_en_orden?: boolean
+  puede_elegir_en_turno?: boolean
+  club_en_turno?: string | null
+  puesto_seleccion_lote?: number | null
+  turno_seleccion_lote?: number | null
+  lote_asignado_tarjeta?: AsignacionLote['tarjeta']
   terreno?: Terreno | null
   configuracion?: Pick<ConfiguracionTerreno, 'id' | 'nombre' | 'es_default'> | null
   zonas?: EventoZona[]
