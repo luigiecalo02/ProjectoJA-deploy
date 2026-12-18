@@ -138,6 +138,12 @@ const routes: RouteRecordRaw[] = [
         meta: { permission: 'users.update', titleKey: 'users.edit', backTo: { name: 'users' } },
       },
       {
+        path: 'perfil',
+        name: 'profile',
+        component: () => import('@/pages/users/UserFormPage.vue'),
+        meta: { titleKey: 'nav.profile', backTo: { name: 'dashboard' } },
+      },
+      {
         path: 'roles',
         name: 'roles',
         component: () => import('@/pages/roles/RolesListPage.vue'),

@@ -53,6 +53,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('events', [EventController::class, 'store']);
     Route::get('events/{event}/participation', [EventParticipationController::class, 'show']);
     Route::get('events/{event}/roster-cobertura', [EventEconomiaController::class, 'rosterCobertura']);
+    Route::get('events/{event}/listado-oficial', [EventEconomiaController::class, 'downloadOfficialRoster']);
+    Route::post('events/{event}/listado-oficial', [EventEconomiaController::class, 'importOfficialRoster']);
     Route::get('events/{event}/acompanantes/personas', [EventEconomiaController::class, 'companionPersonas']);
     Route::post('events/{event}/acompanantes/personas', [EventEconomiaController::class, 'storeCompanionPersona']);
     Route::post('events/{event}/enroll', [EventEconomiaController::class, 'enroll']);

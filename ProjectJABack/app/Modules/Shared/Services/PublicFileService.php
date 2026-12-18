@@ -32,6 +32,29 @@ final class PublicFileService
         return $stored !== null ? url('api/v1/files/'.$stored) : null;
     }
 
+    public function absolutePath(?string $value): ?string
+    {
+        if (! is_string($value) || $value === '') {
+            return null;
+        }
+        if (is_file($value)) {
+            return $value;
+        }
+
+        $stored = null;
+        if (str_starts_with($value, 'http://') || str_starts_with($value, 'https://')) {
+            $stored = $this->storedPathFromUrlPath((string) (parse_url($value, PHP_URL_PATH) ?: ''));
+        } else {
+            $stored = $this->normalizeRelative($value);
+        }
+        if ($stored === null) {
+            return null;
+        }
+        $diskPath = Storage::disk('public')->path($stored);
+
+        return is_file($diskPath) ? $diskPath : null;
+    }
+
     public function stream(string $path): StreamedResponse
     {
         $normalized = $this->normalizeRelative($path);

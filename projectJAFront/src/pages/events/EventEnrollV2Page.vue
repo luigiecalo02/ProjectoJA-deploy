@@ -21,6 +21,7 @@ import {
   formatFileSize,
   type MediaDocumentItem,
 } from '@/modules/media/types'
+import { usePageChrome } from '@/composables/usePageChrome'
 import { eventListLocation } from '@/modules/events/eventListRoute'
 import { eventsService } from '@/services/eventsService'
 import { personasService } from '@/services/clubsService'
@@ -36,6 +37,7 @@ import type {
   EventoInscripcionMovimiento,
   EventoInscripcionMovimientoParticipante,
   EventoProductoServicioOferta,
+  OfficialRosterImportResult,
   RosterCobertura,
   RosterCoberturaMiembro,
 } from '@/modules/events/types'
@@ -121,6 +123,13 @@ const searchingCompanions = ref(false)
 const savingCompanion = ref(false)
 const clubMemberSheet = ref(false)
 const savingClubMember = ref(false)
+const rosterFileInput = ref<HTMLInputElement | null>(null)
+const rosterImportDialog = ref(false)
+const rosterImportResult = ref<OfficialRosterImportResult | null>(null)
+const rosterTemplateError = ref<string | null>(null)
+const rosterDropActive = ref(false)
+const downloadingRoster = ref(false)
+const importingRoster = ref(false)
 
 const clubMemberForm = reactive({
   tipoIdentificacion: 'CC',
@@ -938,6 +947,164 @@ async function createClubMember(): Promise<void> {
   }
 }
 
+async function downloadOfficialRoster(): Promise<void> {
+  downloadingRoster.value = true
+  try {
+    await eventsService.downloadOfficialRoster(eventId.value)
+    rosterTemplateError.value = null
+    toast.add({
+      severity: 'success',
+      summary: t('common.success'),
+      detail: t('events.enrollRosterDownloaded'),
+      life: 2500,
+    })
+  } catch (error) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: getApiErrorMessage(error),
+      life: 4000,
+    })
+  } finally {
+    downloadingRoster.value = false
+  }
+}
+
+function openRosterImportDialog(): void {
+  rosterImportResult.value = null
+  rosterTemplateError.value = null
+  rosterImportDialog.value = true
+}
+
+function closeRosterImportDialog(): void {
+  rosterImportDialog.value = false
+}
+
+function pickRosterFile(): void {
+  rosterFileInput.value?.click()
+}
+
+function isExcelRosterFile(file: File): boolean {
+  const name = file.name.toLowerCase()
+  return name.endsWith('.xlsx') || name.endsWith('.xls') || file.type.includes('spreadsheet')
+}
+
+function onRosterDragOver(event: DragEvent): void {
+  event.preventDefault()
+  if (!importingRoster.value) rosterDropActive.value = true
+}
+
+function onRosterDragLeave(): void {
+  rosterDropActive.value = false
+}
+
+function onRosterDropped(event: DragEvent): void {
+  event.preventDefault()
+  rosterDropActive.value = false
+  const file = event.dataTransfer?.files?.[0]
+  if (!file) {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.warning'),
+      detail: t('events.enrollRosterEmptyFile'),
+      life: 3000,
+    })
+    return
+  }
+  void importRosterFile(file)
+}
+
+async function onRosterFile(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.warning'),
+      detail: t('events.enrollRosterEmptyFile'),
+      life: 3000,
+    })
+    return
+  }
+  await importRosterFile(file)
+}
+
+async function importRosterFile(file: File): Promise<void> {
+  if (!isExcelRosterFile(file)) {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.warning'),
+      detail: t('events.enrollRosterInvalidFile'),
+      life: 3000,
+    })
+    return
+  }
+  importingRoster.value = true
+  rosterTemplateError.value = null
+  try {
+    const result = await eventsService.importOfficialRoster(eventId.value, file)
+    await applyImportedRoster(result)
+    rosterImportResult.value = {
+      ...result,
+      unchanged: result.unchanged ?? 0,
+      conflicts: result.conflicts ?? [],
+    }
+    const hasIssues = result.errors.length > 0 || (result.conflicts?.length ?? 0) > 0
+    toast.add({
+      severity: hasIssues ? 'warn' : 'success',
+      summary: hasIssues ? t('common.warning') : t('common.success'),
+      detail: hasIssues
+        ? t('events.enrollRosterImportedPartial', {
+            created: result.created,
+            updated: result.updated,
+            unchanged: result.unchanged ?? 0,
+            conflicts: result.conflicts?.length ?? 0,
+            errors: result.errors.length,
+          })
+        : t('events.enrollRosterImported', {
+            created: result.created,
+            updated: result.updated,
+            unchanged: result.unchanged ?? 0,
+          }),
+      life: 4500,
+    })
+  } catch (error) {
+    const message = getApiErrorMessage(error)
+    rosterTemplateError.value = message
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: message,
+      life: 6000,
+    })
+  } finally {
+    importingRoster.value = false
+  }
+}
+
+async function applyImportedRoster(result: Awaited<ReturnType<typeof eventsService.importOfficialRoster>>): Promise<void> {
+  const rosterData = await eventsService.rosterCobertura(eventId.value)
+  roster.value = rosterData
+  const previous = new Map(members.value.map((member) => [member.personaId, member]))
+  const imported = new Map(result.miembros.map((member) => [member.id, member]))
+  members.value = rosterData.miembros.map((member) => {
+    const draft = previous.get(member.id) ?? memberFromRoster(member, false)
+    const row = imported.get(member.id)
+    if (row) {
+      draft.seleccionado = row.inscripcion
+      if (row.cargo_directiva) draft.cargoDirectiva = row.cargo_directiva
+    }
+    return draft
+  })
+  for (const member of members.value) {
+    const row = member.personaId ? imported.get(member.personaId) : undefined
+    if (!row?.cargo_directiva) continue
+    onMemberRoleChange(member)
+    if (row.descuento_codigo) member.descuentoCodigo = row.descuento_codigo
+  }
+}
+
 function buildPayload() {
   return {
     participantes: selectedParticipants.value.map((participant) => ({
@@ -1342,6 +1509,28 @@ async function removeComprobante(id: number): Promise<void> {
   }
 }
 
+usePageChrome(() => ({
+  actions:
+    !isMobile.value && currentStep.value === 'participantes'
+      ? [
+          {
+            key: 'enroll-draft',
+            label: t('events.enrollSaveDraft'),
+            icon: 'pi pi-save',
+            outlined: true,
+            loading: savingDraft.value,
+            onClick: () => void saveDraft(),
+          },
+          {
+            key: 'enroll-continue',
+            label: t('events.enrollContinueSummary'),
+            icon: 'pi pi-arrow-right',
+            onClick: goNext,
+          },
+        ]
+      : [],
+}))
+
 onMounted(() => void loadData())
 </script>
 
@@ -1407,6 +1596,12 @@ onMounted(() => void loadData())
                   outlined
                   :label="t('events.enrollDayPasses')"
                   @click="openCompanionDialog('pasadia')"
+                />
+                <Button
+                  class="excel-btn excel-btn--template"
+                  icon="pi pi-file-excel"
+                  :label="t('events.enrollRosterImportEntry')"
+                  @click="openRosterImportDialog"
                 />
               </div>
             </div>
@@ -1652,15 +1847,15 @@ onMounted(() => void loadData())
           </dl>
           <div class="grand-total"><span>{{ t('events.enrollTotalPay') }}</span><strong>{{ money(totals.total) }}</strong></div>
           <p class="pj-muted enroll-draft-hint">{{ t('events.enrollDraftHint') }}</p>
-          <Button
-            :label="t('events.enrollSaveDraft')"
-            icon="pi pi-save"
-            outlined
-            fluid
-            :loading="savingDraft"
-            @click="saveDraft"
-          />
-          <Button :label="t('events.enrollContinueSummary')" icon="pi pi-arrow-right" icon-pos="right" fluid @click="goNext" />
+          <div v-if="isMobile" class="summary-excel-actions">
+            <Button
+              class="excel-btn excel-btn--template"
+              icon="pi pi-file-excel"
+              :label="t('events.enrollRosterImportEntry')"
+              fluid
+              @click="openRosterImportDialog"
+            />
+          </div>
         </aside>
       </div>
 
@@ -2157,14 +2352,115 @@ onMounted(() => void loadData())
       </template>
     </Dialog>
 
+    <Dialog
+      v-model:visible="rosterImportDialog"
+      modal
+      :header="t('events.enrollRosterImportTitle')"
+      :style="{ width: 'min(40rem, 94vw)' }"
+    >
+      <div class="roster-import-dialog">
+        <section v-if="rosterImportResult" class="roster-import-summary" aria-live="polite">
+          <h3>{{ t('events.enrollRosterSummaryTitle') }}</h3>
+          <dl class="roster-import-counts">
+            <div>
+              <dt>{{ t('events.enrollRosterSummaryCreated') }}</dt>
+              <dd>{{ rosterImportResult.created }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('events.enrollRosterSummaryUpdated') }}</dt>
+              <dd>{{ rosterImportResult.updated }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('events.enrollRosterSummaryUnchanged') }}</dt>
+              <dd>{{ rosterImportResult.unchanged }}</dd>
+            </div>
+            <div v-if="rosterImportResult.conflicts.length" class="is-warn">
+              <dt>{{ t('events.enrollRosterSummaryConflicts') }}</dt>
+              <dd>{{ rosterImportResult.conflicts.length }}</dd>
+            </div>
+            <div v-if="rosterImportResult.errors.length" class="is-error">
+              <dt>{{ t('events.enrollRosterSummaryErrors') }}</dt>
+              <dd>{{ rosterImportResult.errors.length }}</dd>
+            </div>
+          </dl>
+          <Message v-if="rosterImportResult.conflicts.length" severity="warn">
+            <ul class="roster-import-notes">
+              <li v-for="conflict in rosterImportResult.conflicts" :key="'c-' + conflict.row">
+                {{ conflict.message }}
+              </li>
+            </ul>
+          </Message>
+          <Message v-if="rosterImportResult.errors.length" severity="error">
+            <ul class="roster-import-notes">
+              <li v-for="error in rosterImportResult.errors" :key="'e-' + error.row">
+                {{ t('events.enrollRosterRowLabel', { row: error.row }) }}: {{ error.message }}
+              </li>
+            </ul>
+          </Message>
+          <Button
+            :label="t('events.enrollRosterSummaryDone')"
+            icon="pi pi-check"
+            @click="closeRosterImportDialog"
+          />
+        </section>
+        <template v-else>
+          <p class="roster-import-lead">{{ t('events.enrollRosterImportLead') }}</p>
+          <ol class="roster-import-steps">
+            <li>
+              <span>1</span>
+              <p>{{ t('events.enrollRosterImportStep1') }}</p>
+            </li>
+            <li>
+              <span>2</span>
+              <p>{{ t('events.enrollRosterImportStep2') }}</p>
+            </li>
+            <li>
+              <span>3</span>
+              <p>{{ t('events.enrollRosterImportStep3') }}</p>
+            </li>
+            <li>
+              <span>4</span>
+              <p>{{ t('events.enrollRosterImportStep4') }}</p>
+            </li>
+          </ol>
+        </template>
+        <Message v-if="rosterTemplateError" severity="error">
+          {{ rosterTemplateError }}
+        </Message>
+        <div class="roster-import-actions">
+          <Button
+            class="excel-btn excel-btn--template"
+            icon="pi pi-file-excel"
+            :label="t('events.enrollRosterExcel')"
+            :loading="downloadingRoster"
+            @click="downloadOfficialRoster"
+          />
+          <Button
+            class="excel-btn excel-btn--import"
+            icon="pi pi-upload"
+            :label="t('events.enrollRosterImport')"
+            :loading="importingRoster"
+            @click="pickRosterFile"
+          />
+        </div>
+        <button
+          type="button"
+          class="roster-dropzone"
+          :class="{ 'is-active': rosterDropActive, 'is-busy': importingRoster }"
+          :disabled="importingRoster"
+          @click="pickRosterFile"
+          @dragover="onRosterDragOver"
+          @dragleave="onRosterDragLeave"
+          @drop="onRosterDropped"
+        >
+          <i :class="importingRoster ? 'pi pi-spin pi-spinner' : 'pi pi-cloud-upload'" aria-hidden="true" />
+          <strong>{{ rosterDropActive ? t('events.enrollRosterDropActive') : t('events.enrollRosterDropTitle') }}</strong>
+          <span>{{ t('events.enrollRosterDropHint') }}</span>
+        </button>
+      </div>
+    </Dialog>
+
     <div v-if="isMobile && currentStep === 'participantes'" class="enroll-dock">
-      <Button
-        class="inscribe-club-btn"
-        icon="pi pi-user-plus"
-        :label="t('events.enrollInscribeToClub')"
-        fluid
-        @click="openClubMemberSheet"
-      />
       <div class="enroll-dock__row">
         <Button
           icon="pi pi-user-plus"
@@ -2179,7 +2475,37 @@ onMounted(() => void loadData())
           @click="openCompanionDialog('pasadia')"
         />
       </div>
+      <Button
+        class="inscribe-club-btn"
+        icon="pi pi-user-plus"
+        :label="t('events.enrollInscribeToClub')"
+        fluid
+        @click="openClubMemberSheet"
+      />
+      <div class="enroll-dock__row enroll-dock__row--cta">
+        <Button
+          :label="t('events.enrollSaveDraftShort')"
+          icon="pi pi-save"
+          outlined
+          :loading="savingDraft"
+          @click="saveDraft"
+        />
+        <Button
+          :label="t('events.enrollContinueShort')"
+          icon="pi pi-arrow-right"
+          icon-pos="right"
+          @click="goNext"
+        />
+      </div>
     </div>
+
+    <input
+      ref="rosterFileInput"
+      type="file"
+      accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      class="roster-file-input"
+      @change="onRosterFile"
+    />
 
     <AppStackDrawer
       v-model:visible="clubMemberSheet"
@@ -2336,7 +2662,160 @@ onMounted(() => void loadData())
   background: #1d4ed8;
   box-shadow: 0 0 0 4px rgba(29, 78, 216, 0.22);
 }
-.enroll-page--dock { padding-bottom: 8.75rem; }
+.enroll-page--dock { padding-bottom: calc(14.5rem + env(safe-area-inset-bottom, 0px)); }
+.summary-excel-actions {
+  display: grid;
+  margin: 0 0 0.5rem;
+}
+.summary-excel-actions :deep(.p-button) { width: 100%; }
+.roster-import-dialog { display: grid; gap: 1rem; }
+.roster-import-summary {
+  display: grid;
+  gap: 0.85rem;
+}
+.roster-import-summary h3 {
+  margin: 0;
+  color: #071e48;
+  font-size: 1rem;
+}
+.roster-import-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
+  gap: 0.5rem;
+  margin: 0;
+}
+.roster-import-counts div {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.65rem 0.55rem;
+  border: 1px solid #d7e0ee;
+  border-radius: 10px;
+  background: #fff;
+}
+.roster-import-counts dt {
+  color: #5b6b82;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.roster-import-counts dd {
+  margin: 0;
+  color: #071e48;
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+.roster-import-counts .is-warn {
+  border-color: #f4d38a;
+  background: #fff8e8;
+}
+.roster-import-counts .is-error {
+  border-color: #f0b4b4;
+  background: #fff1f1;
+}
+.roster-import-notes {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: #071e48;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+.roster-import-lead {
+  margin: 0;
+  color: #5b6b82;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.roster-import-steps {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.roster-import-steps li {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  gap: 0.7rem;
+  align-items: start;
+}
+.roster-import-steps span {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: #217346;
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+.roster-import-steps p {
+  margin: 0;
+  color: #071e48;
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+.roster-import-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+.roster-import-actions :deep(.p-button) { width: 100%; }
+.roster-dropzone {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 0.35rem;
+  min-height: 7.25rem;
+  padding: 1rem 0.85rem;
+  border: 1.5px dashed #21a366;
+  border-radius: 12px;
+  background: color-mix(in srgb, #33c481 12%, #fff);
+  color: #071e48;
+  cursor: pointer;
+  text-align: center;
+}
+.roster-dropzone:hover,
+.roster-dropzone.is-active {
+  border-color: #217346;
+  background: color-mix(in srgb, #217346 12%, #fff);
+}
+.roster-dropzone.is-busy {
+  cursor: wait;
+  opacity: 0.72;
+}
+.roster-dropzone i {
+  font-size: 1.55rem;
+  color: #217346;
+}
+.roster-dropzone strong {
+  color: #071e48;
+  font-size: 0.92rem;
+}
+.roster-dropzone span {
+  color: #5b6b82;
+  font-size: 0.8rem;
+}
+.excel-btn.excel-btn--template {
+  background: #217346;
+  border-color: #185c37;
+  color: #fff;
+}
+.excel-btn.excel-btn--template:not(:disabled):hover {
+  background: #185c37;
+  border-color: #0f4a2a;
+  color: #fff;
+}
+.excel-btn.excel-btn--import {
+  background: #33c481;
+  border-color: #21a366;
+  color: #071e48;
+}
+.excel-btn.excel-btn--import:not(:disabled):hover {
+  background: #21a366;
+  border-color: #217346;
+  color: #071e48;
+}
 .enroll-dock {
   position: fixed;
   z-index: 28;
@@ -2351,7 +2830,10 @@ onMounted(() => void loadData())
   background: rgba(255, 255, 255, 0.96);
   box-shadow: 0 10px 28px rgba(7, 30, 72, 0.16);
 }
+.roster-file-input { display: none; }
+.enroll-dock > :deep(.p-button) { width: 100%; }
 .enroll-dock__row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.45rem; }
+.enroll-dock__row--cta { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
 .enroll-dock__row :deep(.p-button) { width: 100%; }
 .member-card__avatar {
   display: grid;
@@ -2562,10 +3044,8 @@ onMounted(() => void loadData())
   .summary-counts { order: 1; }
   .summary-card > dl { order: 2; }
   .summary-card > .grand-total { order: 3; }
-  .inscribe-club-btn { order: 4; width: 100%; margin: .15rem 0 .15rem; }
-  .summary-actions { order: 5; display: grid; grid-template-columns: 1fr 1fr; }
-  .enroll-draft-hint { order: 6; }
-  .summary-card > .p-button:not(.inscribe-club-btn) { order: 7; }
+  .enroll-draft-hint { order: 4; }
+  .summary-excel-actions { order: 5; }
   .summary-counts div:nth-child(1) { background: #e7f0ff; }
   .summary-counts div:nth-child(1) strong { color: #1d4ed8; }
   .summary-counts div:nth-child(2) { background: #e7f8ef; }

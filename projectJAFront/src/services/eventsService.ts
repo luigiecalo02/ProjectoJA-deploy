@@ -12,6 +12,7 @@ import type {
   ProductoServicioPayload,
   EventoProductoServicioOferta,
   EventoProductoServicioSyncPayload,
+  OfficialRosterImportResult,
   RosterCobertura,
   EventoInscripcion,
   EventoInscripcionEnrollPayload,
@@ -300,6 +301,33 @@ export const eventsService = {
   async rosterCobertura(eventId: number): Promise<RosterCobertura> {
     const { data } = await api.get<ApiEnvelope<RosterCobertura>>(
       `/api/v1/events/${eventId}/roster-cobertura`,
+    )
+    return data.data
+  },
+
+  async downloadOfficialRoster(eventId: number): Promise<void> {
+    const response = await api.get<Blob>(`/api/v1/events/${eventId}/listado-oficial`, {
+      responseType: 'blob',
+      headers: { Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    })
+    const header = String(response.headers['content-disposition'] ?? '')
+    const utfName = header.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+    const asciiName = header.match(/filename="?([^"]+)"?/i)?.[1]
+    const filename = decodeURIComponent(utfName || asciiName || 'listado-oficial-del-club.xlsx')
+    const url = URL.createObjectURL(response.data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    link.click()
+    URL.revokeObjectURL(url)
+  },
+
+  async importOfficialRoster(eventId: number, file: File): Promise<OfficialRosterImportResult> {
+    const body = new FormData()
+    body.append('archivo', file)
+    const { data } = await api.post<ApiEnvelope<OfficialRosterImportResult>>(
+      `/api/v1/events/${eventId}/listado-oficial`,
+      body,
     )
     return data.data
   },

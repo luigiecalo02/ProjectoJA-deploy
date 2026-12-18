@@ -48,6 +48,7 @@ const props = withDefaults(
     showParticipantes?: boolean
     hideMedia?: boolean
     hideHead?: boolean
+    hiddenTabs?: JudgeDetailTab[]
   }>(),
   {
     defaultTab: 'info',
@@ -68,6 +69,7 @@ const props = withDefaults(
     showParticipantes: false,
     hideMedia: false,
     hideHead: false,
+    hiddenTabs: () => [],
   },
 )
 
@@ -83,9 +85,9 @@ const detailTab = ref<JudgeDetailTab>(props.defaultTab)
 const directorObsDraft = ref('')
 
 watch(
-  () => [props.actividad.id, props.defaultTab] as const,
+  () => [props.actividad.id, props.defaultTab, props.hiddenTabs] as const,
   ([, tab]) => {
-    detailTab.value = tab
+    detailTab.value = props.hiddenTabs.includes(tab) ? 'info' : tab
   },
 )
 
@@ -99,42 +101,57 @@ watch(
 
 const hasSubeventos = computed(() => (props.subeventos?.length ?? 0) > 0)
 
+const tabIcons: Partial<Record<JudgeDetailTab, string>> = {
+  info: 'pi pi-info-circle',
+  subeventos: 'pi pi-sitemap',
+  participantes: 'pi pi-users',
+  descripcion: 'pi pi-align-left',
+  reglas: 'pi pi-shield',
+  puntaje: 'pi pi-star',
+  categoria: 'pi pi-tag',
+  resultado: 'pi pi-check-circle',
+  calificacion: 'pi pi-check-circle',
+  observaciones: 'pi pi-comments',
+}
+
 const tabs = computed(() => {
+  const hidden = new Set(props.hiddenTabs)
   const directorRosterFirst =
     props.observacionesMode === 'director' && props.showParticipantes
-  const base: Array<{ id: JudgeDetailTab; label: string }> = []
+  const base: Array<{ id: JudgeDetailTab; label: string; icon?: string }> = []
   if (directorRosterFirst) {
-    base.push({ id: 'participantes', label: t('events.activityRosterTab') })
+    base.push({ id: 'participantes', label: t('events.activityRosterTab'), icon: tabIcons.participantes })
   }
-  base.push({ id: 'info', label: t('events.wizard.subTabInfo') })
+  base.push({ id: 'info', label: t('events.wizard.subTabInfo'), icon: tabIcons.info })
   if (hasSubeventos.value) {
-    base.push({ id: 'subeventos', label: t('events.judgeTabSubeventos') })
+    base.push({ id: 'subeventos', label: t('events.judgeTabSubeventos'), icon: tabIcons.subeventos })
   }
   if (props.showParticipantes && !directorRosterFirst) {
-    base.push({ id: 'participantes', label: t('events.activityRosterTab') })
+    base.push({ id: 'participantes', label: t('events.activityRosterTab'), icon: tabIcons.participantes })
   }
   base.push(
-    { id: 'descripcion', label: t('events.judgeTabDescripcion') },
-    { id: 'reglas', label: t('events.wizard.subTabRules') },
-    { id: 'puntaje', label: t('events.wizard.subTabScore') },
-    { id: 'categoria', label: t('events.wizard.subTabCategory') },
+    { id: 'descripcion', label: t('events.judgeTabDescripcion'), icon: tabIcons.descripcion },
+    { id: 'reglas', label: t('events.wizard.subTabRules'), icon: tabIcons.reglas },
+    { id: 'puntaje', label: t('events.wizard.subTabScore'), icon: tabIcons.puntaje },
+    { id: 'categoria', label: t('events.wizard.subTabCategory'), icon: tabIcons.categoria },
   )
   if (props.showResultado) {
-    base.push({ id: 'resultado', label: t('events.judgeTabCalificacion') })
+    base.push({ id: 'resultado', label: t('events.judgeTabCalificacion'), icon: tabIcons.resultado })
   }
   if (props.showCalificacion) {
-    base.push({ id: 'calificacion', label: t('events.judgeTabCalificacion') })
+    base.push({ id: 'calificacion', label: t('events.judgeTabCalificacion'), icon: tabIcons.calificacion })
   }
   if (props.showObservaciones) {
     base.push({
       id: 'observaciones',
+      icon: tabIcons.observaciones,
       label:
         props.observacionesMode === 'director'
           ? t('events.judgeTabObsJueces')
           : t('events.judgeTabObsDirectores'),
     })
   }
-  return base
+  return base.filter((tab) => !hidden.has(tab.id))
 })
 
 const conversation = computed<ObsMessage[]>(() => {
@@ -215,6 +232,33 @@ const resultadoPct = computed(() => {
   return Math.min(100, Math.round((Number(score) / Number(max)) * 100))
 })
 
+const scoreSplit = computed(() => {
+  const nodes = props.subeventos ?? []
+  if (!nodes.length) return []
+  const total = Number(props.actividad.puntaje_maximo || 0)
+  const rows: Array<{ id: number; name: string; points: number; depth: number; share: number | null }> = []
+  function pointsOf(node: JudgeTreeNode): number {
+    const own = Number(node.puntaje_maximo || 0)
+    if (own > 0 || !node.hijos?.length) return own
+    return node.hijos.reduce((sum, child) => sum + pointsOf(child), 0)
+  }
+  function walk(list: JudgeTreeNode[], depth: number): void {
+    for (const node of list) {
+      const points = pointsOf(node)
+      rows.push({
+        id: node.id,
+        name: node.name,
+        points,
+        depth,
+        share: total > 0 ? Math.round((points / total) * 100) : null,
+      })
+      if (node.hijos?.length) walk(node.hijos, depth + 1)
+    }
+  }
+  walk(nodes, 0)
+  return rows
+})
+
 const resultadoDetalles = computed(() => {
   const detalles = props.resultado?.detalles ?? []
   if (!detalles.length || !props.actividad.criterios?.length) return []
@@ -251,6 +295,12 @@ function resultadoObtenidoText(got: number): string {
   }
   return t('events.judgeResultadoOf', { got, expected })
 }
+
+watch(tabs, (list) => {
+  if (!list.some((tab) => tab.id === detailTab.value)) {
+    detailTab.value = list[0]?.id ?? 'info'
+  }
+})
 
 watch(hasSubeventos, (ok) => {
   if (!ok && detailTab.value === 'subeventos') {
@@ -423,13 +473,17 @@ const subeventoRows = computed(() =>
         :aria-selected="detailTab === tab.id"
         @click="detailTab = tab.id"
       >
+        <i v-if="tab.icon" :class="tab.icon" />
         {{ tab.label }}
       </button>
     </div>
 
     <div v-show="detailTab === 'info'" class="judge-activity__body">
-      <h4>{{ t('events.wizard.shortDescription') }}</h4>
-      <p>{{ actividad.descripcion || t('events.wizard.previewPending') }}</p>
+      <template v-if="!hiddenTabs.includes('descripcion')">
+        <h4>{{ t('events.wizard.shortDescription') }}</h4>
+        <p>{{ actividad.descripcion || t('events.wizard.previewPending') }}</p>
+      </template>
+      <h4 v-else>{{ t('events.participateDetails') }}</h4>
       <ul class="meta-list">
         <li v-if="actividad.puntaje_por_participar">
           <i class="pi pi-verified" />
@@ -667,6 +721,24 @@ const subeventoRows = computed(() =>
         <strong>{{ Number(actividad.puntaje_maximo || 0) }}</strong>
         {{ t('events.wizard.subPointsLabel') }}
       </p>
+      <template v-if="scoreSplit.length">
+        <p class="pj-muted score-split__lead">{{ t('events.scoreSplitTitle') }}</p>
+        <ul class="criteria-preview score-split">
+          <li
+            v-for="row in scoreSplit"
+            :key="row.id"
+            :style="{ marginLeft: `${row.depth * 0.85}rem` }"
+          >
+            <div>
+              <strong>{{ row.name }}</strong>
+              <p v-if="row.share != null" class="pj-muted">
+                {{ t('events.scoreSplitShare', { pct: row.share }) }}
+              </p>
+            </div>
+            <span>{{ row.points }} pts</span>
+          </li>
+        </ul>
+      </template>
       <ul v-if="actividad.criterios?.length" class="criteria-preview">
         <li v-for="c in actividad.criterios" :key="c.id">
           <div>
@@ -676,7 +748,7 @@ const subeventoRows = computed(() =>
           <span>{{ c.puntos }} pts</span>
         </li>
       </ul>
-      <p v-else class="pj-muted">{{ t('events.criteriaGenericHint') }}</p>
+      <p v-else-if="!scoreSplit.length" class="pj-muted">{{ t('events.criteriaGenericHint') }}</p>
     </div>
 
     <div v-show="detailTab === 'categoria'" class="judge-activity__body">
@@ -1052,6 +1124,19 @@ html.dark .judge-activity__titles h3 {
 .criteria-preview span {
   font-weight: 700;
   white-space: nowrap;
+}
+
+.score-split__lead {
+  margin: 0.75rem 0 0;
+  font-size: 0.8rem;
+}
+
+.score-split li > div {
+  min-width: 0;
+}
+
+.score-split strong {
+  overflow-wrap: anywhere;
 }
 
 .subevents-hint {

@@ -4,44 +4,22 @@ import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
-import Button from 'primevue/button'
-import InputText from 'primevue/inputtext'
-import Textarea from 'primevue/textarea'
 import PageLoader from '@/components/PageLoader.vue'
-import EventJudgeActivityCard from '@/components/events/EventJudgeActivityCard.vue'
+import ParticipateDetailPanel from '@/components/events/ParticipateDetailPanel.vue'
 import EventJudgeTreeNodes from '@/components/events/EventJudgeTreeNodes.vue'
-import EventMaterialsViewer from '@/components/events/EventMaterialsViewer.vue'
-import EventActivityRosterTab from '@/components/events/EventActivityRosterTab.vue'
-import MediaGalleryUpload from '@/components/media/MediaGalleryUpload.vue'
-import MediaDocumentsUpload from '@/components/media/MediaDocumentsUpload.vue'
+import { participationNodeStatus } from '@/modules/events/participationNodeStatus'
 import { eventListLocation } from '@/modules/events/eventListRoute'
 import { eventsService } from '@/services/eventsService'
 import { getApiErrorMessage } from '@/services/api'
 import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
 import { extractBannerHeroVars } from '@/utils/dominantColor'
-import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import type {
   EventParticipation,
   ParticipationNode,
-  EventoEvidenciaItem,
   JudgeNodeStatus,
-  JudgeSubevento,
   JudgeTreeNode,
 } from '@/modules/events/types'
-import {
-  previewFromEvidenceFile,
-  previewFromEvidenceUrl,
-  parseEvidenceUrl,
-  type EvidencePreview,
-} from '@/modules/events/evidencePreview'
-import {
-  documentKindFromName,
-  formatFileSize,
-  type MediaDocumentItem,
-  type MediaGalleryItem,
-} from '@/modules/media/types'
-
-type EvalStatus = 'calificada' | 'en_revision' | 'pendiente' | 'inscrito' | 'neutral'
+import type { ParticipationEvalStatus as EvalStatus } from '@/modules/events/participationNodeStatus'
 type FlatNode = ParticipationNode & { depth: number }
 
 const { t } = useI18n()
@@ -51,22 +29,16 @@ const toast = useToast()
 
 const isMobile = useMediaQuery('(max-width: 900px)')
 const detailSheetVisible = ref(false)
+const sheetStack = ref<number[]>([])
+const sheetOpenIds = ref<number[]>([])
+const SHEET_MOTION_MS = 280
+let sheetCloseToken = 0
+const sheetTimers = new Set<number>()
 
 const loading = ref(true)
-const saving = ref(false)
-const savingDirectorObs = ref(false)
 const data = ref<EventParticipation | null>(null)
 const selectedId = ref<number | null>(null)
 const expandedEvalIds = ref<Set<number>>(new Set())
-const editingEvidence = ref(true)
-const pendingFile = ref<File | null>(null)
-const fileObjectUrl = ref<string | null>(null)
-const evidenceForm = ref({
-  tipo: 'link' as string,
-  titulo: '',
-  url: '',
-  descripcion: '',
-})
 
 const eventId = computed(() => Number(route.params.id))
 const bannerUrl = computed(() => resolveAssetUrl(data.value?.evento.banner_url))
@@ -129,87 +101,6 @@ const selected = computed(() => {
   return find(data.value.evento)
 })
 
-const directorLocked = computed(() =>
-  Boolean(data.value?.modificacion_bloqueada || selected.value?.modificacion_bloqueada),
-)
-
-const scoredLocked = computed(() => {
-  const cal = selected.value?.calificacion
-  if (!cal || cal.es_agregado) return false
-  const hasJudge = Boolean((cal.jueces_count ?? 0) > 0 || cal.es_promedio)
-  return hasJudge && !cal.permite_editar_evidencia
-})
-
-const evidenceLocked = computed(() => directorLocked.value || scoredLocked.value)
-
-const unlockingEvidence = ref(false)
-
-const deadlineLocked = computed(() => {
-  const node = selected.value
-  if (!node?.maneja_fecha_fin || node.permite_editar_despues_fin) return false
-  const end = evidenceDeadlineMs(node.ends_at)
-  return end != null && nowTick.value > end
-})
-
-function toJudgeSubevento(node: ParticipationNode): JudgeSubevento {
-  return {
-    id: node.id,
-    name: node.name,
-    descripcion: node.descripcion,
-    reglas: node.reglas,
-    estado: node.estado,
-    image_url: node.image_url,
-    icono: node.icono || node.categoria_subevento?.icono || node.tipo_evento?.icono || 'pi pi-flag',
-    color: node.color || node.categoria_subevento?.color || node.tipo_evento?.color || null,
-    starts_at: node.starts_at,
-    ends_at: node.ends_at,
-    puntaje_maximo: node.puntaje_maximo,
-    requiere_evidencia: node.requiere_evidencia,
-    tipos_evidencia: node.tipos_evidencia,
-    es_calificable: node.es_calificable,
-    puntaje_desde_hijos: node.puntaje_desde_hijos,
-    puntaje_por_participar: node.puntaje_por_participar,
-    criterios_compartidos: node.criterios_compartidos !== false,
-    tiempo_estimado_minutos: node.tiempo_estimado_minutos,
-    requiere_puesto_entrega: node.requiere_puesto_entrega,
-    requiere_tiempo_entrega: node.requiere_tiempo_entrega,
-    criterio_tiempo: node.criterio_tiempo,
-    modo_captura_tiempo: node.modo_captura_tiempo,
-    resultado_esperado: node.resultado_esperado,
-    resultado_esperado_etiqueta: node.resultado_esperado_etiqueta,
-    mostrar_resultados_participantes: node.mostrar_resultados_participantes !== false,
-    participantes_min: node.participantes_min,
-    participantes_max: node.participantes_max,
-    permite_inscribir_no_participantes: node.permite_inscribir_no_participantes,
-    fecha_limite_inscripcion: node.fecha_limite_inscripcion,
-    participantes_genero: node.participantes_genero,
-    participantes_min_m: node.participantes_min_m,
-    participantes_max_m: node.participantes_max_m,
-    participantes_min_f: node.participantes_min_f,
-    participantes_max_f: node.participantes_max_f,
-    es_conjunto: node.es_conjunto,
-    nivel_conjunto: node.nivel_conjunto,
-    rol_conjunto: node.rol_conjunto,
-    maneja_fecha_fin: node.maneja_fecha_fin,
-    permite_editar_despues_fin: node.permite_editar_despues_fin,
-    maneja_penalizaciones: node.maneja_penalizaciones,
-    puntos_penalizacion: node.puntos_penalizacion,
-    reglas_penalizacion: node.reglas_penalizacion,
-    premia_puestos: node.premia_puestos,
-    puntos_puesto_1: node.puntos_puesto_1,
-    puntos_puesto_2: node.puntos_puesto_2,
-    puntos_puesto_3: node.puntos_puesto_3,
-    requiere_pago: node.requiere_pago,
-    precio: node.precio,
-    tipo_evento: node.tipo_evento,
-    categoria_subevento: node.categoria_subevento,
-    jueces: node.jueces,
-    supervisores: node.supervisores,
-    criterios: node.criterios,
-    hijos: [],
-  }
-}
-
 function toJudgeTreeNode(node: ParticipationNode): JudgeTreeNode {
   return {
     id: node.id,
@@ -267,14 +158,6 @@ const treePendingById = computed(() => {
   return map
 })
 
-const selectedActivity = computed(() =>
-  selected.value ? toJudgeSubevento(selected.value) : null,
-)
-
-const participationChildNodes = computed(() =>
-  (selected.value?.hijos || []).map(toJudgeTreeNode),
-)
-
 const participationEvidenciaById = computed(() => {
   const map: Record<number, number> = {}
   if (!data.value) return map
@@ -285,130 +168,6 @@ const participationEvidenciaById = computed(() => {
   walk(data.value.evento)
   return map
 })
-
-const latestEvidence = computed(() => selected.value?.evidencias?.[0] ?? null)
-
-const nowTick = ref(Date.now())
-let deadlineTimer: ReturnType<typeof setInterval> | null = null
-
-function evidenceDeadlineMs(iso: string | null | undefined): number | null {
-  if (!iso) return null
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return null
-  // Fechas guardadas a medianoche → fin del día calendario
-  if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) {
-    d.setHours(23, 59, 59, 999)
-  }
-  return d.getTime()
-}
-
-const evidenceDeadline = computed(() => {
-  const node = selected.value
-  if (!node?.maneja_fecha_fin || !node.ends_at) return null
-  return evidenceDeadlineMs(node.ends_at)
-})
-
-const enrollmentDeadline = computed(() => {
-  const node = selected.value
-  if (!node?.fecha_limite_inscripcion) return null
-  return evidenceDeadlineMs(node.fecha_limite_inscripcion)
-})
-
-type CountdownBox = {
-  expired: boolean
-  days: number
-  hours: number
-  minutes: number
-  seconds: number
-  label: string
-}
-
-function countdownFrom(end: number | null, activeLabel: string, expiredLabel: string): CountdownBox | null {
-  if (end == null) return null
-  const diff = end - nowTick.value
-  if (diff <= 0) {
-    return { expired: true, days: 0, hours: 0, minutes: 0, seconds: 0, label: expiredLabel }
-  }
-  const totalSec = Math.floor(diff / 1000)
-  return {
-    expired: false,
-    days: Math.floor(totalSec / 86400),
-    hours: Math.floor((totalSec % 86400) / 3600),
-    minutes: Math.floor((totalSec % 3600) / 60),
-    seconds: totalSec % 60,
-    label: activeLabel,
-  }
-}
-
-const deadlineCountdown = computed(() =>
-  countdownFrom(
-    evidenceDeadline.value,
-    t('events.evidenceDeadlineLabel'),
-    t('events.evidenceDeadlineExpired'),
-  ),
-)
-
-const enrollmentCountdown = computed(() =>
-  countdownFrom(
-    enrollmentDeadline.value,
-    t('events.enrollmentDeadlineLabel'),
-    t('events.enrollmentDeadlineExpired'),
-  ),
-)
-
-const headerCountdowns = computed(() => {
-  const items: Array<CountdownBox & { kind: 'evidence' | 'enroll' }> = []
-  if (deadlineCountdown.value) items.push({ ...deadlineCountdown.value, kind: 'evidence' })
-  if (enrollmentCountdown.value) items.push({ ...enrollmentCountdown.value, kind: 'enroll' })
-  return items
-})
-
-const showParticipantesTab = computed(() => {
-  const node = selected.value
-  if (!node) return false
-  return (
-    node.participantes_min != null ||
-    node.participantes_max != null ||
-    Boolean(node.permite_inscribir_no_participantes) ||
-    Boolean(node.fecha_limite_inscripcion)
-  )
-})
-
-const directorDefaultTab = computed(() => {
-  if (selected.value?.calificacion) return 'resultado'
-  if (showParticipantesTab.value) return 'participantes'
-  return 'info'
-})
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0')
-}
-
-function startDeadlineTicker(): void {
-  if (deadlineTimer) return
-  deadlineTimer = setInterval(() => {
-    nowTick.value = Date.now()
-  }, 1000)
-}
-
-function stopDeadlineTicker(): void {
-  if (!deadlineTimer) return
-  clearInterval(deadlineTimer)
-  deadlineTimer = null
-}
-
-watch(
-  [evidenceDeadline, enrollmentDeadline],
-  ([evidenceEnd, enrollmentEnd]) => {
-    if (evidenceEnd != null || enrollmentEnd != null) {
-      nowTick.value = Date.now()
-      startDeadlineTicker()
-    } else {
-      stopDeadlineTicker()
-    }
-  },
-  { immediate: true },
-)
 
 const evidenceStats = computed(() => {
   const nodes = flatNodes.value.filter((n) => n.requiere_evidencia)
@@ -434,191 +193,18 @@ const progressPct = computed(() => {
   return Math.min(100, Math.round((p.puntos_total / p.puntos_total_max) * 100))
 })
 
-const tipoOptions = computed(() => {
-  const tipos = selected.value?.tipos_evidencia || []
-  const meta: Record<string, { label: string; icon: string }> = {
-    link: { label: t('events.wizard.subEvidenceLink'), icon: 'pi pi-link' },
-    pdf: { label: t('events.wizard.subEvidencePdf'), icon: 'pi pi-file-pdf' },
-    imagen: { label: t('events.wizard.subEvidenceImage'), icon: 'pi pi-image' },
-    audio: { label: t('events.wizard.subEvidenceAudio'), icon: 'pi pi-volume-up' },
-    video: { label: t('events.wizard.subEvidenceVideo'), icon: 'pi pi-video' },
-  }
-  return tipos.map((tipo) => ({
-    value: tipo,
-    label: meta[tipo]?.label || tipo,
-    icon: meta[tipo]?.icon || 'pi pi-file',
-  }))
-})
-
-const needsFile = computed(() => evidenceForm.value.tipo !== 'link')
-
-const acceptForTipo = computed(() => {
-  switch (evidenceForm.value.tipo) {
-    case 'pdf':
-      return '.pdf,application/pdf'
-    case 'imagen':
-      return 'image/*'
-    case 'audio':
-      return 'audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.oga,.opus'
-    case 'video':
-      return 'video/*'
-    default:
-      return '*/*'
-  }
-})
-
-const fileHint = computed(() => {
-  switch (evidenceForm.value.tipo) {
-    case 'pdf':
-      return t('events.evidenceFileHintPdf')
-    case 'imagen':
-      return t('events.evidenceFileHintImage')
-    case 'audio':
-      return t('events.evidenceFileHintAudio')
-    case 'video':
-      return t('events.evidenceFileHintVideo')
-    default:
-      return t('events.evidenceFileHint')
-  }
-})
-
-const evidenceGalleryItems = computed<MediaGalleryItem[]>(() => {
-  if (evidenceForm.value.tipo !== 'imagen' || !pendingFile.value || !fileObjectUrl.value) return []
-  return [{ id: 'pending', src: fileObjectUrl.value, name: pendingFile.value.name }]
-})
-
-const evidenceDocumentItems = computed<MediaDocumentItem[]>(() => {
-  if (evidenceForm.value.tipo === 'link' || evidenceForm.value.tipo === 'imagen' || !pendingFile.value) return []
-  return [{
-    id: 'pending',
-    name: pendingFile.value.name,
-    sizeLabel: formatFileSize(pendingFile.value.size),
-    kind: documentKindFromName(pendingFile.value.name),
-  }]
-})
-
-const evidenceDocsAccept = computed(() => acceptForTipo.value)
-
-function revokeFileObjectUrl(): void {
-  if (fileObjectUrl.value) {
-    URL.revokeObjectURL(fileObjectUrl.value)
-    fileObjectUrl.value = null
-  }
-}
-
-const livePreview = computed<EvidencePreview | null>(() => {
-  if (pendingFile.value && fileObjectUrl.value) {
-    return previewFromEvidenceFile(pendingFile.value, fileObjectUrl.value, evidenceForm.value.tipo)
-  }
-  const url = evidenceForm.value.url.trim()
-  if (!url) return null
-  return previewFromEvidenceUrl(url, {
-    preferredTipo: evidenceForm.value.tipo,
-    title: evidenceForm.value.titulo,
-  })
-})
-
-const savedPreview = computed<EvidencePreview | null>(() => {
-  const ev = latestEvidence.value
-  if (!ev?.url) return null
-  return previewFromEvidenceUrl(ev.url, {
-    preferredTipo: ev.tipo,
-    title: ev.titulo,
-  })
-})
-
-watch(pendingFile, (file) => {
-  revokeFileObjectUrl()
-  if (file) {
-    fileObjectUrl.value = URL.createObjectURL(file)
-  }
-})
-
-onBeforeUnmount(() => {
-  revokeFileObjectUrl()
-  stopDeadlineTicker()
-})
-
 function isActionableNode(node: ParticipationNode): boolean {
   return Boolean(node.es_calificable || node.requiere_evidencia || node.requiere_inscripcion)
 }
 
-function nodeHasJudgeScore(node: ParticipationNode): boolean {
-  const cal = node.calificacion
-  if (!cal) return false
-  if ((cal.jueces_count ?? 0) > 0) return true
-  if (cal.es_promedio) return true
-  if ((cal.aportes?.length ?? 0) > 0) return true
-  if (cal.es_agregado) return true
-  if (cal.tiempo_entrega || cal.puesto_entrega || cal.resultado_obtenido != null) return true
-  return false
-}
-
 function nodeStatus(node: ParticipationNode): EvalStatus {
-  if (nodeHasJudgeScore(node)) {
-    if (
-      node.puntaje_desde_hijos &&
-      node.calificacion?.es_agregado &&
-      node.calificacion.observaciones?.includes('Parcial')
-    ) {
-      return 'en_revision'
-    }
-    return 'calificada'
-  }
-  if (node.requiere_evidencia) {
-    if ((node.evidencias?.length ?? 0) > 0) return 'en_revision'
-    if (node.puntaje_desde_hijos) {
-      const leaves = collectScoreableLeaves(node)
-      if (leaves.length && leaves.every((n) => nodeHasJudgeScore(n))) return 'calificada'
-      if (leaves.some((n) => nodeHasJudgeScore(n) || (n.evidencias?.length ?? 0) > 0)) {
-        return 'en_revision'
-      }
-    }
-    if (node.requiere_inscripcion) {
-      return node.inscrito ? 'inscrito' : 'pendiente'
-    }
-    return 'pendiente'
-  }
-  if (node.requiere_inscripcion) {
-    return node.inscrito ? 'inscrito' : 'pendiente'
-  }
-  return 'neutral'
+  return participationNodeStatus(node)
 }
 
 function applyRosterSaved(payload: { count: number }): void {
   const node = selected.value ?? (selectedId.value ? findParticipationNode(selectedId.value) : null)
   if (!node) return
   node.inscrito = payload.count > 0
-}
-
-function collectScoreableLeaves(node: ParticipationNode): ParticipationNode[] {
-  const out: ParticipationNode[] = []
-  function walk(n: ParticipationNode) {
-    if (n.es_calificable && !n.puntaje_desde_hijos) {
-      out.push(n)
-      return
-    }
-    for (const hijo of n.hijos || []) walk(hijo)
-  }
-  for (const hijo of node.hijos || []) walk(hijo)
-  return out
-}
-
-function statusMeta(status: EvalStatus): { label: string; css: string; icon: string } {
-  if (status === 'calificada' || status === 'inscrito') {
-    return {
-      label: status === 'inscrito' ? t('events.statusEnrolled') : t('events.statusScored'),
-      css: 'is-scored',
-      icon: 'pi pi-check-circle',
-    }
-  }
-  if (status === 'en_revision') {
-    return { label: t('events.statusReview'), css: 'is-review', icon: 'pi pi-clock' }
-  }
-  if (status === 'neutral') {
-    return { label: '', css: 'is-neutral', icon: 'pi pi-sitemap' }
-  }
-  return { label: t('events.statusPending'), css: 'is-pending', icon: 'pi pi-circle' }
 }
 
 function nodeHasChildren(node: ParticipationNode): boolean {
@@ -637,6 +223,13 @@ function findParticipationNode(id: number): ParticipationNode | null {
   }
   return find(data.value.evento)
 }
+
+const sheetNodes = computed(() => {
+  if (!detailSheetVisible.value) return [] as ParticipationNode[]
+  return sheetStack.value
+    .map((id) => findParticipationNode(id))
+    .filter((node): node is ParticipationNode => node != null)
+})
 
 function ancestorIdsOf(id: number): number[] {
   if (!data.value) return []
@@ -679,15 +272,6 @@ function onEvalTreeSelect(node: JudgeTreeNode): void {
   selectNode(found)
 }
 
-function nodeIcon(node: ParticipationNode): string {
-  const icon =
-    node.icono?.trim() ||
-    node.categoria_subevento?.icono?.trim() ||
-    node.tipo_evento?.icono?.trim() ||
-    'pi pi-flag'
-  return icon.startsWith('pi ') ? icon : `pi ${icon}`
-}
-
 function ringStyle(pct: number, color: string): Record<string, string> {
   const value = Math.max(0, Math.min(100, pct))
   return {
@@ -697,7 +281,9 @@ function ringStyle(pct: number, color: string): Record<string, string> {
 
 async function load(keepSelection = false): Promise<void> {
   const prev = keepSelection ? selectedId.value : null
-  loading.value = true
+  const keptStack = keepSelection ? [...sheetStack.value] : []
+  const keptSheet = keepSelection && detailSheetVisible.value
+  if (!data.value) loading.value = true
   try {
     data.value = await eventsService.participation(eventId.value)
     const nodes = flatNodes.value
@@ -709,17 +295,25 @@ async function load(keepSelection = false): Promise<void> {
         preferred = qid
       }
     }
-    const stillThere = prev && nodes.some((n) => n.id === prev)
-    const fallback = preferred ?? (stillThere ? prev : null)
+    if (keepSelection) {
+      sheetStack.value = keptStack.filter((id) => nodes.some((n) => n.id === id))
+      sheetOpenIds.value = sheetOpenIds.value.filter((id) => sheetStack.value.includes(id))
+      const top = sheetStack.value[sheetStack.value.length - 1] ?? null
+      const stillThere = prev && nodes.some((n) => n.id === prev)
+      selectedId.value = top ?? (stillThere ? prev : null)
+      detailSheetVisible.value = Boolean(isMobile.value && keptSheet && sheetStack.value.length)
+      for (const id of sheetStack.value) armSheetOpen(id)
+      return
+    }
+    sheetCloseToken += 1
+    sheetStack.value = []
+    sheetOpenIds.value = []
+    detailSheetVisible.value = false
+    const fallback = preferred
     const fallbackNode = fallback ? nodes.find((n) => n.id === fallback) : null
     selectedId.value = fallbackNode && isActionableNode(fallbackNode) ? fallback : null
     const current = selected.value
-    if (current) {
-      selectNode(current)
-    } else {
-      editingEvidence.value = false
-      pendingFile.value = null
-    }
+    if (current) selectNode(current)
   } catch (error) {
     toast.add({
       severity: 'error',
@@ -733,21 +327,48 @@ async function load(keepSelection = false): Promise<void> {
   }
 }
 
+function later(fn: () => void, ms: number): void {
+  const id = window.setTimeout(() => {
+    sheetTimers.delete(id)
+    fn()
+  }, ms)
+  sheetTimers.add(id)
+}
+
+function armSheetOpen(id: number): void {
+  if (sheetOpenIds.value.includes(id)) return
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      if (!sheetStack.value.includes(id) || sheetOpenIds.value.includes(id)) return
+      sheetOpenIds.value = [...sheetOpenIds.value, id]
+    })
+  })
+}
+
 function selectNode(node: ParticipationNode): void {
-  if (!isActionableNode(node)) return
+  if (!isActionableNode(node) && !nodeHasChildren(node)) return
   selectedId.value = node.id
   expandAncestors(node.id)
-  if (isMobile.value) detailSheetVisible.value = true
-  const latest = node.evidencias?.[0]
-  const defaultTipo = node.tipos_evidencia?.[0] || 'link'
-  evidenceForm.value = {
-    tipo: latest?.tipo || defaultTipo,
-    titulo: latest?.titulo || '',
-    url: latest?.url || '',
-    descripcion: latest?.descripcion || '',
-  }
-  pendingFile.value = null
-  editingEvidence.value = !latest && !data.value?.modificacion_bloqueada
+  if (!isMobile.value) return
+  sheetCloseToken += 1
+  sheetStack.value = [node.id]
+  detailSheetVisible.value = true
+  sheetOpenIds.value = []
+  armSheetOpen(node.id)
+}
+
+function closeSheetLevel(index: number): void {
+  const closing = sheetStack.value.slice(index)
+  if (!closing.length) return
+  sheetOpenIds.value = sheetOpenIds.value.filter((id) => !closing.includes(id))
+  const token = sheetCloseToken
+  later(() => {
+    if (token !== sheetCloseToken) return
+    sheetStack.value = sheetStack.value.filter((id) => !closing.includes(id))
+    detailSheetVisible.value = sheetStack.value.length > 0
+    const top = sheetStack.value[sheetStack.value.length - 1]
+    if (top) selectedId.value = top
+  }, SHEET_MOTION_MS)
 }
 
 function onSelectChildFromCard(node: JudgeTreeNode): void {
@@ -761,214 +382,24 @@ function onSelectChildFromCard(node: JudgeTreeNode): void {
     return null
   }
   const found = find(data.value.evento)
-  if (found) selectNode(found)
-}
-
-function patchNodeCalificacion(
-  eventoId: number,
-  patch: Partial<NonNullable<ParticipationNode['calificacion']>>,
-): void {
-  if (!data.value) return
-  function walk(node: ParticipationNode): boolean {
-    if (node.id === eventoId) {
-      node.calificacion = {
-        ...(node.calificacion || { puntaje_obtenido: 0 }),
-        ...patch,
-      }
-      return true
+  if (!found) return
+  if (isMobile.value && detailSheetVisible.value && sheetStack.value.length) {
+    if (!isActionableNode(found) && !nodeHasChildren(found)) return
+    selectedId.value = found.id
+    expandAncestors(found.id)
+    if (!sheetStack.value.includes(found.id)) {
+      sheetStack.value = [...sheetStack.value, found.id]
+      armSheetOpen(found.id)
     }
-    for (const hijo of node.hijos || []) {
-      if (walk(hijo)) return true
-    }
-    return false
-  }
-  walk(data.value.evento)
-}
-
-async function saveDirectorObservacion(observaciones: string): Promise<void> {
-  if (!selected.value?.calificacion || selected.value.puntaje_desde_hijos) return
-  savingDirectorObs.value = true
-  try {
-    const saved = await eventsService.saveDirectorObservacion(selected.value.id, observaciones)
-    patchNodeCalificacion(selected.value.id, {
-      observaciones_director: saved.observaciones_director,
-      observaciones_director_updated_at: saved.observaciones_director_updated_at,
-    })
-    toast.add({
-      severity: 'success',
-      summary: t('common.success'),
-      detail: t('events.directorObsSaved'),
-      life: 2500,
-    })
-  } catch (error) {
-    toast.add({
-      severity: 'error',
-      summary: t('common.error'),
-      detail: getApiErrorMessage(error),
-      life: 4000,
-    })
-  } finally {
-    savingDirectorObs.value = false
-  }
-}
-
-function selectEvidenceTipo(tipo: string): void {
-  evidenceForm.value.tipo = tipo
-  clearPendingFile()
-  if (tipo === 'link') {
-    // keep url
-  } else {
-    evidenceForm.value.url = ''
-  }
-}
-
-async function unlockEvidenceEdit(): Promise<void> {
-  if (!selected.value || directorLocked.value) return
-  unlockingEvidence.value = true
-  try {
-    await eventsService.unlockDirectorEvidenceEdit(selected.value.id)
-    toast.add({
-      severity: 'success',
-      summary: t('common.success'),
-      detail: t('events.evidenceEditUnlocked'),
-      life: 2500,
-    })
-    await load(true)
-  } catch (error) {
-    toast.add({
-      severity: 'error',
-      summary: t('common.error'),
-      detail: getApiErrorMessage(error),
-      life: 4000,
-    })
-  } finally {
-    unlockingEvidence.value = false
-  }
-}
-
-function startChangeEvidence(): void {
-  if (evidenceLocked.value) return
-  const latest = latestEvidence.value
-  evidenceForm.value = {
-    tipo: latest?.tipo || selected.value?.tipos_evidencia?.[0] || 'link',
-    titulo: latest?.titulo || '',
-    url: latest?.url || '',
-    descripcion: latest?.descripcion || '',
-  }
-  pendingFile.value = null
-  editingEvidence.value = true
-}
-
-const EVIDENCE_MAX_BYTES = 100 * 1024 * 1024
-
-function setPendingEvidenceFile(file: File | null): void {
-  revokeFileObjectUrl()
-  if (file && file.size > EVIDENCE_MAX_BYTES) {
-    pendingFile.value = null
-    toast.add({
-      severity: 'warn',
-      summary: t('common.error'),
-      detail: t('events.evidenceFileTooLarge'),
-      life: 4000,
-    })
     return
   }
-  pendingFile.value = file
-  if (file?.type.startsWith('image/')) {
-    fileObjectUrl.value = URL.createObjectURL(file)
-  }
-  if (file && !evidenceForm.value.titulo) {
-    evidenceForm.value.titulo = file.name.replace(/\.[^.]+$/, '')
-  }
+  selectNode(found)
 }
 
-function onEvidenceFiles(files: File[]): void {
-  setPendingEvidenceFile(files[0] ?? null)
-}
-
-function clearPendingFile(): void {
-  revokeFileObjectUrl()
-  pendingFile.value = null
-}
-
-async function addEvidence(): Promise<void> {
-  if (!selected.value || evidenceLocked.value) return
-
-  if (evidenceForm.value.tipo === 'link' && !evidenceForm.value.url.trim()) {
-    toast.add({
-      severity: 'warn',
-      summary: t('common.error'),
-      detail: t('events.evidenceUrlRequired'),
-      life: 3000,
-    })
-    return
-  }
-
-  if (needsFile.value && !pendingFile.value && !evidenceForm.value.url.trim()) {
-    toast.add({
-      severity: 'warn',
-      summary: t('common.error'),
-      detail: t('events.evidenceFileRequired'),
-      life: 3000,
-    })
-    return
-  }
-
-  if (pendingFile.value && pendingFile.value.size > EVIDENCE_MAX_BYTES) {
-    toast.add({
-      severity: 'warn',
-      summary: t('common.error'),
-      detail: t('events.evidenceFileTooLarge'),
-      life: 4000,
-    })
-    return
-  }
-
-  saving.value = true
-  try {
-    const rawUrl = evidenceForm.value.url.trim()
-    const normalizedUrl = rawUrl ? parseEvidenceUrl(rawUrl)?.href || rawUrl : null
-    await eventsService.createEvidencia(selected.value.id, {
-      tipo: evidenceForm.value.tipo,
-      titulo: evidenceForm.value.titulo || null,
-      url: normalizedUrl,
-      descripcion: evidenceForm.value.descripcion || null,
-      archivo: pendingFile.value,
-    })
-    pendingFile.value = null
-    editingEvidence.value = false
-    toast.add({
-      severity: 'success',
-      summary: t('common.success'),
-      detail: t('events.evidenceSaved'),
-      life: 2500,
-    })
-    await load(true)
-  } catch (error) {
-    toast.add({
-      severity: 'error',
-      summary: t('common.error'),
-      detail: getApiErrorMessage(error),
-      life: 4000,
-    })
-  } finally {
-    saving.value = false
-  }
-}
-
-async function removeEvidence(item: EventoEvidenciaItem): Promise<void> {
-  if (evidenceLocked.value) return
-  try {
-    await eventsService.removeEvidencia(item.id)
-    await load(true)
-  } catch (error) {
-    toast.add({
-      severity: 'error',
-      summary: t('common.error'),
-      detail: getApiErrorMessage(error),
-      life: 4000,
-    })
-  }
+function applyRosterSavedFor(nodeId: number, payload: { count: number }): void {
+  const node = findParticipationNode(nodeId)
+  if (!node) return
+  node.inscrito = payload.count > 0
 }
 
 onMounted(() => {
@@ -976,7 +407,17 @@ onMounted(() => {
 })
 
 watch(isMobile, (mobile) => {
-  if (!mobile) detailSheetVisible.value = false
+  if (!mobile) {
+    sheetCloseToken += 1
+    detailSheetVisible.value = false
+    sheetStack.value = []
+    sheetOpenIds.value = []
+  }
+})
+
+onBeforeUnmount(() => {
+  for (const id of sheetTimers) window.clearTimeout(id)
+  sheetTimers.clear()
 })
 </script>
 
@@ -1096,471 +537,40 @@ watch(isMobile, (mobile) => {
           <p v-else class="pj-muted empty">{{ t('events.wizard.subeventsEmpty') }}</p>
         </aside>
 
-        <div
-          v-if="isMobile && detailSheetVisible"
-          class="detail-sheet-backdrop"
-          @click="detailSheetVisible = false"
-        />
-
-        <main
-          class="panel panel--detail"
-          :class="{
-            'is-sheet': isMobile,
-            'is-sheet-open': isMobile && detailSheetVisible,
-          }"
-        >
-          <div v-if="isMobile" class="detail-sheet__handle" aria-hidden="true" />
-          <button
-            v-if="isMobile"
-            type="button"
-            class="detail-sheet__close"
-            :aria-label="t('common.close')"
-            @click="detailSheetVisible = false"
-          >
-            <i class="pi pi-times" />
-          </button>
-          <template v-if="selected">
-            <header class="detail-head">
-              <div class="detail-head__main">
-                <div
-                  class="detail-avatar"
-                  :style="selected.image_url ? undefined : iconBoxStyle(resolveEventIconColor(selected))"
-                >
-                  <img
-                    v-if="selected.image_url"
-                    :src="selected.image_url"
-                    :alt="selected.name"
-                  />
-                  <i v-else :class="nodeIcon(selected)" />
-                </div>
-                <div>
-                  <div class="detail-head__title-row">
-                    <h2>{{ selected.name }}</h2>
-                    <span
-                      v-if="nodeStatus(selected) !== 'neutral'"
-                      class="status-badge"
-                      :class="statusMeta(nodeStatus(selected)).css"
-                    >
-                      {{ statusMeta(nodeStatus(selected)).label }}
-                    </span>
-                  </div>
-                  <p v-if="selected.descripcion" class="pj-muted">{{ selected.descripcion }}</p>
-                </div>
-              </div>
-              <div class="detail-head__stats">
-                <div
-                  v-for="box in headerCountdowns"
-                  :key="box.kind"
-                  class="deadline-box"
-                  :class="{
-                    'deadline-box--expired': box.expired,
-                    'deadline-box--enroll': box.kind === 'enroll' && !box.expired,
-                  }"
-                >
-                <span class="deadline-box__label">{{ box.label }}</span>
-                <template v-if="box.expired">
-                  <strong class="deadline-box__expired-text">
-                    {{
-                      box.kind === 'enroll'
-                        ? t('events.enrollmentDeadlineClosed')
-                        : t('events.evidenceDeadlineClosed')
-                    }}
-                  </strong>
-                </template>
-                <div v-else class="deadline-box__digits">
-                  <span v-if="box.days > 0">
-                    <strong>{{ box.days }}</strong>
-                    <small>{{ t('events.evidenceDeadlineDays') }}</small>
-                  </span>
-                  <span>
-                    <strong>{{ pad2(box.hours) }}</strong>
-                    <small>{{ t('events.evidenceDeadlineHours') }}</small>
-                  </span>
-                  <span>
-                    <strong>{{ pad2(box.minutes) }}</strong>
-                    <small>{{ t('events.evidenceDeadlineMins') }}</small>
-                  </span>
-                  <span>
-                    <strong>{{ pad2(box.seconds) }}</strong>
-                    <small>{{ t('events.evidenceDeadlineSecs') }}</small>
-                  </span>
-                </div>
-              </div>
-              <div class="score-box">
-                <strong>
-                  {{
-                    selected.calificacion
-                      ? selected.calificacion.puntaje_obtenido
-                      : '—'
-                  }}
-                  /
-                  {{ selected.puntaje_maximo ?? '—' }}
-                </strong>
-                <span>{{ t('events.maxScoreLabel') }}</span>
-                <small
-                  v-if="selected.calificacion?.es_promedio"
-                  class="score-box__avg"
-                >
-                  {{
-                    t('events.judgeResultAverage', {
-                      count:
-                        selected.calificacion.jueces_count ||
-                        selected.calificacion.aportes?.length ||
-                        0,
-                    })
-                  }}
-                </small>
-              </div>
-              </div>
-            </header>
-
-            <div class="detail-sheet__body">
-            <EventJudgeActivityCard
-              v-if="selectedActivity"
-              :actividad="selectedActivity"
-              hide-media
-              hide-head
-              :default-tab="directorDefaultTab"
-              :show-calificacion="false"
-              :show-resultado="true"
-              :show-observaciones="true"
-              :show-participantes="showParticipantesTab"
-              observaciones-mode="director"
-              :resultado="selected.calificacion"
-              :tip-text="t('events.participateActivityTip')"
-              :subeventos="participationChildNodes"
+        <template v-if="isMobile">
+          <template v-for="(sheetNode, index) in sheetNodes" :key="sheetNode.id">
+            <div
+              class="detail-sheet-backdrop"
+              :class="{ 'is-open': sheetOpenIds.includes(sheetNode.id) }"
+              :style="{ zIndex: 1080 + index * 2 }"
+              @click="closeSheetLevel(index)"
+            />
+            <ParticipateDetailPanel
+              :node="sheetNode"
+              :modificacion-bloqueada="Boolean(data.modificacion_bloqueada)"
               :evidencia-by-id="participationEvidenciaById"
-              :has-club-selected="true"
-              :can-edit-director-obs="
-                Boolean(
-                  selected.calificacion &&
-                    !selected.puntaje_desde_hijos &&
-                    !selected.calificacion.es_agregado,
-                )
-              "
-              :saving-director-obs="savingDirectorObs"
+              sheet
+              :open="sheetOpenIds.includes(sheetNode.id)"
+              :level="index"
+              @close="closeSheetLevel(index)"
+              @changed="load(true)"
               @select-subevento="onSelectChildFromCard"
-              @save-director-obs="saveDirectorObservacion"
-            >
-              <template #participantes>
-                <EventActivityRosterTab
-                  :actividad-id="selected.id"
-                  :locked="directorLocked"
-                  @saved="applyRosterSaved"
-                />
-              </template>
-            </EventJudgeActivityCard>
-
-            <EventMaterialsViewer :files="selected.archivos" />
-
-            <section class="detail-section">
-              <h3>{{ t('events.clubEvidenceTitle') }}</h3>
-
-              <template v-if="!selected.requiere_evidencia">
-                <p class="pj-muted">{{ t('events.noEvidenceRequired') }}</p>
-              </template>
-
-              <template v-else>
-                <div v-if="latestEvidence && !editingEvidence" class="evidence-preview">
-                  <div class="evidence-preview__top">
-                    <div class="evidence-preview__meta">
-                      <span class="tipo-chip">{{ latestEvidence.tipo }}</span>
-                      <strong>{{ latestEvidence.titulo || t('events.evidenceTitle') }}</strong>
-                      <a
-                        v-if="latestEvidence.url"
-                        :href="latestEvidence.url"
-                        target="_blank"
-                        rel="noopener"
-                        class="evidence-link"
-                      >
-                        {{ latestEvidence.url }}
-                        <i class="pi pi-external-link" />
-                      </a>
-                      <p v-if="latestEvidence.descripcion" class="pj-muted">
-                        {{ latestEvidence.descripcion }}
-                      </p>
-                    </div>
-                    <div v-if="!evidenceLocked" class="evidence-preview__actions">
-                      <Button
-                        type="button"
-                        outlined
-                        icon="pi pi-pencil"
-                        :label="t('events.changeEvidence')"
-                        @click="startChangeEvidence"
-                      />
-                      <Button
-                        type="button"
-                        text
-                        severity="danger"
-                        icon="pi pi-trash"
-                        @click="removeEvidence(latestEvidence)"
-                      />
-                    </div>
-                    <div
-                      v-else-if="scoredLocked && !directorLocked"
-                      class="evidence-preview__actions"
-                    >
-                      <Button
-                        type="button"
-                        outlined
-                        size="small"
-                        icon="pi pi-unlock"
-                        :label="t('events.allowEvidenceEdit')"
-                        :loading="unlockingEvidence"
-                        @click="unlockEvidenceEdit"
-                      />
-                    </div>
-                  </div>
-                  <p
-                    v-if="scoredLocked && !directorLocked && !editingEvidence"
-                    class="pj-muted"
-                  >
-                    {{ t('events.evidenceScoredLocked') }}
-                  </p>
-
-                  <div v-if="savedPreview" class="media-preview">
-                    <p class="media-preview__label">{{ t('events.evidencePreview') }}</p>
-                    <div v-if="savedPreview.kind === 'youtube' || savedPreview.kind === 'vimeo'" class="media-preview__embed">
-                      <iframe
-                        :src="savedPreview.embedSrc"
-                        title="video"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowfullscreen
-                      />
-                    </div>
-                    <img
-                      v-else-if="savedPreview.kind === 'image'"
-                      :src="savedPreview.src"
-                      :alt="savedPreview.title || t('events.evidencePreview')"
-                      class="media-preview__image"
-                    />
-                    <video
-                      v-else-if="savedPreview.kind === 'video'"
-                      :src="savedPreview.src"
-                      class="media-preview__video"
-                      controls
-                      preload="metadata"
-                    />
-                    <audio
-                      v-else-if="savedPreview.kind === 'audio'"
-                      :src="savedPreview.src"
-                      class="media-preview__audio"
-                      controls
-                      preload="metadata"
-                    />
-                    <iframe
-                      v-else-if="savedPreview.kind === 'pdf'"
-                      :src="savedPreview.embedSrc || savedPreview.src"
-                      class="media-preview__pdf"
-                      title="pdf"
-                    />
-                    <div v-else class="media-preview__link">
-                      <div class="media-preview__link-icon">
-                        <i class="pi pi-link" />
-                      </div>
-                      <div class="media-preview__link-body">
-                        <strong>{{ savedPreview.title || savedPreview.host }}</strong>
-                        <p class="pj-muted truncate">{{ savedPreview.src }}</p>
-                        <a
-                          :href="savedPreview.src"
-                          target="_blank"
-                          rel="noopener"
-                          class="media-preview__open"
-                        >
-                          {{ t('events.judgeOpenEvidence') }}
-                          <i class="pi pi-external-link" />
-                        </a>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div v-else-if="evidenceLocked" class="evidence-unlock">
-                  <p class="pj-muted">
-                    {{
-                      deadlineLocked
-                        ? t('events.evidenceDeadlineLocked')
-                        : scoredLocked && !directorLocked
-                          ? t('events.evidenceScoredLocked')
-                          : t('events.evidenceLocked')
-                    }}
-                  </p>
-                  <Button
-                    v-if="scoredLocked && !directorLocked"
-                    type="button"
-                    outlined
-                    size="small"
-                    icon="pi pi-unlock"
-                    :label="t('events.allowEvidenceEdit')"
-                    :loading="unlockingEvidence"
-                    @click="unlockEvidenceEdit"
-                  />
-                </div>
-
-                <div v-else class="evidence-form">
-                  <div class="field">
-                    <label>{{ t('events.evidenceTipo') }}</label>
-                    <div v-if="tipoOptions.length" class="tipo-chips" role="group">
-                      <button
-                        v-for="opt in tipoOptions"
-                        :key="opt.value"
-                        type="button"
-                        class="tipo-option"
-                        :class="{ 'tipo-option--active': evidenceForm.tipo === opt.value }"
-                        @click="selectEvidenceTipo(opt.value)"
-                      >
-                        <i :class="opt.icon" />
-                        <span>{{ opt.label }}</span>
-                      </button>
-                    </div>
-                    <p v-else class="pj-muted hint">{{ t('events.evidenceTypesEmpty') }}</p>
-                  </div>
-
-                  <div class="field">
-                    <label>{{ t('events.evidenceTitulo') }}</label>
-                    <InputText v-model="evidenceForm.titulo" class="w-full" />
-                  </div>
-
-                  <div v-if="evidenceForm.tipo === 'link'" class="field">
-                    <label>{{ t('events.evidenceUrl') }} *</label>
-                    <InputText
-                      v-model="evidenceForm.url"
-                      class="w-full"
-                      :placeholder="t('events.evidenceUrlPlaceholder')"
-                    />
-                  </div>
-
-                  <div v-else class="field">
-                    <MediaGalleryUpload
-                      v-if="evidenceForm.tipo === 'imagen'"
-                      :items="evidenceGalleryItems"
-                      :max="1"
-                      :subtitle="t('media.evidenceGallerySubtitle')"
-                      @add="onEvidenceFiles"
-                      @remove="clearPendingFile"
-                    />
-                    <MediaDocumentsUpload
-                      v-else
-                      :files="evidenceDocumentItems"
-                      :accept="evidenceDocsAccept"
-                      :max-bytes="EVIDENCE_MAX_BYTES"
-                      :optimize-images="false"
-                      :subtitle="t('media.evidenceDocsSubtitle')"
-                      :hint="fileHint"
-                      @add="onEvidenceFiles"
-                      @remove="clearPendingFile"
-                    />
-                    <div class="field field--nested">
-                      <label>{{ t('events.evidenceUrlOptional') }}</label>
-                      <InputText
-                        v-model="evidenceForm.url"
-                        class="w-full"
-                        :placeholder="t('events.evidenceUrlOptionalPlaceholder')"
-                      />
-                    </div>
-                  </div>
-
-                  <div class="field">
-                    <label>{{ t('events.description') }}</label>
-                    <Textarea v-model="evidenceForm.descripcion" rows="2" class="w-full" auto-resize />
-                  </div>
-
-                  <div v-if="livePreview" class="media-preview media-preview--live">
-                    <p class="media-preview__label">{{ t('events.evidencePreview') }}</p>
-                    <div v-if="livePreview.kind === 'youtube' || livePreview.kind === 'vimeo'" class="media-preview__embed">
-                      <iframe
-                        :src="livePreview.embedSrc"
-                        title="video"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowfullscreen
-                      />
-                    </div>
-                    <img
-                      v-else-if="livePreview.kind === 'image'"
-                      :src="livePreview.src"
-                      :alt="livePreview.title || t('events.evidencePreview')"
-                      class="media-preview__image"
-                    />
-                    <video
-                      v-else-if="livePreview.kind === 'video'"
-                      :src="livePreview.src"
-                      class="media-preview__video"
-                      controls
-                      preload="metadata"
-                    />
-                    <audio
-                      v-else-if="livePreview.kind === 'audio'"
-                      :src="livePreview.src"
-                      class="media-preview__audio"
-                      controls
-                      preload="metadata"
-                    />
-                    <iframe
-                      v-else-if="livePreview.kind === 'pdf'"
-                      :src="livePreview.embedSrc || livePreview.src"
-                      class="media-preview__pdf"
-                      title="pdf"
-                    />
-                    <div v-else class="media-preview__link">
-                      <div class="media-preview__link-icon">
-                        <i class="pi pi-link" />
-                      </div>
-                      <div class="media-preview__link-body">
-                        <strong>{{ livePreview.title || livePreview.host }}</strong>
-                        <p class="pj-muted truncate">{{ livePreview.src }}</p>
-                        <span v-if="livePreview.host" class="media-preview__host">{{ livePreview.host }}</span>
-                        <a
-                          :href="livePreview.src"
-                          target="_blank"
-                          rel="noopener"
-                          class="media-preview__open"
-                        >
-                          {{ t('events.judgeOpenEvidence') }}
-                          <i class="pi pi-external-link" />
-                        </a>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="form-actions">
-                    <Button
-                      v-if="latestEvidence"
-                      type="button"
-                      text
-                      :label="t('common.cancel')"
-                      @click="pendingFile = null; editingEvidence = false"
-                    />
-                    <Button
-                      type="button"
-                      icon="pi pi-save"
-                      :label="t('events.saveEvidence')"
-                      :loading="saving"
-                      :disabled="!tipoOptions.length"
-                      @click="addEvidence"
-                    />
-                  </div>
-                </div>
-
-                <ul v-if="selected.evidencias.length > 1" class="evidence-history">
-                  <li v-for="ev in selected.evidencias.slice(1)" :key="ev.id">
-                    <span>{{ ev.titulo || ev.tipo }}</span>
-                    <Button
-                      v-if="!evidenceLocked"
-                      type="button"
-                      icon="pi pi-trash"
-                      text
-                      rounded
-                      severity="danger"
-                      size="small"
-                      @click="removeEvidence(ev)"
-                    />
-                  </li>
-                </ul>
-              </template>
-            </section>
-            </div>
+              @roster-saved="applyRosterSavedFor(sheetNode.id, $event)"
+            />
           </template>
-          <p v-else class="pj-muted empty">{{ t('events.selectSubevent') }}</p>
+        </template>
+
+        <ParticipateDetailPanel
+          v-else-if="selected"
+          :node="selected"
+          :modificacion-bloqueada="Boolean(data.modificacion_bloqueada)"
+          :evidencia-by-id="participationEvidenciaById"
+          @changed="load(true)"
+          @select-subevento="onSelectChildFromCard"
+          @roster-saved="applyRosterSaved"
+        />
+        <main v-else class="panel panel--detail">
+          <p class="pj-muted empty">{{ t('events.selectSubevent') }}</p>
         </main>
       </div>
     </template>
@@ -1985,6 +995,17 @@ html.dark .participate-page {
   border: 1px solid color-mix(in srgb, var(--pj-navy) 12%, transparent);
 }
 
+.score-box__icon,
+.deadline-box__label i {
+  display: none;
+}
+
+.detail-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
 .score-box strong {
   display: block;
   font-size: 0.92rem;
@@ -2057,6 +1078,13 @@ html.dark .participate-page {
 .deadline-box__expired-text {
   display: block;
   font-size: 0.78rem;
+}
+
+.deadline-box__date {
+  display: block;
+  margin-top: 0.12rem;
+  font-size: 0.68rem;
+  font-weight: 700;
 }
 
 .deadline-box--expired {
@@ -2482,6 +1510,12 @@ html.dark .participate-page {
     inset: 0;
     z-index: 1080;
     background: rgb(15 23 42 / 0.38);
+    opacity: 0;
+    transition: opacity 0.28s ease;
+  }
+
+  .detail-sheet-backdrop.is-open {
+    opacity: 1;
   }
 
   .panel--detail.is-sheet {
@@ -2512,9 +1546,191 @@ html.dark .participate-page {
 
   .panel--detail.is-sheet .detail-head {
     flex: 0 0 auto;
-    padding-right: 2.6rem;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding-right: 0;
+    padding-bottom: 0.75rem;
+    border-bottom: 0;
     background: var(--pj-bg-elevated);
     z-index: 3;
+  }
+
+  .panel--detail.is-sheet .detail-head__main {
+    align-items: center;
+    width: 100%;
+    padding-right: 2.5rem;
+  }
+
+  .panel--detail.is-sheet .detail-head h2 {
+    font-size: 1.02rem;
+    line-height: 1.2;
+    text-transform: uppercase;
+  }
+
+  .panel--detail.is-sheet .status-badge {
+    gap: 0.3rem;
+    padding: 0.22rem 0.6rem;
+    background: #fff4d6;
+    color: #b45309;
+  }
+
+  .panel--detail.is-sheet .status-badge i {
+    font-size: 0.72rem;
+  }
+
+  .panel--detail.is-sheet .detail-head__stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+    width: 100%;
+    gap: 0.55rem;
+  }
+
+  .panel--detail.is-sheet .deadline-box,
+  .panel--detail.is-sheet .score-box {
+    min-height: 4.4rem;
+    padding: 0.7rem 0.75rem;
+    border-radius: 14px;
+    justify-content: center;
+  }
+
+  .panel--detail.is-sheet .deadline-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  .panel--detail.is-sheet .score-box {
+    text-align: left;
+  }
+
+  .panel--detail.is-sheet .score-box {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 0.45rem;
+    align-content: center;
+  }
+
+  .panel--detail.is-sheet .score-box__icon {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+
+  .panel--detail.is-sheet .score-box strong,
+  .panel--detail.is-sheet .score-box > span {
+    grid-column: 2;
+  }
+
+  .panel--detail.is-sheet .deadline-box__label {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 0.78rem;
+  }
+
+  .panel--detail.is-sheet .score-box__icon,
+  .panel--detail.is-sheet .deadline-box__label i {
+    display: inline-flex;
+    font-size: 0.95rem;
+  }
+
+  .panel--detail.is-sheet .deadline-box--expired {
+    background: #fff1f2;
+    border-color: #fecdd3;
+    color: #e11d48;
+  }
+
+  .panel--detail.is-sheet .score-box {
+    background: #f8fafc;
+    border-color: #e2e8f0;
+  }
+
+  .panel--detail.is-sheet :deep(.judge-activity__tabs) {
+    justify-content: safe center;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 0.1rem;
+    margin: 0 0 0.75rem;
+    padding: 0.28rem;
+    border-radius: 14px;
+  }
+
+  .panel--detail.is-sheet :deep(.judge-activity__tabs > button) {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-width: max-content;
+    padding: 0.48rem 0.32rem;
+    font-size: 0.78rem;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .panel--detail.is-sheet :deep(.meta-list) {
+    gap: 0;
+  }
+
+  .panel--detail.is-sheet :deep(.meta-list li) {
+    padding: 0.55rem 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--pj-border) 70%, transparent);
+  }
+
+  .panel--detail.is-sheet .tipo-chips {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+
+  .panel--detail.is-sheet .tipo-option {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.35rem;
+    min-height: 4.4rem;
+    padding: 0.55rem 0.3rem;
+    border: 0;
+    border-radius: 16px;
+    font-size: 0.72rem;
+  }
+
+  .panel--detail.is-sheet .tipo-option[data-tipo='link'] {
+    background: #fde8f4;
+    color: #db2777;
+  }
+
+  .panel--detail.is-sheet .tipo-option[data-tipo='pdf'] {
+    background: #fee2e2;
+    color: #dc2626;
+  }
+
+  .panel--detail.is-sheet .tipo-option[data-tipo='imagen'] {
+    background: #dcfce7;
+    color: #16a34a;
+  }
+
+  .panel--detail.is-sheet .tipo-option[data-tipo='audio'],
+  .panel--detail.is-sheet .tipo-option[data-tipo='video'] {
+    background: #ede9fe;
+    color: #7c3aed;
+  }
+
+  .panel--detail.is-sheet .form-actions {
+    display: block;
+  }
+
+  .panel--detail.is-sheet .form-actions :deep(.p-button) {
+    width: 100%;
+  }
+
+  .panel--detail.is-sheet .detail-sheet__close {
+    top: 0.85rem;
+    width: 2.1rem;
+    height: 2.1rem;
+    border-radius: 999px;
+    background: #f1f5f9;
+    box-shadow: none;
+    color: #334155;
   }
 
   .panel--detail.is-sheet .detail-sheet__body {

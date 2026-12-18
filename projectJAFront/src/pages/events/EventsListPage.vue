@@ -1880,6 +1880,17 @@ html.dark .event-card-wrap--campamento {
   backdrop-filter: blur(8px);
 }
 
+.events-footer p {
+  min-width: 0;
+  margin: 0;
+}
+
+@media (max-width: 899px) {
+  .events-footer {
+    padding-right: 9.75rem;
+  }
+}
+
 @media (max-width: 860px) {
   .event-card {
     grid-template-columns: 5.5rem 1fr auto;

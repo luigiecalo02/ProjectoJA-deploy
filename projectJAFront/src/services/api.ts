@@ -81,14 +81,15 @@ export function getApiErrorMessage(error: unknown, fallback = 'Error inesperado'
         if (Array.isArray(item)) return item.map((value) => String(value))
         if (typeof item === 'string') return [item]
         return []
-      }).filter(Boolean)
+      }).filter(Boolean).map((value) => humanizeApiMessage(value) ?? value)
       if (messages.length) {
         return messages.join(' ')
       }
     }
 
     if (data?.message) {
-      return data.message
+      return humanizeApiMessage(data.message)
+        ?? (error.response.status >= 500 ? 'Error del servidor. Intenta de nuevo.' : data.message)
     }
 
     if (error.response.status >= 500) {
@@ -99,10 +100,25 @@ export function getApiErrorMessage(error: unknown, fallback = 'Error inesperado'
   }
 
   if (error instanceof Error && error.message.trim()) {
-    return error.message
+    return humanizeApiMessage(error.message) ?? fallback
   }
 
   return fallback
+}
+
+function humanizeApiMessage(message: string): string | null {
+  const duplicate = message.match(/Duplicate entry '([^']+)'/i)
+  if (duplicate || /personas_identificacion_unique/i.test(message)) {
+    const identificacion = duplicate?.[1]
+    return identificacion
+      ? `Ya existe una persona con el documento ${identificacion}. Si es de este club, descárgalo en la plantilla; si pertenece a otra organización, no se puede crear aquí.`
+      : 'Ya existe una persona con ese número de identificación. No se puede crear de nuevo.'
+  }
+  if (/SQLSTATE|Integrity constraint|SQL:/i.test(message)) {
+    return null
+  }
+
+  return message
 }
 
 export function resolveFileUrl(url: string | null | undefined): string | null {

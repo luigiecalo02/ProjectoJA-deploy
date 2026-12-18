@@ -10,6 +10,7 @@ use App\Modules\Events\Models\EventoInscripcionMovimiento;
 use App\Modules\Events\Models\ProductoServicio;
 use App\Modules\Events\Models\TipoSeguro;
 use App\Modules\Events\Services\EventCompanionService;
+use App\Modules\Clubs\Excel\ClubOfficialRosterService;
 use App\Modules\Events\Services\EventInscripcionService;
 use App\Modules\Events\Services\ProductoServicioService;
 use App\Modules\Events\Services\SeguroService;
@@ -28,6 +29,7 @@ final class EventEconomiaController
         private readonly EventCompanionService $companionService,
         private readonly SeguroService $seguroService,
         private readonly ProductoServicioService $productoService,
+        private readonly ClubOfficialRosterService $officialRoster,
     ) {}
 
     public function companionPersonas(Request $request, Event $event): JsonResponse
@@ -181,6 +183,24 @@ final class EventEconomiaController
     public function rosterCobertura(Request $request, Event $event): JsonResponse
     {
         return ApiResponse::success($this->inscripcionService->coberturaRoster($request->user(), $event));
+    }
+
+    public function downloadOfficialRoster(Request $request, Event $event): Response
+    {
+        return $this->officialRoster->download($request->user(), $event);
+    }
+
+    public function importOfficialRoster(Request $request, Event $event): JsonResponse
+    {
+        $request->validate([
+            'archivo' => ['required', 'file', 'max:5120', 'mimes:xlsx,xls'],
+        ]);
+        $file = $request->file('archivo');
+        abort_unless($file instanceof UploadedFile, Response::HTTP_UNPROCESSABLE_ENTITY);
+
+        $result = $this->officialRoster->import($request->user(), $event, $file);
+
+        return ApiResponse::success($result, 'Listado importado');
     }
 
     public function enroll(Request $request, Event $event): JsonResponse

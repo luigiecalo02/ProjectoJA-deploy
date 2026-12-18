@@ -544,6 +544,11 @@ onBeforeUnmount(() => {
   padding: 0.55rem 0.55rem;
 }
 
+.campamento-card__tile > span:last-child {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .campamento-card__tile small {
   display: block;
   font-size: 0.68rem;
@@ -557,6 +562,7 @@ onBeforeUnmount(() => {
   font-size: 0.92rem;
   font-weight: 800;
   line-height: 1.15;
+  white-space: nowrap;
 }
 
 .campamento-card__tile--price strong {
@@ -631,6 +637,7 @@ onBeforeUnmount(() => {
 
 .campamento-card__btn {
   appearance: none;
+  min-width: 0;
   min-height: 2.85rem;
   border-radius: 999px;
   display: inline-flex;
@@ -641,7 +648,72 @@ onBeforeUnmount(() => {
   font: inherit;
   font-size: 0.95rem;
   font-weight: 800;
+  line-height: 1.15;
+  text-align: center;
+  white-space: normal;
   cursor: pointer;
+}
+
+@media (max-width: 480px) {
+  .campamento-card__body {
+    padding-right: 0.75rem;
+    padding-left: 0.75rem;
+  }
+
+  .campamento-card__stats {
+    gap: 0.35rem;
+  }
+
+  .campamento-card__tile {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.3rem;
+    padding: 0.45rem 0.4rem;
+  }
+
+  .campamento-card__tile > span:last-child {
+    width: 100%;
+  }
+
+  .campamento-card__tile small {
+    font-size: 0.64rem;
+  }
+
+  .campamento-card__tile--price strong {
+    font-size: clamp(0.82rem, 4.2vw, 1.05rem);
+  }
+
+  .campamento-card__tile--plain strong {
+    font-size: 1rem;
+  }
+
+  .campamento-card__ico {
+    width: 1.65rem;
+    height: 1.65rem;
+  }
+
+  .campamento-card__clock {
+    gap: 0.25rem;
+  }
+
+  .campamento-card__clock b {
+    font-size: 0.95rem;
+  }
+
+  .campamento-card__clock small {
+    font-size: 0.65rem;
+  }
+
+  .campamento-card__btn {
+    font-size: 0.78rem;
+    padding: 0.4rem 0.4rem;
+  }
+
+  .campamento-card__tipo {
+    max-width: calc(100vw - 8.2rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 .campamento-card__btn--outline {

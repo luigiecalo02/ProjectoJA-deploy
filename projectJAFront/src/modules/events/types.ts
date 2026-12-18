@@ -1040,6 +1040,34 @@ export interface RosterCoberturaMiembro {
   }
 }
 
+export interface OfficialRosterImportConflict {
+  row: number
+  identificacion: string
+  nombre: string
+  organizaciones: string[]
+  message: string
+}
+
+export interface OfficialRosterImportMember {
+  id: number
+  nombre: string
+  identificacion?: string | null
+  fecha_nacimiento?: string | null
+  cargo_directiva?: 'director' | 'subdirector' | 'secretario' | 'tesorero' | null
+  descuento_codigo?: string | null
+  inscripcion: boolean
+  seguro: boolean
+}
+
+export interface OfficialRosterImportResult {
+  created: number
+  updated: number
+  unchanged: number
+  errors: Array<{ row: number; message: string }>
+  conflicts: OfficialRosterImportConflict[]
+  miembros: OfficialRosterImportMember[]
+}
+
 export interface RosterCobertura {
   evento: {
     id: number

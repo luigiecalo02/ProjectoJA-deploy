@@ -26,6 +26,9 @@ class Persona extends Model
         'apellido2',
         'fecha_nacimiento',
         'sexo',
+        'discapacidad',
+        'tipo_sangre',
+        'rh',
         'telefono',
         'correo',
         'direccion_actual',
@@ -36,6 +39,7 @@ class Persona extends Model
     {
         return [
             'fecha_nacimiento' => 'date',
+            'discapacidad' => 'boolean',
         ];
     }
 

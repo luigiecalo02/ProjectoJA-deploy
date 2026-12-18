@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import Drawer from 'primevue/drawer'
 import Menu from 'primevue/menu'
+import Popover from 'primevue/popover'
 import type { MenuItem } from 'primevue/menuitem'
 import { getPageChrome } from '@/composables/usePageChrome'
 import { resolveFileUrl } from '@/services/api'
@@ -33,6 +34,7 @@ const loggingOut = ref(false)
 const stoppingImpersonation = ref(false)
 const chrome = getPageChrome()
 const chromeMenu = ref<InstanceType<typeof Menu> | null>(null)
+const userMenu = ref<InstanceType<typeof Popover> | null>(null)
 const isMobileChrome = ref(false)
 let mobileMedia: MediaQueryList | null = null
 
@@ -124,6 +126,29 @@ function goChromeBack(): void {
 
 function toggleChromeMenu(event: Event): void {
   chromeMenu.value?.toggle(event)
+}
+
+function toggleUserMenu(event: Event): void {
+  userMenu.value?.toggle(event)
+}
+
+function closeUserMenu(): void {
+  userMenu.value?.hide()
+}
+
+function goProfile(): void {
+  closeUserMenu()
+  void router.push({ name: 'profile' })
+}
+
+function toggleTheme(): void {
+  theme.toggle()
+}
+
+function logoutFromMenu(): void {
+  if (!canLogout.value) return
+  closeUserMenu()
+  void logout()
 }
 
 function inProjectMenu(...candidates: string[]): boolean {
@@ -262,7 +287,8 @@ function navigate(to: { name: string }): void {
   void router.push(to)
 }
 
-function openContextSwitch(): void {
+function switchContextFromMenu(): void {
+  closeUserMenu()
   drawerOpen.value = false
   void changeContext()
 }
@@ -290,6 +316,13 @@ watch(
   ],
   () => {
     void loadProjectMenu()
+  },
+)
+
+watch(
+  () => route.fullPath,
+  () => {
+    userMenu.value?.hide()
   },
 )
 
@@ -330,13 +363,7 @@ onBeforeUnmount(() => {
       />
     </div>
     <aside class="app-sidebar desktop-only">
-      <button
-        type="button"
-        class="app-sidebar__brand"
-        :class="{ 'app-sidebar__brand--action': canSwitchContext }"
-        :title="canSwitchContext ? t('auth.switchContext') : undefined"
-        @click="canSwitchContext ? changeContext() : undefined"
-      >
+      <div class="app-sidebar__brand">
         <img
           class="brand-mark"
           :src="sidebarImage"
@@ -346,10 +373,8 @@ onBeforeUnmount(() => {
         <div>
           <strong class="pj-display">{{ sidebarTitle }}</strong>
           <small>{{ sidebarSubtitle }}</small>
-          <span v-if="canSwitchContext" class="app-sidebar__switch">{{ t('auth.switchContext') }}</span>
         </div>
-        <i v-if="canSwitchContext" class="pi pi-chevron-down app-sidebar__caret" />
-      </button>
+      </div>
 
       <nav class="app-sidebar__nav">
         <button
@@ -408,16 +433,12 @@ onBeforeUnmount(() => {
             />
             <Menu v-if="overflowActions.length" ref="chromeMenu" :model="chromeMenuItems" popup />
 
-            <Button
-              class="app-topbar__action"
-              text
-              rounded
-              :icon="theme.isDark ? 'pi pi-sun' : 'pi pi-moon'"
-              :aria-label="theme.isDark ? t('nav.themeLight') : t('nav.themeDark')"
-              @click="theme.toggle()"
-            />
-
-            <div class="user-chip">
+            <button
+              type="button"
+              class="user-chip"
+              :aria-label="t('nav.accountMenu')"
+              @click="toggleUserMenu"
+            >
               <img
                 v-if="sessionAvatar"
                 class="user-chip__photo"
@@ -432,19 +453,39 @@ onBeforeUnmount(() => {
                 <span class="user-chip__name">{{ auth.user?.name }}</span>
                 <small v-if="currentRole" class="user-chip__role">{{ currentRole }}</small>
               </div>
-            </div>
-
-            <Button
-              class="app-topbar__action"
-              text
-              rounded
-              icon="pi pi-sign-out"
-              :loading="loggingOut"
-              :disabled="!canLogout"
-              :aria-label="canLogout ? t('nav.logout') : t('fieldMode.logoutBlocked')"
-              v-tooltip.bottom="canLogout ? t('nav.logout') : t('fieldMode.logoutBlocked')"
-              @click="logout"
-            />
+              <i class="pi pi-chevron-down user-chip__caret" aria-hidden="true" />
+            </button>
+            <Popover ref="userMenu" class="user-menu" appendTo="body" :base-z-index="2500">
+              <div class="user-menu__list">
+                <button type="button" class="user-menu__item" @click="goProfile">
+                  <i class="pi pi-user" aria-hidden="true" />
+                  <span>{{ t('nav.profile') }}</span>
+                </button>
+                <button
+                  v-if="canSwitchContext"
+                  type="button"
+                  class="user-menu__item"
+                  @click="switchContextFromMenu"
+                >
+                  <i class="pi pi-sitemap" aria-hidden="true" />
+                  <span>{{ t('auth.switchContext') }}</span>
+                </button>
+                <button type="button" class="user-menu__item" @click="toggleTheme">
+                  <i :class="theme.isDark ? 'pi pi-sun' : 'pi pi-moon'" aria-hidden="true" />
+                  <span>{{ theme.isDark ? t('nav.themeLight') : t('nav.themeDark') }}</span>
+                </button>
+                <div class="user-menu__separator" role="separator" />
+                <button
+                  type="button"
+                  class="user-menu__item user-menu__item--danger"
+                  :disabled="!canLogout || loggingOut"
+                  @click="logoutFromMenu"
+                >
+                  <i class="pi pi-sign-out" aria-hidden="true" />
+                  <span>{{ t('nav.logout') }}</span>
+                </button>
+              </div>
+            </Popover>
           </div>
         </header>
 
@@ -522,20 +563,13 @@ onBeforeUnmount(() => {
 
     <Drawer v-model:visible="drawerOpen" position="left" class="mobile-drawer">
       <template #header>
-        <button
-          type="button"
-          class="app-sidebar__brand"
-          :class="{ 'app-sidebar__brand--action': canSwitchContext }"
-          :title="canSwitchContext ? t('auth.switchContext') : undefined"
-          @click="canSwitchContext ? openContextSwitch() : undefined"
-        >
+        <div class="app-sidebar__brand">
           <img class="brand-mark" :src="sidebarImage" :alt="sidebarTitle" @error="brandFailed = true" />
           <div>
             <strong class="pj-display">{{ sidebarTitle }}</strong>
-            <span v-if="canSwitchContext" class="app-sidebar__switch">{{ t('auth.switchContext') }}</span>
+            <small>{{ sidebarSubtitle }}</small>
           </div>
-          <i v-if="canSwitchContext" class="pi pi-chevron-down app-sidebar__caret" />
-        </button>
+        </div>
       </template>
       <nav class="app-sidebar__nav">
         <button
@@ -599,6 +633,87 @@ html.dark .p-drawer.mobile-drawer .p-drawer-footer {
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+.p-popover.user-menu {
+  min-width: 17.5rem;
+  z-index: 2500 !important;
+}
+
+html.dark .p-popover.user-menu {
+  background: var(--pj-bg-elevated);
+  border-color: var(--pj-border);
+}
+
+.user-menu__separator {
+  height: 1px;
+  margin: 0.25rem 0.35rem;
+  background: color-mix(in srgb, #071e48 12%, transparent);
+}
+
+html.dark .user-menu__separator {
+  background: color-mix(in srgb, #fff 16%, transparent);
+}
+
+.user-menu__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 16.5rem;
+}
+
+.user-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #071e48;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.user-menu__item i {
+  font-size: 0.95rem;
+  width: 1.1rem;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.user-menu__item span {
+  white-space: nowrap;
+}
+
+.user-menu__item:hover {
+  background: color-mix(in srgb, var(--pj-navy) 8%, transparent);
+}
+
+.user-menu__item--danger {
+  color: #8a1c1c;
+}
+
+.user-menu__item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+html.dark .user-menu__item {
+  color: var(--pj-text);
+}
+
+html.dark .user-menu__item:hover {
+  background: color-mix(in srgb, #fff 10%, transparent);
+}
+
+html.dark .user-menu__item--danger {
+  color: #f5a5a5;
 }
 </style>
 
@@ -697,31 +812,6 @@ html.dark .p-drawer.mobile-drawer .p-drawer-footer {
   font-size: 0.68rem;
   line-height: 1.25;
   white-space: normal;
-}
-
-.app-sidebar__switch {
-  display: block;
-  margin-top: 0.2rem;
-  color: var(--pj-navy);
-  font-size: 0.68rem;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-.app-sidebar__caret {
-  margin-top: 0.35rem;
-  font-size: 0.7rem;
-  color: var(--pj-text-muted);
-  flex-shrink: 0;
-}
-
-.app-sidebar__brand--action {
-  cursor: pointer;
-  border-radius: 10px;
-}
-
-.app-sidebar__brand--action:hover {
-  background: color-mix(in srgb, var(--pj-navy) 6%, transparent);
 }
 
 .app-sidebar__nav {
@@ -946,6 +1036,10 @@ html.dark .p-drawer.mobile-drawer .p-drawer-footer {
   color: #fff !important;
 }
 
+.app-shell--dark .user-chip:hover {
+  background: color-mix(in srgb, #fff 12%, transparent);
+}
+
 .app-shell--dark .app-topbar__action:disabled,
 .app-shell--dark .app-topbar__action.p-disabled {
   color: color-mix(in srgb, #f4f8ff 55%, transparent) !important;
@@ -963,9 +1057,25 @@ html.dark .p-drawer.mobile-drawer .p-drawer-footer {
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
-  padding: 0.2rem 0.65rem 0.2rem 0.2rem;
+  margin: 0;
+  padding: 0.2rem 0.55rem 0.2rem 0.2rem;
+  border: none;
   border-radius: 999px;
   background: var(--pj-bg-muted);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.user-chip:hover {
+  background: color-mix(in srgb, var(--pj-navy) 10%, var(--pj-bg-muted));
+}
+
+.user-chip__caret {
+  font-size: 0.7rem;
+  color: var(--pj-text-muted);
+  flex-shrink: 0;
 }
 
 .user-chip__photo,
@@ -1129,12 +1239,24 @@ html.dark .p-drawer.mobile-drawer .p-drawer-footer {
   }
 
   .page-chrome-fab :deep(.p-button) {
+    max-width: calc(100vw - 2rem);
     box-shadow: 0 8px 20px rgba(11, 47, 107, 0.28);
+  }
+
+  .page-chrome-fab :deep(.p-button-label) {
+    min-width: 0;
+    line-height: 1.15;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .user-chip {
     padding-right: 0.2rem;
     background: transparent;
+  }
+
+  .user-chip__caret {
+    display: none;
   }
 
   .user-chip__meta {

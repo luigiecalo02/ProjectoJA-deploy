@@ -38,8 +38,10 @@ const toast = useToast()
 const auth = useAuthStore()
 const { can } = usePermission()
 
-const isEdit = computed(() => route.name === 'users.edit')
-const userId = computed(() => Number(route.params.id))
+const isProfile = computed(() => route.name === 'profile')
+const isEdit = computed(() => route.name === 'users.edit' || isProfile.value)
+const userId = computed(() => (isProfile.value ? Number(auth.user?.id) : Number(route.params.id)))
+const accountHome = computed(() => (isProfile.value ? { name: 'dashboard' as const } : { name: 'users' as const }))
 
 const loading = ref(false)
 const saving = ref(false)
@@ -171,12 +173,15 @@ const canLoginAs = computed(() => {
   return auth.canImpersonate || can('users.view') || can('users.update')
 })
 
-const pageTitle = computed(() => (isEdit.value ? t('users.edit') : t('users.new')))
+const pageTitle = computed(() => {
+  if (isProfile.value) return t('nav.profile')
+  return isEdit.value ? t('users.edit') : t('users.new')
+})
 
 usePageChrome(() => ({
   title: pageTitle.value,
-  subtitle: t('users.subtitle'),
-  backTo: { name: 'users' },
+  subtitle: isProfile.value ? t('users.profileSubtitle') : t('users.subtitle'),
+  backTo: accountHome.value,
   actions: [
     {
       key: 'save',
@@ -294,12 +299,14 @@ function validate(): string | null {
       return t('users.personaRequired')
     }
   }
-  for (const row of form.organizaciones) {
-    if (!row.organizacion_id && row.rol_ids.length === 0) {
-      continue
-    }
-    if (!row.organizacion_id || row.rol_ids.length === 0) {
-      return t('users.organizacionRequired')
+  if (!isProfile.value) {
+    for (const row of form.organizaciones) {
+      if (!row.organizacion_id && row.rol_ids.length === 0) {
+        continue
+      }
+      if (!row.organizacion_id || row.rol_ids.length === 0) {
+        return t('users.organizacionRequired')
+      }
     }
   }
   const orgIds = form.organizaciones
@@ -479,49 +486,69 @@ async function submit(): Promise<void> {
 
   saving.value = true
   try {
-    const payload = {
-      name: form.name.trim(),
-      email: form.email.trim().toLowerCase(),
-      is_active: form.is_active,
-      email_verified: form.email_verified,
-      club_ids: hasPastorRole.value ? [...form.club_ids] : [],
-      ...(form.avatar_url ? { avatar_url: form.avatar_url } : {}),
-      ...(shouldValidatePassword.value && form.password
-        ? {
-            password: form.password,
-            password_confirmation: form.password_confirmation,
-          }
-        : {}),
-      ...(needsPersonaLink.value
-        ? personaMode.value === 'existing'
-          ? { persona_id: form.persona_id }
-          : {
-              persona: {
-                tipo_identificacion: form.persona.tipo_identificacion,
-                identificacion: form.persona.identificacion.trim(),
-                nombre1: form.persona.nombre1.trim(),
-                nombre2: form.persona.nombre2.trim() || null,
-                apellido1: form.persona.apellido1.trim(),
-                apellido2: form.persona.apellido2.trim() || null,
-                telefono: form.persona.telefono.trim() || null,
-                correo: form.email.trim().toLowerCase(),
-              },
-            }
-        : {}),
-      ...(form.organizaciones.some((row) => row.organizacion_id)
-        ? {
-            organizaciones: form.organizaciones
-              .filter((row) => row.organizacion_id)
-              .map((row) => ({
-                organizacion_id: row.organizacion_id as number,
-                rol_ids: [...row.rol_ids],
-              })),
-          }
-        : {}),
-    }
+    const payload = isProfile.value
+      ? {
+          name: form.name.trim(),
+          email: form.email.trim().toLowerCase(),
+          ...(form.avatar_url ? { avatar_url: form.avatar_url } : {}),
+          ...(shouldValidatePassword.value && form.password
+            ? {
+                password: form.password,
+                password_confirmation: form.password_confirmation,
+              }
+            : {}),
+        }
+      : {
+          name: form.name.trim(),
+          email: form.email.trim().toLowerCase(),
+          is_active: form.is_active,
+          email_verified: form.email_verified,
+          club_ids: hasPastorRole.value ? [...form.club_ids] : [],
+          ...(form.avatar_url ? { avatar_url: form.avatar_url } : {}),
+          ...(shouldValidatePassword.value && form.password
+            ? {
+                password: form.password,
+                password_confirmation: form.password_confirmation,
+              }
+            : {}),
+          ...(needsPersonaLink.value
+            ? personaMode.value === 'existing'
+              ? { persona_id: form.persona_id }
+              : {
+                  persona: {
+                    tipo_identificacion: form.persona.tipo_identificacion,
+                    identificacion: form.persona.identificacion.trim(),
+                    nombre1: form.persona.nombre1.trim(),
+                    nombre2: form.persona.nombre2.trim() || null,
+                    apellido1: form.persona.apellido1.trim(),
+                    apellido2: form.persona.apellido2.trim() || null,
+                    telefono: form.persona.telefono.trim() || null,
+                    correo: form.email.trim().toLowerCase(),
+                  },
+                }
+            : {}),
+          ...(form.organizaciones.some((row) => row.organizacion_id)
+            ? {
+                organizaciones: form.organizaciones
+                  .filter((row) => row.organizacion_id)
+                  .map((row) => ({
+                    organizacion_id: row.organizacion_id as number,
+                    rol_ids: [...row.rol_ids],
+                  })),
+              }
+            : {}),
+        }
 
     if (isEdit.value) {
-      await usersService.update(userId.value, payload)
+      const updated = await usersService.update(userId.value, payload)
+      if (isProfile.value && auth.user) {
+        auth.persistUser({
+          ...auth.user,
+          name: updated.name,
+          email: updated.email,
+          avatar_url: updated.avatar_url ?? auth.user.avatar_url,
+        })
+      }
       toast.add({
         severity: 'success',
         summary: t('common.success'),
@@ -550,7 +577,9 @@ async function submit(): Promise<void> {
 
 onMounted(async () => {
   try {
-    await Promise.all([loadRoles(), loadClubs(), loadPersonasSinUsuario(), loadOrganizaciones()])
+    if (!isProfile.value) {
+      await Promise.all([loadRoles(), loadClubs(), loadPersonasSinUsuario(), loadOrganizaciones()])
+    }
     await loadUser()
   } catch (error) {
     showError(getApiErrorMessage(error))
@@ -563,9 +592,9 @@ onMounted(async () => {
     <header class="pj-page__header">
       <div>
         <h1 class="pj-page__title">{{ pageTitle }}</h1>
-        <p class="pj-page__subtitle">{{ t('users.subtitle') }}</p>
+        <p class="pj-page__subtitle">{{ isProfile ? t('users.profileSubtitle') : t('users.subtitle') }}</p>
       </div>
-      <Button :label="t('common.back')" text @click="router.push({ name: 'users' })" />
+      <Button :label="t('common.back')" text @click="router.push(accountHome)" />
     </header>
 
     <form class="pj-panel user-form" @submit.prevent="submit">
@@ -636,7 +665,7 @@ onMounted(async () => {
               </small>
             </div>
 
-            <div class="pj-field">
+            <div v-if="!isProfile" class="pj-field">
               <label>{{ t('users.status') }}</label>
               <div class="status-row">
                 <ToggleSwitch v-model="form.is_active" />
@@ -644,7 +673,7 @@ onMounted(async () => {
               </div>
             </div>
 
-            <div class="pj-field">
+            <div v-if="!isProfile" class="pj-field">
               <label>{{ t('users.emailVerified') }}</label>
               <div class="status-row">
                 <ToggleSwitch v-model="form.email_verified" />
@@ -681,7 +710,7 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div class="user-form-layout__persona persona-block">
+        <div v-if="!isProfile" class="user-form-layout__persona persona-block">
           <h3 class="persona-block__title">{{ t('users.personaSection') }}</h3>
           <p class="pj-muted persona-block__hint">{{ t('users.personaHint') }}</p>
 
@@ -758,7 +787,7 @@ onMounted(async () => {
           </template>
         </div>
 
-        <div class="user-form-layout__orgs persona-block">
+        <div v-if="!isProfile" class="user-form-layout__orgs persona-block">
           <div class="org-block__header">
             <div>
               <h3 class="persona-block__title">{{ t('users.organizacionSection') }}</h3>
@@ -883,7 +912,7 @@ onMounted(async () => {
             :disabled="saving || uploading || impersonating"
             @click="impersonateDialogVisible = true"
           />
-          <Button type="button" :label="t('common.cancel')" text @click="router.push({ name: 'users' })" />
+          <Button type="button" :label="t('common.cancel')" text @click="router.push(accountHome)" />
           <Button type="submit" :label="t('common.save')" :loading="saving || uploading" />
         </div>
       </div>
