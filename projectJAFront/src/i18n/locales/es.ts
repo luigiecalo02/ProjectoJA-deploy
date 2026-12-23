@@ -2,7 +2,7 @@ export default {
   app: {
     name: 'ProjectJA',
     tagline: 'Clubes JA · Conquistadores · Aventureros',
-    copyright: 'Creado por el Ing. Sistemas Luigie Castro Lora · LgSoft',
+    copyright: 'Creado por LgSoft',
   },
   common: {
     save: 'Guardar',
@@ -335,8 +335,9 @@ export default {
     publicFormEnabled: 'Activar formulario público de registro de club',
     publicFormDisabledHint: 'El formulario está desactivado. Quien abra el enlace verá que esta función no está disponible.',
     publicFormAccessCode: 'Código del enlace',
-    publicFormLinkHint: 'El formulario ya no aparece en el inicio de sesión. Comparte este enlace para que entren al registro. Usa letras, números y guiones (mínimo 6).',
+    publicFormLinkHint: 'Guarda el formulario y comparte este enlace. Usa letras, números y guiones (mínimo 6). El código es único para toda la plataforma.',
     publicFormLinkCopy: 'Copiar enlace',
+    publicFormLinkOpen: 'Abrir enlace',
     publicFormLinkCopied: 'Enlace copiado.',
     publicFormLinkCopyError: 'No se pudo copiar el enlace.',
     allowRequestAsociacion: 'Permitir solicitar asociación',

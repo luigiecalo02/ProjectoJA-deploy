@@ -3,13 +3,13 @@ import type { ApiEnvelope } from '@/types/api'
 import type { PublicFormSettings } from '@/services/clubInscripcionService'
 
 export const publicFormSettingsService = {
-  async get(): Promise<PublicFormOptions> {
-    const { data } = await api.get<ApiEnvelope<PublicFormOptions>>('/api/v1/settings/public-form')
+  async get(): Promise<PublicFormSettings> {
+    const { data } = await api.get<ApiEnvelope<PublicFormSettings>>('/api/v1/settings/public-form')
     return data.data
   },
 
-  async update(payload: PublicFormOptions): Promise<PublicFormOptions> {
-    const { data } = await api.put<ApiEnvelope<PublicFormOptions>>('/api/v1/settings/public-form', payload)
+  async update(payload: PublicFormSettings): Promise<PublicFormSettings> {
+    const { data } = await api.put<ApiEnvelope<PublicFormSettings>>('/api/v1/settings/public-form', payload)
     return data.data
   },
 }

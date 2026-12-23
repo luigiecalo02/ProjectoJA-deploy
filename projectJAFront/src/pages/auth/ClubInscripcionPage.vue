@@ -297,8 +297,19 @@ async function loadClubes(iglesiaId: number): Promise<void> {
   clubes.value = await clubInscripcionService.catalogClubes(iglesiaId)
 }
 
+function routeAccessCode(): string {
+  const raw = route.params.acceso
+  const value = Array.isArray(raw) ? raw[0] : raw
+  if (typeof value !== 'string') return ''
+  try {
+    return decodeURIComponent(value).trim()
+  } catch {
+    return value.trim()
+  }
+}
+
 onMounted(async () => {
-  const acceso = typeof route.params.acceso === 'string' ? route.params.acceso.trim() : ''
+  const acceso = routeAccessCode()
   if (!acceso) {
     linkInvalid.value = true
     optionsReady.value = true

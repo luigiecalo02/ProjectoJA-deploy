@@ -124,6 +124,11 @@ async function copyPublicFormLink(): Promise<void> {
   }
 }
 
+function openPublicFormLink(): void {
+  if (!publicFormLink.value) return
+  window.open(publicFormLink.value, '_blank', 'noopener')
+}
+
 async function savePublicForm(): Promise<void> {
   savingForm.value = true
   try {
@@ -244,6 +249,7 @@ async function sendTest(): Promise<void> {
             <div v-if="publicFormLink" class="link-row">
               <InputText :model-value="publicFormLink" fluid readonly />
               <Button type="button" outlined icon="pi pi-copy" :label="t('settings.publicFormLinkCopy')" @click="copyPublicFormLink" />
+              <Button type="button" outlined icon="pi pi-external-link" :label="t('settings.publicFormLinkOpen')" @click="openPublicFormLink" />
             </div>
             <label class="check">
               <Checkbox v-model="publicForm.allow_request_asociacion" binary :disabled="!canUpdate || !publicForm.enabled" />

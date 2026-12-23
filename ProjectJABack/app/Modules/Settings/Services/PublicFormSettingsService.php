@@ -85,7 +85,7 @@ final class PublicFormSettingsService
             $code = $this->flags()['access_code'] ?: bin2hex(random_bytes(8));
         }
 
-        $settings = AppSetting::current();
+        $settings = $this->settings();
         $settings->public_form = [
             'enabled' => (bool) ($data['enabled'] ?? false),
             'allow_request_asociacion' => (bool) ($data['allow_request_asociacion'] ?? false),
@@ -112,7 +112,7 @@ final class PublicFormSettingsService
      */
     private function flags(): array
     {
-        $stored = AppSetting::current()->public_form ?? [];
+        $stored = $this->settings()->public_form ?? [];
         $defaults = $this->defaults();
         if (! is_array($stored)) {
             return $defaults;
@@ -140,13 +140,54 @@ final class PublicFormSettingsService
 
     private function persistAccessCode(string $code): string
     {
-        $settings = AppSetting::current();
+        $settings = $this->settings();
         $stored = is_array($settings->public_form) ? $settings->public_form : [];
         $stored['access_code'] = $code;
         $settings->public_form = $stored;
         $settings->save();
 
         return $code;
+    }
+
+    /**
+     * El formulario público es de la plataforma: quien abre el enlace no tiene
+     * organización. Si el código quedó en un tenant (admin con club activo),
+     * se recupera para que el enlace vuelva a funcionar.
+     */
+    private function settings(): AppSetting
+    {
+        $platform = AppSetting::platform();
+        $form = is_array($platform->public_form) ? $platform->public_form : [];
+        if ($this->normalizeAccessCode((string) ($form['access_code'] ?? '')) !== '') {
+            return $platform;
+        }
+
+        $this->promoteTenantPublicForm($platform);
+
+        return $platform;
+    }
+
+    private function promoteTenantPublicForm(AppSetting $platform): void
+    {
+        $tenants = AppSetting::query()
+            ->whereNotNull('organizacion_id')
+            ->whereNotNull('public_form')
+            ->orderBy('id')
+            ->get(['public_form']);
+
+        foreach ($tenants as $row) {
+            $form = is_array($row->public_form) ? $row->public_form : [];
+            $code = $this->normalizeAccessCode((string) ($form['access_code'] ?? ''));
+            if ($code === '') {
+                continue;
+            }
+
+            $form['access_code'] = $code;
+            $platform->public_form = array_merge($this->defaults(), $form);
+            $platform->save();
+
+            return;
+        }
     }
 
     private function normalizeAccessCode(string $code): string
@@ -159,6 +200,6 @@ final class PublicFormSettingsService
 
     public function allows(string $key): bool
     {
-        return (bool) ($this->get()[$key] ?? false);
+        return (bool) ($this->flags()[$key] ?? false);
     }
 }
