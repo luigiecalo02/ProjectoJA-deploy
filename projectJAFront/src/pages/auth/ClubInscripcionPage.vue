@@ -9,7 +9,7 @@ import Select from 'primevue/select'
 import MultiSelect from 'primevue/multiselect'
 import RadioButton from 'primevue/radiobutton'
 import Message from 'primevue/message'
-import { getApiErrorMessage } from '@/services/api'
+import { getApiErrorMessage, isNotFoundError } from '@/services/api'
 import {
   clubInscripcionService,
   type CatalogClub,
@@ -25,6 +25,7 @@ type ClubTipo = 'conquistadores' | 'aventureros' | 'guias_mayores'
 
 const { t } = useI18n()
 const router = useRouter()
+const route = useRoute()
 
 const step = ref(1)
 const submitted = ref(false)
@@ -39,6 +40,7 @@ const flags = ref<PublicFormOptions>({
   allow_request_club: true,
 })
 const optionsReady = ref(false)
+const linkInvalid = ref(false)
 
 const uniones = ref<CatalogOrg[]>([])
 const asociaciones = ref<CatalogOrg[]>([])
@@ -296,6 +298,13 @@ async function loadClubes(iglesiaId: number): Promise<void> {
 }
 
 onMounted(async () => {
+  const acceso = typeof route.params.acceso === 'string' ? route.params.acceso.trim() : ''
+  if (!acceso) {
+    linkInvalid.value = true
+    optionsReady.value = true
+    return
+  }
+  clubInscripcionService.useAccess(acceso)
   try {
     flags.value = await clubInscripcionService.options()
     optionsReady.value = true
@@ -310,7 +319,11 @@ onMounted(async () => {
     await loadAsociaciones()
     form.solicitarClub = false
   } catch (error) {
-    errorMessage.value = getApiErrorMessage(error)
+    if (isNotFoundError(error)) {
+      linkInvalid.value = true
+    } else {
+      errorMessage.value = getApiErrorMessage(error)
+    }
     optionsReady.value = true
   }
 })
@@ -586,7 +599,16 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="optionsReady && !flags.enabled" class="inscripcion">
+  <div v-if="optionsReady && linkInvalid" class="inscripcion">
+    <header class="inscripcion__head">
+      <p class="inscripcion__kicker">{{ t('clubInscripcion.kicker') }}</p>
+      <h1>{{ t('clubInscripcion.invalidLinkTitle') }}</h1>
+      <p>{{ t('clubInscripcion.invalidLinkSubtitle') }}</p>
+    </header>
+    <Message severity="warn" :closable="false">{{ t('clubInscripcion.invalidLinkMessage') }}</Message>
+    <Button type="button" :label="t('clubInscripcion.backLogin')" @click="router.push({ name: 'login' })" />
+  </div>
+  <div v-else-if="optionsReady && !flags.enabled" class="inscripcion">
     <header class="inscripcion__head">
       <p class="inscripcion__kicker">{{ t('clubInscripcion.kicker') }}</p>
       <h1>{{ t('clubInscripcion.disabledTitle') }}</h1>
