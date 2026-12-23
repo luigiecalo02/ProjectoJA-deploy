@@ -471,6 +471,7 @@ router.beforeEach(async (
     && auth.isAuthenticated
     && to.name !== 'auth.callback'
     && to.name !== 'api.docs'
+    && to.name !== 'club.inscripcion'
     && to.name !== 'eventos.publicos'
     && to.name !== 'eventos.publicos.inscribir'
   ) {

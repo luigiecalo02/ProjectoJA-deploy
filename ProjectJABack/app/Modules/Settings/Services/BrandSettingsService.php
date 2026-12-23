@@ -21,7 +21,10 @@ final class BrandSettingsService
 
     public function current(): AppSetting
     {
-        return AppSetting::current();
+        $platform = AppSetting::platform();
+        $this->promoteTenantBrand($platform);
+
+        return $platform;
     }
 
     /**
@@ -394,5 +397,52 @@ final class BrandSettingsService
         }
 
         Storage::disk('public')->delete($path);
+    }
+
+    /**
+     * El login es de la plataforma: el visitante no tiene organización.
+     * Si la apariencia se guardó en un tenant (admin con club activo), se
+     * copia a la fila de plataforma para que el inicio de sesión la use.
+     */
+    private function promoteTenantBrand(AppSetting $platform): void
+    {
+        if ($this->hasCustomBrand($platform)) {
+            return;
+        }
+
+        $tenants = AppSetting::query()
+            ->whereNotNull('organizacion_id')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->get();
+
+        foreach ($tenants as $row) {
+            if (! $this->hasCustomBrand($row)) {
+                continue;
+            }
+
+            $platform->fill([
+                'login_hero_path' => $row->login_hero_path,
+                'login_logos_path' => $row->login_logos_path,
+                'pattern_light_path' => $row->pattern_light_path,
+                'pattern_dark_path' => $row->pattern_dark_path,
+                'loader_presets' => $row->loader_presets,
+            ])->save();
+
+            return;
+        }
+    }
+
+    private function hasCustomBrand(AppSetting $settings): bool
+    {
+        foreach (['login_hero_path', 'login_logos_path', 'pattern_light_path', 'pattern_dark_path'] as $column) {
+            if (is_string($settings->{$column}) && $settings->{$column} !== '') {
+                return true;
+            }
+        }
+
+        $presets = is_array($settings->loader_presets) ? $settings->loader_presets : [];
+
+        return isset($presets[AppSetting::HERO_COPY_KEY]) || isset($presets[AppSetting::HERO_FIT_KEY]);
     }
 }
