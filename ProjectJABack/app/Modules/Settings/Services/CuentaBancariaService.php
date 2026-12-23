@@ -3,12 +3,14 @@
 namespace App\Modules\Settings\Services;
 
 use App\Models\User;
+use App\Modules\Events\Models\Event;
 use App\Modules\Settings\Models\CuentaBancaria;
 use App\Modules\Shared\Models\StoredFile;
 use App\Modules\Shared\Services\ImageOptimizer;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
@@ -45,7 +47,10 @@ final class CuentaBancariaService
 
     public function delete(CuentaBancaria $cuenta): void
     {
-        if (DB::table('events')->where('cuenta_bancaria_id', $cuenta->id)->exists()) {
+        $usedOnEvents = DB::table('events')->where('cuenta_bancaria_id', $cuenta->id)->exists()
+            || (Schema::hasTable('evento_cuenta_bancaria')
+                && DB::table('evento_cuenta_bancaria')->where('cuenta_bancaria_id', $cuenta->id)->exists());
+        if ($usedOnEvents) {
             throw ValidationException::withMessages([
                 'cuenta' => ['No se puede eliminar: hay eventos que usan esta cuenta.'],
             ]);
@@ -100,6 +105,47 @@ final class CuentaBancariaService
             'qr_url' => $cuenta->qrFile?->path
                 ? Storage::disk('public')->url($cuenta->qrFile->path)
                 : null,
+        ];
+    }
+
+    /**
+     * @param  iterable<int, CuentaBancaria|null>  $cuentas
+     * @return list<array<string, mixed>>
+     */
+    public function toPayloadList(iterable $cuentas): array
+    {
+        $list = [];
+        foreach ($cuentas as $cuenta) {
+            $payload = $this->toPayload($cuenta instanceof CuentaBancaria ? $cuenta : null);
+            if ($payload) {
+                $list[] = $payload;
+            }
+        }
+
+        return $list;
+    }
+
+    /**
+     * @return array{
+     *     cuenta_bancaria_id: int|null,
+     *     cuenta_bancaria: array<string, mixed>|null,
+     *     cuenta_bancaria_ids: list<int>,
+     *     cuentas_bancarias: list<array<string, mixed>>
+     * }
+     */
+    public function eventAccountsPayload(Event $event): array
+    {
+        $list = $this->toPayloadList($event->resolvedCuentasBancarias());
+        $first = $list[0] ?? null;
+
+        return [
+            'cuenta_bancaria_id' => isset($first['id']) ? (int) $first['id'] : null,
+            'cuenta_bancaria' => $first,
+            'cuenta_bancaria_ids' => array_values(array_map(
+                static fn (array $row): int => (int) $row['id'],
+                $list,
+            )),
+            'cuentas_bancarias' => $list,
         ];
     }
 

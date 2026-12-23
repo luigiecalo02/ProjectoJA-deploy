@@ -21,7 +21,6 @@ import EventCabanasStep from '@/components/events/EventCabanasStep.vue'
 import { eventsService } from '@/services/eventsService'
 import MediaCoverUpload from '@/components/media/MediaCoverUpload.vue'
 import MediaProfileUpload from '@/components/media/MediaProfileUpload.vue'
-import EventBannerCard from '@/components/events/EventBannerCard.vue'
 import EventMaterialsPanel from '@/components/events/EventMaterialsPanel.vue'
 import JuezPropagateDialog from '@/components/events/JuezPropagateDialog.vue'
 import { useJuezPropagate } from '@/composables/useJuezPropagate'
@@ -136,10 +135,6 @@ const categoriaSelectOptions = computed(() =>
 const criterioSelectOptions = computed(() =>
   criteriosCatalog.value.map((item) => ({ label: item.nombre, value: item.id })),
 )
-const previewVisible = ref(
-  typeof localStorage === 'undefined' ? true : localStorage.getItem('pj.eventWizardPreview') !== '0',
-)
-
 const tiposSeguroOptions = ref<TipoSeguro[]>([])
 const cuentasBancarias = ref<CuentaBancaria[]>([])
 const cuentaBancariaOptions = computed(() =>
@@ -173,14 +168,6 @@ const availableCatalogProducts = computed(() => {
       nombre: p.nombre,
       tipo: p.tipo,
     }))
-})
-
-watch(previewVisible, (visible) => {
-  try {
-    localStorage.setItem('pj.eventWizardPreview', visible ? '1' : '0')
-  } catch {
-    /* ignore */
-  }
 })
 
 const form = reactive({
@@ -219,7 +206,7 @@ const form = reactive({
   descuentos_directiva: [] as EventoDescuentoDirectiva[],
   fecha_limite_pago: null as Date | null,
   metodo_pago: '' as string | null,
-  cuenta_bancaria_id: null as number | null,
+  cuenta_bancaria_ids: [] as number[],
   requiere_seguro: false,
   tipo_seguro_id: null as number | null,
   seguro_valor: null as number | null,
@@ -242,9 +229,15 @@ const form = reactive({
   banner_url: null as string | null,
 })
 
-const selectedCuentaBancaria = computed(
-  () => cuentasBancarias.value.find((item) => item.id === form.cuenta_bancaria_id) ?? null,
+const selectedCuentasBancarias = computed(() =>
+  (form.cuenta_bancaria_ids ?? [])
+    .map((id) => cuentasBancarias.value.find((item) => item.id === id))
+    .filter((item): item is CuentaBancaria => Boolean(item)),
 )
+const selectedCuentasBancariasLabel = computed(() => {
+  if (!selectedCuentasBancarias.value.length) return t('events.bankAccountEmpty')
+  return selectedCuentasBancarias.value.map((item) => item.nombre).join(', ')
+})
 const lugares = ref<Lugar[]>([])
 const tiposEvento = ref<TipoEvento[]>([])
 const lugarOptions = computed(() =>
@@ -420,15 +413,6 @@ const previewInscripcionModos = computed(() => {
     inscripcionModosOptions.value.find((opt) => opt.value === inscripcionModo.value)?.label ||
     t('events.wizard.previewPending')
   )
-})
-
-const previewEnrollment = computed(() => {
-  if (!form.requiere_pago || form.precio == null) return '—'
-  return Number(form.precio).toLocaleString('es-CO', {
-    style: 'currency',
-    currency: 'COP',
-    maximumFractionDigits: 0,
-  })
 })
 
 function labelsForIds(
@@ -764,7 +748,8 @@ function buildPayload(estado: string): EventFormPayload {
     fecha_limite_pago:
       form.requiere_pago && form.fecha_limite_pago ? toApiDate(form.fecha_limite_pago) : null,
     metodo_pago: form.requiere_pago ? form.metodo_pago : null,
-    cuenta_bancaria_id: form.requiere_pago ? form.cuenta_bancaria_id : null,
+    cuenta_bancaria_ids: form.requiere_pago ? (form.cuenta_bancaria_ids ?? []) : [],
+    cuenta_bancaria_id: form.requiere_pago ? (form.cuenta_bancaria_ids?.[0] ?? null) : null,
     requiere_seguro: form.requiere_seguro,
     tipo_seguro_id: form.requiere_seguro ? form.tipo_seguro_id : null,
     seguro_valor: form.requiere_seguro ? form.seguro_valor : null,
@@ -967,11 +952,37 @@ function onDescuentoNombreBlur(row: EventoDescuentoDirectiva): void {
   }
 }
 
-function formatDescuentoPreview(porcentaje: number | null | undefined): string {
-  const base = Number(form.precio_directiva ?? form.precio ?? 0)
+function formatCop(value: number): string {
+  return value.toLocaleString('es-CO', {
+    style: 'currency',
+    currency: 'COP',
+    maximumFractionDigits: 0,
+  })
+}
+
+function descuentoDirectivaBase(): number {
+  if (form.precio_directiva != null) {
+    return Number(form.precio_directiva) || 0
+  }
+
+  return Number(form.precio) || 0
+}
+
+function descuentoDirectivaMontos(porcentaje: number | null | undefined): { descuento: number; paga: number } {
+  const base = descuentoDirectivaBase()
   const pct = Math.max(0, Math.min(100, Number(porcentaje) || 0))
-  const valor = Math.round(base * (1 - pct / 100) * 100) / 100
-  return t('events.directiveDiscountPays', { value: valor.toLocaleString('es-CO') })
+  const descuento = Math.round(base * (pct / 100))
+  const paga = Math.max(0, Math.round(base - descuento))
+
+  return { descuento, paga }
+}
+
+function formatDescuentoAmount(porcentaje: number | null | undefined): string {
+  return formatCop(descuentoDirectivaMontos(porcentaje).descuento)
+}
+
+function formatDescuentoPays(porcentaje: number | null | undefined): string {
+  return formatCop(descuentoDirectivaMontos(porcentaje).paga)
 }
 
 watch(
@@ -1041,9 +1052,9 @@ async function loadPago(): Promise<void> {
     cuentasBancariasService.list({ activas: true }),
   ])
   tiposSeguroOptions.value = tiposSeguro
-  const extra = form.cuenta_bancaria_id
-    ? cuentasBancarias.value.filter((item) => item.id === form.cuenta_bancaria_id && !cuentas.some((c) => c.id === item.id))
-    : []
+  const extra = cuentasBancarias.value.filter(
+    (item) => (form.cuenta_bancaria_ids ?? []).includes(item.id) && !cuentas.some((c) => c.id === item.id),
+  )
   cuentasBancarias.value = [...extra, ...cuentas]
 }
 
@@ -1231,9 +1242,20 @@ async function loadEvent(): Promise<void> {
       : [...DEFAULT_DESCUENTOS_DIRECTIVA]
   form.fecha_limite_pago = dateOnly(event.fecha_limite_pago)
   form.metodo_pago = event.metodo_pago ?? null
-  form.cuenta_bancaria_id = event.cuenta_bancaria_id ?? null
-  if (event.cuenta_bancaria && !cuentasBancarias.value.some((item) => item.id === event.cuenta_bancaria?.id)) {
-    cuentasBancarias.value = [...cuentasBancarias.value, event.cuenta_bancaria]
+  form.cuenta_bancaria_ids = event.cuenta_bancaria_ids?.length
+    ? [...event.cuenta_bancaria_ids]
+    : event.cuenta_bancaria_id
+      ? [event.cuenta_bancaria_id]
+      : []
+  const extraCuentas = event.cuentas_bancarias?.length
+    ? event.cuentas_bancarias
+    : event.cuenta_bancaria
+      ? [event.cuenta_bancaria]
+      : []
+  for (const cuenta of extraCuentas) {
+    if (!cuentasBancarias.value.some((item) => item.id === cuenta.id)) {
+      cuentasBancarias.value = [...cuentasBancarias.value, cuenta]
+    }
   }
   form.requiere_seguro = event.requiere_seguro ?? false
   form.tipo_seguro_id = event.tipo_seguro_id ?? null
@@ -1336,7 +1358,7 @@ onBeforeUnmount(() => {
       </Message>
       <p v-if="stepLoading" class="wizard__step-loading pj-muted">{{ t('common.loading') }}</p>
 
-      <div class="wizard__main" :class="{ 'preview-open': previewVisible }">
+      <div class="wizard__main">
         <div class="wizard__steps">
       <!-- Paso 1: Información básica -->
       <div v-show="currentStep === 'basica'" class="step-basica">
@@ -1882,17 +1904,18 @@ onBeforeUnmount(() => {
               <label for="metodo_pago">{{ t('events.wizard.paymentMethod') }}</label>
               <InputText id="metodo_pago" v-model="form.metodo_pago" class="w-full" />
             </div>
-            <div class="field">
-              <label for="cuenta_bancaria_id">{{ t('events.bankAccount') }}</label>
-              <Select
-                input-id="cuenta_bancaria_id"
-                v-model="form.cuenta_bancaria_id"
+            <div class="field field--span">
+              <label for="cuenta_bancaria_ids">{{ t('events.bankAccount') }}</label>
+              <MultiSelect
+                input-id="cuenta_bancaria_ids"
+                v-model="form.cuenta_bancaria_ids"
                 :options="cuentaBancariaOptions"
                 option-label="label"
                 option-value="value"
                 class="w-full"
+                display="chip"
+                filter
                 :placeholder="t('events.bankAccountPlaceholder')"
-                show-clear
               />
               <small class="pj-muted">{{ t('events.bankAccountHint') }}</small>
             </div>
@@ -1920,17 +1943,35 @@ onBeforeUnmount(() => {
               {{ t('events.directiveDiscountsEmpty') }}
             </div>
             <div v-else class="descuentos-table">
+              <div class="descuentos-table__head" aria-hidden="true">
+                <span>{{ t('events.directiveDiscountName') }}</span>
+                <span>{{ t('events.directiveDiscountPercent') }}</span>
+                <span>{{ t('events.directiveDiscountAmount') }}</span>
+                <span>{{ t('events.directiveDiscountPaysLabel') }}</span>
+              </div>
               <div
                 v-for="(row, idx) in form.descuentos_directiva"
                 :key="`${row.codigo}-${idx}`"
                 class="descuentos-table__row"
               >
-                <InputText
-                  v-model="row.nombre"
-                  :placeholder="t('events.directiveDiscountName')"
-                  class="w-full"
-                  @blur="onDescuentoNombreBlur(row)"
-                />
+                <div class="descuentos-table__identity">
+                  <InputText
+                    v-model="row.nombre"
+                    :placeholder="t('events.directiveDiscountName')"
+                    class="w-full"
+                    @blur="onDescuentoNombreBlur(row)"
+                  />
+                  <Button
+                    type="button"
+                    icon="pi pi-trash"
+                    text
+                    rounded
+                    severity="danger"
+                    class="descuentos-table__remove"
+                    :aria-label="t('common.delete')"
+                    @click="removeDescuentoDirectiva(idx)"
+                  />
+                </div>
                 <InputNumber
                   v-model="row.porcentaje"
                   suffix=" %"
@@ -1940,18 +1981,14 @@ onBeforeUnmount(() => {
                   :max-fraction-digits="2"
                   class="w-full"
                 />
-                <span class="descuentos-table__preview pj-muted">
-                  {{ formatDescuentoPreview(row.porcentaje) }}
+                <span class="descuentos-table__amount">
+                  <small class="descuentos-table__meta">{{ t('events.directiveDiscountAmount') }}</small>
+                  {{ formatDescuentoAmount(row.porcentaje) }}
                 </span>
-                <Button
-                  type="button"
-                  icon="pi pi-trash"
-                  text
-                  rounded
-                  severity="danger"
-                  :aria-label="t('common.delete')"
-                  @click="removeDescuentoDirectiva(idx)"
-                />
+                <span class="descuentos-table__pays">
+                  <small class="descuentos-table__meta">{{ t('events.directiveDiscountPaysLabel') }}</small>
+                  {{ formatDescuentoPays(row.porcentaje) }}
+                </span>
               </div>
             </div>
           </div>
@@ -2210,7 +2247,7 @@ onBeforeUnmount(() => {
               </div>
               <div v-if="form.requiere_pago">
                 <dt>{{ t('events.bankAccount') }}</dt>
-                <dd>{{ selectedCuentaBancaria?.nombre || t('events.bankAccountEmpty') }}</dd>
+                <dd>{{ selectedCuentasBancariasLabel }}</dd>
               </div>
               <div>
                 <dt>{{ t('events.requiresInsurance') }}</dt>
@@ -2282,41 +2319,8 @@ onBeforeUnmount(() => {
             />
           </div>
         </div>
-      </div>
         </div>
-
-        <aside class="wizard-preview" :class="{ 'is-collapsed': !previewVisible }">
-          <button
-            type="button"
-            class="wizard-preview__toggle"
-            @click="previewVisible = !previewVisible"
-          >
-            <span>
-              <i class="pi pi-eye" />
-              {{ t('events.wizard.livePreview') }}
-            </span>
-            <i :class="previewVisible ? 'pi pi-chevron-right' : 'pi pi-chevron-left'" />
-          </button>
-
-          <EventBannerCard
-            v-show="previewVisible"
-            :name="form.name || t('events.wizard.previewTitle')"
-            :banner-url="bannerPreview"
-            :logo-url="imagePreview"
-            :status-label="form.estado === 'publicado' ? t('events.estadoPublicado') : t('events.estadoBorrador')"
-            :status-css="form.estado === 'publicado' ? 'status--publicado' : 'status--borrador'"
-            :audience-label="audienceLabel"
-            :dates-label="previewDates"
-            :place-label="form.lugar || t('events.wizard.previewPlace')"
-            :description="form.descripcion || t('events.wizard.previewDesc')"
-            :cupo-label="previewCupo"
-            :score-label="previewEnrollment"
-            :cupo-caption="t('events.wizard.participants')"
-            :score-caption="t('events.enrollmentValue')"
-            :starts-at="form.starts_at"
-            :ends-at="form.ends_at"
-          />
-        </aside>
+        </div>
       </div>
 
       <footer class="wizard__footer">
@@ -2410,68 +2414,13 @@ onBeforeUnmount(() => {
 
 .wizard__main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem 1.15rem;
   align-items: start;
 }
 
-.wizard__main.preview-open {
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
-}
-
 .wizard__steps {
   min-width: 0;
-}
-
-.wizard-preview {
-  position: sticky;
-  top: 0.75rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-  min-width: 2.75rem;
-}
-
-.wizard-preview.is-collapsed {
-  width: 2.75rem;
-}
-
-.wizard-preview__toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  width: 100%;
-  border: 1px solid color-mix(in srgb, var(--pj-border) 80%, transparent);
-  background: #fff;
-  border-radius: 10px;
-  padding: 0.45rem 0.55rem;
-  cursor: pointer;
-  color: var(--pj-text, #0f172a);
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 700;
-}
-
-.wizard-preview.is-collapsed .wizard-preview__toggle {
-  flex-direction: column;
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  min-height: 9rem;
-  padding: 0.55rem 0.35rem;
-}
-
-.wizard-preview.is-collapsed .wizard-preview__toggle span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  transform: rotate(180deg);
-}
-
-.wizard-preview__toggle span {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
 }
 
 .wizard__error {
@@ -2682,6 +2631,9 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 0.9rem;
+}
+.field--span {
+  grid-column: 1 / -1;
 }
 
 .price-list {
@@ -3152,28 +3104,8 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 1100px) {
-  .wizard__main,
-  .wizard__main.preview-open {
+  .wizard__main {
     grid-template-columns: 1fr;
-  }
-
-  .wizard-preview {
-    position: static;
-    order: -1;
-  }
-
-  .wizard-preview.is-collapsed {
-    width: 100%;
-  }
-
-  .wizard-preview.is-collapsed .wizard-preview__toggle {
-    writing-mode: horizontal-tb;
-    flex-direction: row;
-    min-height: auto;
-  }
-
-  .wizard-preview.is-collapsed .wizard-preview__toggle span {
-    transform: none;
   }
 
   .step-basica {
@@ -3246,18 +3178,99 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
+  min-width: 0;
+  width: 100%;
 }
 
+.descuentos-table__head,
 .descuentos-table__row {
   display: grid;
-  grid-template-columns: minmax(8rem, 1.4fr) minmax(6rem, 7rem) minmax(6rem, 8rem) auto;
-  gap: 0.55rem;
+  grid-template-columns: minmax(10rem, 1.4fr) minmax(6.5rem, 7.5rem) minmax(7.5rem, 9rem) minmax(7.5rem, 9rem);
+  gap: 0.65rem;
   align-items: center;
 }
 
-.descuentos-table__preview {
-  font-size: 0.82rem;
+.descuentos-table__identity {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.descuentos-table__identity :deep(.p-inputtext) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.descuentos-table__remove {
+  flex: 0 0 auto;
+}
+
+.descuentos-table__head {
+  padding: 0 0.15rem;
+  color: #5b6b82;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.descuentos-table__row :deep(.p-inputtext),
+.descuentos-table__row :deep(.p-inputnumber),
+.descuentos-table__row :deep(.p-inputnumber-input) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.descuentos-table__amount,
+.descuentos-table__pays {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: 2.35rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--pj-border) 70%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--pj-bg-muted) 70%, transparent);
+  color: var(--pj-text);
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.2;
   white-space: nowrap;
+}
+
+.descuentos-table__meta {
+  display: none;
+  color: var(--pj-text-muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .descuentos-table__head {
+    display: none;
+  }
+
+  .descuentos-table__row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: 0.65rem 0.7rem;
+    border: 1px solid color-mix(in srgb, var(--pj-border) 70%, transparent);
+    border-radius: 10px;
+  }
+
+  .descuentos-table__identity,
+  .descuentos-table__row :deep(.p-inputnumber) {
+    grid-column: 1 / -1;
+  }
+
+  .descuentos-table__amount,
+  .descuentos-table__pays {
+    white-space: normal;
+  }
+
+  .descuentos-table__meta {
+    display: block;
+  }
 }
 
 .services-add {

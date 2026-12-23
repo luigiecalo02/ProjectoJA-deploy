@@ -670,7 +670,8 @@ final class ClubesParticipantesService
      */
     private function eventPayload(Event $event): array
     {
-        $event->loadMissing(['tipoEvento:id,nombre,slug,color,icono', 'cuentaBancaria.qrFile']);
+        $event->loadMissing(['tipoEvento:id,nombre,slug,color,icono', 'cuentaBancaria.qrFile', 'cuentasBancarias.qrFile']);
+        $cuentas = $this->cuentas->forEvent($event, (int) $event->organizacion_id);
 
         return [
             'id' => (int) $event->id,
@@ -685,13 +686,10 @@ final class ClubesParticipantesService
                 : null,
             'capital' => round((float) ($event->capital ?? 0), 2),
             'ganancia_registro' => EventoGananciaRegistro::presentar($event),
-            'cuenta_bancaria_id' => $event->cuenta_bancaria_id
-                ? (int) $event->cuenta_bancaria_id
-                : null,
-            'cuenta_bancaria' => $this->cuentas->forAbono(
-                $event->cuentaBancaria,
-                (int) $event->organizacion_id,
-            ),
+            'cuenta_bancaria_id' => $cuentas[0]['id'] ?? null,
+            'cuenta_bancaria_ids' => array_column($cuentas, 'id'),
+            'cuenta_bancaria' => $cuentas[0] ?? null,
+            'cuentas_bancarias' => $cuentas,
             'tipo_evento' => $event->tipoEvento
                 ? [
                     'id' => $event->tipoEvento->id,

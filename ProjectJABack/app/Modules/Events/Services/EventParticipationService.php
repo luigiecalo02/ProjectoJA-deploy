@@ -609,7 +609,7 @@ final class EventParticipationService
             ? $calPayload
             : ($event->puntaje_desde_hijos ? $this->rollupCalificacionFromChildren($hijos) : null);
 
-        return [
+        $node = [
             'id' => $event->id,
             'name' => $event->name,
             'descripcion' => $event->descripcion,
@@ -652,6 +652,7 @@ final class EventParticipationService
             'resultado_esperado' => $event->resultado_esperado !== null ? (int) $event->resultado_esperado : null,
             'resultado_esperado_etiqueta' => $event->resultado_esperado_etiqueta,
             'mostrar_resultados_participantes' => $event->mostrar_resultados_participantes !== false,
+            'visibilidad_director' => EventDirectorInfoVisibility::normalize($event->visibilidad_director),
             'participantes_min' => $event->participantes_min !== null ? (int) $event->participantes_min : null,
             'participantes_max' => $event->participantes_max !== null ? (int) $event->participantes_max : null,
             'permite_inscribir_no_participantes' => (bool) $event->permite_inscribir_no_participantes,
@@ -712,6 +713,8 @@ final class EventParticipationService
             'is_root' => $isRoot,
             'hijos' => $hijos,
         ];
+
+        return EventDirectorInfoVisibility::redactPayload($node);
     }
 
     /**

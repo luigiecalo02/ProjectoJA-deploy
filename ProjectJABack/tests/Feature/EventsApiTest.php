@@ -279,6 +279,42 @@ class EventsApiTest extends TestCase
         return $user;
     }
 
+    private function associationAdmin(Organizacion $org, string $email): User
+    {
+        $persona = Persona::query()->create([
+            'tipo_identificacion' => 'CC',
+            'identificacion' => 'ID'.random_int(100000, 999999).uniqid(),
+            'nombre1' => 'Admin',
+            'apellido1' => 'Asociacion',
+            'correo' => $email,
+        ]);
+        $membership = PersonaOrganizacion::query()->create([
+            'persona_id' => $persona->id,
+            'organizacion_id' => $org->id,
+            'fecha_inicio' => now()->toDateString(),
+            'estado' => true,
+        ]);
+        $roleId = (int) Role::query()->where('name', 'admin')->value('id');
+        PersonaOrganizacionRol::query()->create([
+            'persona_organizacion_id' => $membership->id,
+            'rol_id' => $roleId,
+        ]);
+
+        $user = User::factory()->create([
+            'email' => $email,
+            'persona_id' => $persona->id,
+        ]);
+        $user->forceFill([
+            'is_admin' => false,
+            'is_super' => false,
+            'active_organizacion_id' => $org->id,
+            'active_rol_id' => $roleId,
+        ])->save();
+        $user->clearPermissionCache();
+
+        return $user->fresh();
+    }
+
     private function clubDirector(Organizacion $org, string $email): User
     {
         $persona = Persona::query()->create([
@@ -533,6 +569,194 @@ class EventsApiTest extends TestCase
             ->assertJsonPath('success', true);
 
         $this->assertNotNull($event->fresh()->banner_url);
+    }
+
+    public function test_association_admin_sees_private_subevents_when_managing_event(): void
+    {
+        $asociacion = $this->createOrg('Asociación Árbol', null, Organizacion::TIPO_ASOCIACION);
+        $iglesia = $this->createOrg('Iglesia Árbol', $asociacion->id, Organizacion::TIPO_IGLESIA);
+        $clubOrg = $this->createOrg('Club Árbol', $iglesia->id, Organizacion::TIPO_CLUB);
+        Club::query()->create([
+            'organizacion_id' => $clubOrg->id,
+            'nombre' => 'Club Árbol',
+            'tipos' => ['conquistadores'],
+            'is_active' => true,
+        ]);
+
+        Sanctum::actingAs($this->admin());
+        $root = $this->postJson('/api/v1/events', [
+            'name' => 'Camporee árbol',
+            'starts_at' => '2026-07-20 08:00:00',
+            'ends_at' => '2026-07-24 18:00:00',
+            'organizacion_id' => $asociacion->id,
+            'organizacion_ids' => [$asociacion->id],
+            'tiene_subeventos' => true,
+            'visibilidad' => Event::VISIBILIDAD_PUBLICO,
+            'estado' => 'publicado',
+        ])->assertCreated()->json('data');
+
+        $group = $this->postJson('/api/v1/events', [
+            'name' => 'Bloque árbol',
+            'starts_at' => '2026-07-20 08:00:00',
+            'ends_at' => '2026-07-24 18:00:00',
+            'evento_padre_id' => $root['id'],
+            'organizacion_id' => $asociacion->id,
+            'tiene_subeventos' => true,
+            'visibilidad' => Event::VISIBILIDAD_PUBLICO,
+            'estado' => 'publicado',
+        ])->assertCreated()->json('data');
+
+        $public = $this->postJson('/api/v1/events', [
+            'name' => 'Actividad pública',
+            'starts_at' => '2026-07-21 08:00:00',
+            'ends_at' => '2026-07-21 12:00:00',
+            'evento_padre_id' => $group['id'],
+            'organizacion_id' => $asociacion->id,
+            'visibilidad' => Event::VISIBILIDAD_PUBLICO,
+            'estado' => 'publicado',
+        ])->assertCreated()->json('data');
+
+        $private = $this->postJson('/api/v1/events', [
+            'name' => 'Actividad privada',
+            'starts_at' => '2026-07-21 08:00:00',
+            'ends_at' => '2026-07-21 12:00:00',
+            'evento_padre_id' => $group['id'],
+            'organizacion_id' => $asociacion->id,
+            'visibilidad' => Event::VISIBILIDAD_PRIVADO,
+            'estado' => 'publicado',
+        ])->assertCreated()->json('data');
+
+        $assocAdmin = $this->associationAdmin($asociacion, 'admin-arbol@test.local');
+        \Illuminate\Support\Facades\DB::table('evento_juez')->insert([
+            'evento_id' => $public['id'],
+            'user_id' => $assocAdmin->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        Sanctum::actingAs($assocAdmin);
+
+        $names = collect($this->getJson('/api/v1/events?evento_padre_id='.$group['id'].'&per_page=100')
+            ->assertOk()
+            ->json('data'))->pluck('name');
+        $this->assertTrue($names->contains('Actividad pública'));
+        $this->assertTrue($names->contains('Actividad privada'));
+
+        $showNames = collect($this->getJson('/api/v1/events/'.$group['id'])
+            ->assertOk()
+            ->json('data.hijos'))->pluck('name');
+        $this->assertTrue($showNames->contains('Actividad privada'));
+
+        $this->getJson('/api/v1/events/'.$private['id'])
+            ->assertOk()
+            ->assertJsonPath('data.name', 'Actividad privada');
+        $this->putJson('/api/v1/events/'.$private['id'], [
+            'name' => 'Actividad privada editada',
+        ])->assertOk()
+            ->assertJsonPath('data.name', 'Actividad privada editada');
+
+        Sanctum::actingAs($this->clubDirector($clubOrg, 'dir-arbol@test.local'));
+        $directorNames = collect($this->getJson('/api/v1/events?evento_padre_id='.$group['id'].'&per_page=100')
+            ->assertOk()
+            ->json('data'))->pluck('name');
+        $this->assertTrue($directorNames->contains('Actividad pública'));
+        $this->assertFalse($directorNames->contains('Actividad privada'));
+        $this->getJson('/api/v1/events/'.$private['id'])->assertForbidden();
+    }
+
+    public function test_subevent_director_visibility_inherits_and_hides_fields(): void
+    {
+        $asociacion = $this->createOrg('Asociación Visibilidad', null, Organizacion::TIPO_ASOCIACION);
+        $iglesia = $this->createOrg('Iglesia Visibilidad', $asociacion->id, Organizacion::TIPO_IGLESIA);
+        $clubOrg = $this->createOrg('Club Visibilidad', $iglesia->id, Organizacion::TIPO_CLUB);
+        Club::query()->create([
+            'organizacion_id' => $clubOrg->id,
+            'nombre' => 'Club Visibilidad',
+            'tipos' => ['conquistadores'],
+            'is_active' => true,
+        ]);
+
+        Sanctum::actingAs($this->admin());
+        $root = $this->postJson('/api/v1/events', [
+            'name' => 'Camporee visibilidad',
+            'starts_at' => '2026-08-01 08:00:00',
+            'ends_at' => '2026-08-03 18:00:00',
+            'organizacion_id' => $asociacion->id,
+            'organizacion_ids' => [$asociacion->id, $clubOrg->id],
+            'tiene_subeventos' => true,
+            'visibilidad' => Event::VISIBILIDAD_PUBLICO,
+            'estado' => 'publicado',
+        ])->assertCreated()->json('data');
+
+        $hidden = [
+            'puntaje' => false,
+            'tipo_evento' => false,
+            'categoria' => false,
+            'fecha_fin' => false,
+            'jueces' => false,
+            'supervisores' => false,
+        ];
+
+        $parent = $this->postJson('/api/v1/events', [
+            'name' => 'Bloque visibilidad',
+            'starts_at' => '2026-08-01 08:00:00',
+            'ends_at' => '2026-08-03 18:00:00',
+            'evento_padre_id' => $root['id'],
+            'organizacion_id' => $asociacion->id,
+            'tiene_subeventos' => true,
+            'puntaje_maximo' => 100,
+            'es_calificable' => true,
+            'maneja_fecha_fin' => true,
+            'visibilidad' => Event::VISIBILIDAD_PUBLICO,
+            'estado' => 'publicado',
+            'visibilidad_director' => $hidden,
+        ])->assertCreated()
+            ->assertJsonPath('data.visibilidad_director.puntaje', false)
+            ->assertJsonPath('data.visibilidad_director.jueces', false)
+            ->json('data');
+
+        $child = $this->postJson('/api/v1/events', [
+            'name' => 'Hijo visibilidad',
+            'starts_at' => '2026-08-01 08:00:00',
+            'ends_at' => '2026-08-02 18:00:00',
+            'evento_padre_id' => $parent['id'],
+            'organizacion_id' => $asociacion->id,
+            'puntaje_maximo' => 40,
+            'es_calificable' => true,
+            'visibilidad' => Event::VISIBILIDAD_PUBLICO,
+            'estado' => 'publicado',
+        ])->assertCreated()
+            ->assertJsonPath('data.visibilidad_director.puntaje', false)
+            ->assertJsonPath('data.visibilidad_director.categoria', false)
+            ->json('data');
+
+        $this->putJson('/api/v1/events/'.$child['id'], [
+            'name' => 'Hijo visibilidad',
+            'visibilidad_director' => [
+                'puntaje' => true,
+                'tipo_evento' => false,
+                'categoria' => true,
+                'fecha_fin' => false,
+                'jueces' => false,
+                'supervisores' => true,
+            ],
+        ])->assertOk()
+            ->assertJsonPath('data.visibilidad_director.puntaje', true)
+            ->assertJsonPath('data.visibilidad_director.categoria', true)
+            ->assertJsonPath('data.puntaje_maximo', 40);
+
+        Sanctum::actingAs($this->clubDirector($clubOrg, 'dir-visibilidad@test.local'));
+        $this->getJson('/api/v1/events/'.$parent['id'])
+            ->assertOk()
+            ->assertJsonPath('data.visibilidad_director.puntaje', false)
+            ->assertJsonPath('data.puntaje_maximo', null)
+            ->assertJsonPath('data.jueces', [])
+            ->assertJsonPath('data.categoria_subevento', null);
+
+        $this->getJson('/api/v1/events/'.$child['id'])
+            ->assertOk()
+            ->assertJsonPath('data.visibilidad_director.puntaje', true)
+            ->assertJsonPath('data.puntaje_maximo', 40)
+            ->assertJsonPath('data.tipo_evento', null);
     }
 
     public function test_child_event_must_be_within_parent_when_es_en_sitio(): void

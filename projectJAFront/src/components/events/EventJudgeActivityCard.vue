@@ -10,6 +10,7 @@ import type {
   ParticipationCalificacion,
 } from '@/modules/events/types'
 import { formatDateOnly } from '@/modules/events/dateUtils'
+import { directorCanSee } from '@/modules/events/directorInfoVisibility'
 import { cssColor } from '@/utils/color'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import RichTextView from '@/components/RichTextView.vue'
@@ -114,6 +115,13 @@ const tabIcons: Partial<Record<JudgeDetailTab, string>> = {
   observaciones: 'pi pi-comments',
 }
 
+const isDirectorView = computed(() => props.observacionesMode === 'director')
+
+function directorSees(key: 'puntaje' | 'tipo_evento' | 'categoria' | 'fecha_fin' | 'jueces' | 'supervisores'): boolean {
+  if (!isDirectorView.value) return true
+  return directorCanSee(props.actividad.visibilidad_director, key)
+}
+
 const tabs = computed(() => {
   const hidden = new Set(props.hiddenTabs)
   const directorRosterFirst =
@@ -132,9 +140,13 @@ const tabs = computed(() => {
   base.push(
     { id: 'descripcion', label: t('events.judgeTabDescripcion'), icon: tabIcons.descripcion },
     { id: 'reglas', label: t('events.wizard.subTabRules'), icon: tabIcons.reglas },
-    { id: 'puntaje', label: t('events.wizard.subTabScore'), icon: tabIcons.puntaje },
-    { id: 'categoria', label: t('events.wizard.subTabCategory'), icon: tabIcons.categoria },
   )
+  if (directorSees('puntaje')) {
+    base.push({ id: 'puntaje', label: t('events.wizard.subTabScore'), icon: tabIcons.puntaje })
+  }
+  if (directorSees('categoria')) {
+    base.push({ id: 'categoria', label: t('events.wizard.subTabCategory'), icon: tabIcons.categoria })
+  }
   if (props.showResultado) {
     base.push({ id: 'resultado', label: t('events.judgeTabCalificacion'), icon: tabIcons.resultado })
   }
@@ -448,7 +460,7 @@ const subeventoRows = computed(() =>
       <div class="judge-activity__titles">
         <h3>{{ actividad.name }}</h3>
         <span
-          v-if="actividad.categoria_subevento"
+          v-if="actividad.categoria_subevento && directorSees('categoria')"
           class="cat-pill"
           :style="{
             color: cssColor(actividad.categoria_subevento.color),
@@ -485,12 +497,17 @@ const subeventoRows = computed(() =>
       </template>
       <h4 v-else>{{ t('events.participateDetails') }}</h4>
       <ul class="meta-list">
-        <li v-if="actividad.puntaje_por_participar">
+        <li v-if="directorSees('puntaje') && actividad.puntaje_por_participar">
           <i class="pi pi-verified" />
           <span>{{ t('events.wizard.subOptScoreByParticipation') }}</span>
           <strong>{{ t('common.yes') }}</strong>
         </li>
-        <li v-if="actividad.puntaje_maximo != null || actividad.es_calificable || actividad.puntaje_desde_hijos">
+        <li
+          v-if="
+            directorSees('puntaje') &&
+            (actividad.puntaje_maximo != null || actividad.es_calificable || actividad.puntaje_desde_hijos)
+          "
+        >
           <i class="pi pi-star" />
           <span>
             {{
@@ -506,12 +523,12 @@ const subeventoRows = computed(() =>
             </template>
           </strong>
         </li>
-        <li>
+        <li v-if="directorSees('tipo_evento')">
           <i class="pi pi-bookmark" />
           <span>{{ t('events.tipoEvento') }}</span>
           <strong>{{ actividad.tipo_evento?.nombre || '—' }}</strong>
         </li>
-        <li>
+        <li v-if="directorSees('categoria')">
           <i class="pi pi-tag" />
           <span>{{ t('events.wizard.subColCategory') }}</span>
           <strong>{{ actividad.categoria_subevento?.nombre || '—' }}</strong>
@@ -596,7 +613,7 @@ const subeventoRows = computed(() =>
             </template>
           </strong>
         </li>
-        <li v-if="actividad.maneja_fecha_fin">
+        <li v-if="actividad.maneja_fecha_fin && directorSees('fecha_fin')">
           <i class="pi pi-calendar-times" />
           <span>{{ t('events.endsAt') }}</span>
           <strong>{{ actividad.ends_at ? formatDateOnly(actividad.ends_at) : '—' }}</strong>
@@ -641,12 +658,12 @@ const subeventoRows = computed(() =>
           <span>{{ t('events.wizard.subOptEvidence') }}</span>
           <strong>{{ evidenciaTiposLabel(actividad.tipos_evidencia) }}</strong>
         </li>
-        <li>
+        <li v-if="directorSees('jueces')">
           <i class="pi pi-user" />
           <span>{{ t('events.wizard.subJudge') }}</span>
           <strong>{{ peopleNames(actividad.jueces, t('events.wizard.subJudgeEmpty')) }}</strong>
         </li>
-        <li>
+        <li v-if="directorSees('supervisores')">
           <i class="pi pi-eye" />
           <span>{{ t('events.wizard.subSupervisor') }}</span>
           <strong>
@@ -680,7 +697,7 @@ const subeventoRows = computed(() =>
             </span>
             <div class="subevents-item__body">
               <strong>{{ child.name }}</strong>
-              <small v-if="child.puntaje_maximo != null">{{ child.puntaje_maximo }} pts</small>
+              <small v-if="directorSees('puntaje') && child.puntaje_maximo != null">{{ child.puntaje_maximo }} pts</small>
             </div>
             <span
               v-if="hasClubSelected"
@@ -761,8 +778,10 @@ const subeventoRows = computed(() =>
           <span>{{ t('events.judgeResultScore') }}</span>
           <strong>
             {{ resultado.puntaje_obtenido }}
-            /
-            {{ actividad.puntaje_maximo ?? '—' }}
+            <template v-if="directorSees('puntaje')">
+              /
+              {{ actividad.puntaje_maximo ?? '—' }}
+            </template>
             pts
             <small v-if="resultadoPct != null">({{ resultadoPct }}%)</small>
           </strong>

@@ -8,6 +8,7 @@ use App\Modules\Events\Http\Requests\UpdateEventRequest;
 use App\Modules\Events\Http\Requests\UploadEventImageRequest;
 use App\Modules\Events\Models\Event;
 use App\Modules\Events\Services\EventArchivoService;
+use App\Modules\Events\Services\EventDirectorInfoVisibility;
 use App\Modules\Events\Services\EventListEnricher;
 use App\Modules\Events\Services\EventParticipationService;
 use App\Modules\Events\Services\EventService;
@@ -298,10 +299,12 @@ final class EventController
         ];
         $passJueces = $ownJueces->isNotEmpty() ? $ownJueces : $juecesEfectivos;
         $passSupervisores = $ownSupervisores->isNotEmpty() ? $ownSupervisores : $supervisoresEfectivos;
+        $showAllChildren = $actor === null
+            || $this->eventService->actorCanManageEventTree($actor, $event);
         $visibleChildren = $event->relationLoaded('hijos')
-            ? $event->hijos->filter(
-                fn (Event $child) => $actor === null || $child->isVisibleTo($actor)
-            )
+            ? ($showAllChildren
+                ? $event->hijos
+                : $event->hijos->filter(fn (Event $child) => $child->isVisibleTo($actor)))
             : null;
 
         $payload = [
@@ -393,6 +396,7 @@ final class EventController
             'resultado_esperado' => $event->resultado_esperado !== null ? (int) $event->resultado_esperado : null,
             'resultado_esperado_etiqueta' => $event->resultado_esperado_etiqueta,
             'mostrar_resultados_participantes' => $event->mostrar_resultados_participantes !== false,
+            'visibilidad_director' => EventDirectorInfoVisibility::normalize($event->visibilidad_director),
             'participantes_min' => $event->participantes_min,
             'participantes_max' => $event->participantes_max,
             'permite_inscribir_no_participantes' => (bool) $event->permite_inscribir_no_participantes,
@@ -435,8 +439,7 @@ final class EventController
             }, is_array($event->descuentos_directiva) ? $event->descuentos_directiva : [])),
             'fecha_limite_pago' => $event->fecha_limite_pago?->toIso8601String(),
             'metodo_pago' => $event->metodo_pago,
-            'cuenta_bancaria_id' => $event->cuenta_bancaria_id,
-            'cuenta_bancaria' => $this->cuentasBancarias->toPayload($event->cuentaBancaria),
+            ...$this->cuentasBancarias->eventAccountsPayload($event),
             'requiere_seguro' => (bool) $event->requiere_seguro,
             'tipo_seguro_id' => $event->tipo_seguro_id,
             'seguro_valor' => $event->seguro_valor !== null ? (float) $event->seguro_valor : null,
@@ -519,6 +522,10 @@ final class EventController
         $conflicts = $event->getAttribute('juez_conflicts');
         if (is_array($conflicts) && $conflicts !== []) {
             $payload['juez_conflicts'] = $conflicts;
+        }
+
+        if (EventDirectorInfoVisibility::shouldRedactFor($actor, $event)) {
+            return EventDirectorInfoVisibility::redactPayload($payload);
         }
 
         return $payload;

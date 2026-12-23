@@ -46,6 +46,7 @@ final class EventService
             'supervisores:id,name,email',
             'criterios:id,nombre,descripcion,estado,orden',
             'cuentaBancaria.qrFile',
+            'cuentasBancarias.qrFile',
             'catalogLugar:id,nombre,descripcion,latitud,longitud,nivel_zoom,estado',
             'archivos.file',
         ])->withCount('hijos');
@@ -54,7 +55,14 @@ final class EventService
             || $actor->hasPermission('events.update')
             || $actor->hasPermission('events.delete');
 
-        if (! $manageAll || $this->orgAccess->shouldScopeByOrganization($actor)) {
+        $manageParentTree = false;
+        if (! empty($filters['evento_padre_id'])) {
+            $parentForScope = Event::query()->find((int) $filters['evento_padre_id']);
+            $manageParentTree = $parentForScope !== null
+                && $this->actorCanManageEventTree($actor, $parentForScope);
+        }
+
+        if (! $manageParentTree && (! $manageAll || $this->orgAccess->shouldScopeByOrganization($actor))) {
             if (! $this->orgAccess->bypassesOrganizationScope($actor)) {
                 $query->visibleTo($actor);
             }
@@ -243,13 +251,9 @@ final class EventService
 
     public function isCampamentoAccessible(User $actor, Event $event): bool
     {
-        $root = $event;
-        for ($guard = 0; $root->evento_padre_id && $guard < 12; $guard++) {
-            $parent = Event::query()->find($root->evento_padre_id);
-            if (! $parent) {
-                return false;
-            }
-            $root = $parent;
+        $root = $this->rootEvent($event);
+        if ($event->evento_padre_id && (int) $root->id === (int) $event->id) {
+            return false;
         }
 
         $root->loadMissing('tipoEvento');
@@ -431,6 +435,19 @@ final class EventService
         }
     }
 
+    /**
+     * Quien puede editar el evento raíz administra el árbol completo,
+     * incluidos subeventos privados o de otra audiencia.
+     */
+    public function actorCanManageEventTree(User $actor, Event $event): bool
+    {
+        if ($this->orgAccess->bypassesOrganizationScope($actor)) {
+            return true;
+        }
+
+        return $actor->can('update', $this->rootEvent($event));
+    }
+
     public function find(int $id): Event
     {
         $query = Event::query()
@@ -445,6 +462,7 @@ final class EventService
                 'supervisores:id,name,email',
                 'criterios:id,nombre,descripcion,estado,orden',
                 'cuentaBancaria.qrFile',
+            'cuentasBancarias.qrFile',
                 'catalogLugar:id,nombre,descripcion,latitud,longitud,nivel_zoom,estado',
                 'archivos.file',
             ])
@@ -711,6 +729,8 @@ final class EventService
             $data['usar_lotes'] = $data['usar_lotes'] ?? false;
             $data['usar_cabanas'] = $data['usar_cabanas'] ?? false;
             $this->applyLugarSnapshot($data);
+            [$data, $cuentaIds, $syncCuentas] = $this->extractCuentasBancarias($data);
+            $this->applyDirectorInfoVisibility($data);
 
             if (! empty($data['evento_padre_id']) && ! isset($data['orden'])) {
                 $data['orden'] = (int) Event::query()
@@ -721,6 +741,9 @@ final class EventService
             }
 
             $event = Event::query()->create($data);
+            if ($syncCuentas) {
+                $this->syncCuentasBancarias($event, $cuentaIds);
+            }
             $this->syncOrganizaciones($event, $orgIds);
             $this->syncTiposOrganizacion($event, $tipoIds);
             $juezConflicts = [];
@@ -750,6 +773,7 @@ final class EventService
                 'supervisores:id,name,email',
                 'criterios:id,nombre,descripcion,estado,orden',
                 'cuentaBancaria.qrFile',
+            'cuentasBancarias.qrFile',
                 'catalogLugar:id,nombre,descripcion,latitud,longitud,nivel_zoom,estado',
             ]);
             $this->auditLogger->log('events', 'create', null, $event->toArray(), $event);
@@ -826,7 +850,14 @@ final class EventService
 
         return DB::transaction(function () use ($event, $data, $hasOrgs, $orgIds, $hasTipos, $tipoIds, $hasJueces, $juezIds, $hasSupervisores, $supervisorIds, $hasCriterios, $criterios) {
             $old = $event->load(['organizaciones', 'tiposOrganizacion', 'jueces', 'supervisores', 'criterios'])->toArray();
+            [$data, $cuentaIds, $syncCuentas] = $this->extractCuentasBancarias($data);
+            if (array_key_exists('visibilidad_director', $data)) {
+                $data['visibilidad_director'] = EventDirectorInfoVisibility::normalize($data['visibilidad_director']);
+            }
             $event->update($data);
+            if ($syncCuentas) {
+                $this->syncCuentasBancarias($event, $cuentaIds);
+            }
 
             if ($hasOrgs && is_array($orgIds)) {
                 $this->syncOrganizaciones($event, $orgIds);
@@ -868,6 +899,7 @@ final class EventService
                 'supervisores:id,name,email',
                 'criterios:id,nombre,descripcion,estado,orden',
                 'cuentaBancaria.qrFile',
+            'cuentasBancarias.qrFile',
                 'catalogLugar:id,nombre,descripcion,latitud,longitud,nivel_zoom,estado',
             ]);
             $this->auditLogger->log('events', 'update', $old, $event->toArray(), $event);
@@ -976,6 +1008,9 @@ final class EventService
         foreach (['categoria_ids', 'criterio_disponible_ids', 'tipos_evidencia', 'descuentos_directiva'] as $jsonKey) {
             $attrs[$jsonKey] = Event::normalizeJsonArray($source->getAttribute($jsonKey) ?? $attrs[$jsonKey] ?? []);
         }
+        $attrs['visibilidad_director'] = EventDirectorInfoVisibility::normalize(
+            $source->visibilidad_director ?? $attrs['visibilidad_director'] ?? null,
+        );
 
         $attrs['evento_padre_id'] = $newParentId;
         $attrs['created_by'] = $actor->id;
@@ -1325,6 +1360,27 @@ final class EventService
     /**
      * @param  array<string, mixed>  $data
      */
+    private function applyDirectorInfoVisibility(array &$data): void
+    {
+        if (array_key_exists('visibilidad_director', $data) && $data['visibilidad_director'] !== null) {
+            $data['visibilidad_director'] = EventDirectorInfoVisibility::normalize($data['visibilidad_director']);
+
+            return;
+        }
+
+        if (! empty($data['evento_padre_id'])) {
+            $parent = Event::query()->find((int) $data['evento_padre_id']);
+            $data['visibilidad_director'] = EventDirectorInfoVisibility::normalize($parent?->visibilidad_director);
+
+            return;
+        }
+
+        $data['visibilidad_director'] = EventDirectorInfoVisibility::defaults();
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
     private function assertHierarchyAndSiteDates(array $data, ?Event $current): void
     {
         $padreId = isset($data['evento_padre_id']) && $data['evento_padre_id'] !== null
@@ -1647,5 +1703,55 @@ final class EventService
         }
 
         return array_values(array_unique(array_map('intval', $ids)));
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array{0: array<string, mixed>, 1: list<int>, 2: bool}
+     */
+    private function extractCuentasBancarias(array $data): array
+    {
+        $hasIds = array_key_exists('cuenta_bancaria_ids', $data);
+        $hasId = array_key_exists('cuenta_bancaria_id', $data);
+        $ids = [];
+        if ($hasIds) {
+            $ids = array_values(array_filter($this->normalizeIds($data['cuenta_bancaria_ids'] ?? []), fn (int $id) => $id > 0));
+        } elseif ($hasId && $data['cuenta_bancaria_id']) {
+            $ids = [(int) $data['cuenta_bancaria_id']];
+        }
+
+        unset($data['cuenta_bancaria_ids']);
+        if ($hasIds || $hasId) {
+            $data['cuenta_bancaria_id'] = $ids[0] ?? null;
+        }
+
+        return [$data, $ids, $hasIds || $hasId];
+    }
+
+    /**
+     * @param  list<int>  $ids
+     */
+    private function syncCuentasBancarias(Event $event, array $ids): void
+    {
+        $sync = [];
+        foreach (array_values($ids) as $orden => $id) {
+            $sync[$id] = ['orden' => $orden];
+        }
+
+        $event->cuentasBancarias()->sync($sync);
+    }
+
+    private function rootEvent(Event $event): Event
+    {
+        $root = $event;
+        for ($guard = 0; $root->evento_padre_id && $guard < 12; $guard++) {
+            $parent = Event::query()->find($root->evento_padre_id);
+            if (! $parent) {
+                break;
+            }
+            $root = $parent;
+        }
+
+        return $root;
     }
 }

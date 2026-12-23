@@ -11,6 +11,7 @@ import Select from 'primevue/select'
 import MultiSelect from 'primevue/multiselect'
 import DatePicker from 'primevue/datepicker'
 import ToggleSwitch from 'primevue/toggleswitch'
+import Checkbox from 'primevue/checkbox'
 import Message from 'primevue/message'
 import PageLoader from '@/components/PageLoader.vue'
 import AppSearchField from '@/components/AppSearchField.vue'
@@ -38,7 +39,6 @@ import type {
   EventoNivelConjunto,
   EventoRolConjunto,
   EventoVisibilidad,
-  TipoEvento,
 } from '@/modules/events/types'
 import {
   addOneDay,
@@ -47,6 +47,12 @@ import {
   formatDateOnly,
   toApiDate,
 } from '@/modules/events/dateUtils'
+import {
+  assignDirectorInfoVisibility,
+  defaultDirectorInfoVisibility,
+  normalizeDirectorInfoVisibility,
+  type DirectorInfoVisibilityKey,
+} from '@/modules/events/directorInfoVisibility'
 
 type NavNode = {
   id: number
@@ -57,7 +63,6 @@ type NavNode = {
   maneja_fecha_fin: boolean
   organizacion_id: number | null
   puntaje_maximo: number | null
-  tipo_evento_id: number | null
   visibilidad: EventoVisibilidad
   juez_ids: number[]
   supervisor_ids: number[]
@@ -98,7 +103,6 @@ const loading = ref(false)
 const saving = ref(false)
 const items = ref<ClubEvent[]>([])
 const categorias = ref<CategoriaSubevento[]>([])
-const tiposEvento = ref<TipoEvento[]>([])
 const jueces = ref<Array<{ id: number; name: string; email?: string | null }>>([])
 const supervisores = ref<Array<{ id: number; name: string; email?: string | null }>>([])
 const criteriosBank = ref<CriterioEvaluacion[]>([])
@@ -143,7 +147,6 @@ const uploadingImage = ref(false)
 
 const activeParentId = computed(() => navStack.value.at(-1)?.id ?? props.parentId)
 const activeParentName = computed(() => navStack.value.at(-1)?.name ?? props.parentName)
-const contextTipoEventoId = computed(() => navStack.value.at(-1)?.tipo_evento_id ?? null)
 const contextVisibilidad = computed(
   () => navStack.value.at(-1)?.visibilidad ?? props.parentVisibilidad,
 )
@@ -153,7 +156,6 @@ const form = reactive({
   descripcion: '',
   reglas: '',
   categoria_subevento_id: null as number | null,
-  tipo_evento_id: null as number | null,
   puntaje_maximo: null as number | null,
   puntaje_por_participar: false,
   criterios_compartidos: true,
@@ -167,6 +169,7 @@ const form = reactive({
   resultado_esperado: null as number | null,
   resultado_esperado_etiqueta: '',
   mostrar_resultados_participantes: true,
+  visibilidad_director: defaultDirectorInfoVisibility(),
   participantes_min: null as number | null,
   participantes_max: null as number | null,
   permite_inscribir_no_participantes: false,
@@ -677,12 +680,21 @@ function applyParentDefaults(): void {
   const end = dateOnly(contextEndsAt())
   form.starts_at = start
   form.ends_at = end
-  form.tipo_evento_id = contextTipoEventoId.value
   form.visibilidad = contextVisibilidad.value
   form.juez_ids = contextJuezIds()
   form.supervisor_ids = contextSupervisorIds()
   opts.esEnSitio = contextEsEnSitio()
   opts.manejaFechaFin = contextManejaFechaFin()
+  assignDirectorInfoVisibility(form.visibilidad_director, contextDirectorVisibility())
+}
+
+function contextDirectorVisibility() {
+  const parentId = activeParentId.value
+  if (parentId) {
+    const parent = findInTree(items.value, parentId)
+    if (parent) return normalizeDirectorInfoVisibility(parent.visibilidad_director)
+  }
+  return defaultDirectorInfoVisibility()
 }
 
 function isoToApiDate(iso: string): string {
@@ -758,7 +770,6 @@ const childForm = reactive({
   name: '',
   descripcion: '',
   reglas: '',
-  tipo_evento_id: null as number | null,
   puntaje_maximo: null as number | null,
   puntaje_por_participar: false,
   criterios_compartidos: true,
@@ -771,6 +782,7 @@ const childForm = reactive({
   resultado_esperado: null as number | null,
   resultado_esperado_etiqueta: '',
   mostrar_resultados_participantes: true,
+  visibilidad_director: defaultDirectorInfoVisibility(),
   participantes_min: null as number | null,
   participantes_max: null as number | null,
   permite_inscribir_no_participantes: false,
@@ -894,7 +906,6 @@ function resetChildForm(): void {
   childForm.name = ''
   childForm.descripcion = ''
   childForm.reglas = form.reglas || ''
-  childForm.tipo_evento_id = form.tipo_evento_id
   childForm.puntaje_maximo = 100
   childForm.puntaje_por_participar = false
   childForm.criterios_compartidos = true
@@ -907,6 +918,7 @@ function resetChildForm(): void {
   childForm.resultado_esperado = null
   childForm.resultado_esperado_etiqueta = ''
   childForm.mostrar_resultados_participantes = true
+  assignDirectorInfoVisibility(childForm.visibilidad_director, defaultDirectorInfoVisibility())
   childForm.participantes_min = 1
   childForm.participantes_max = null
   childForm.permite_inscribir_no_participantes = false
@@ -953,7 +965,6 @@ function fillChildFromEvent(item: ClubEvent): void {
   childForm.name = item.name
   childForm.descripcion = item.descripcion ?? ''
   childForm.reglas = item.reglas ?? ''
-  childForm.tipo_evento_id = item.tipo_evento_id ?? form.tipo_evento_id
   childForm.puntaje_maximo = item.puntaje_maximo ?? null
   childForm.puntaje_por_participar = !!item.puntaje_por_participar
   childForm.criterios_compartidos = item.criterios_compartidos !== false
@@ -976,6 +987,7 @@ function fillChildFromEvent(item: ClubEvent): void {
   childForm.resultado_esperado = item.resultado_esperado ?? null
   childForm.resultado_esperado_etiqueta = item.resultado_esperado_etiqueta ?? ''
   childForm.mostrar_resultados_participantes = item.mostrar_resultados_participantes !== false
+  assignDirectorInfoVisibility(childForm.visibilidad_director, item.visibilidad_director)
   childForm.participantes_min = item.participantes_min ?? null
   childForm.participantes_max = item.participantes_max ?? null
   childForm.permite_inscribir_no_participantes = !!item.permite_inscribir_no_participantes
@@ -1063,6 +1075,7 @@ function openCreateNested(): void {
   childHostName.value = form.name
   childHostCategoriaId.value = form.categoria_subevento_id
   resetChildForm()
+  assignDirectorInfoVisibility(childForm.visibilidad_director, form.visibilidad_director)
   childDrawerVisible.value = true
 }
 
@@ -1172,7 +1185,7 @@ async function saveChildSubevent(): Promise<void> {
       evento_padre_id: parentId,
       organizacion_id: contextOrganizacionId(),
       categoria_subevento_id: childHostCategoriaId.value ?? form.categoria_subevento_id,
-      tipo_evento_id: childForm.tipo_evento_id ?? form.tipo_evento_id,
+      tipo_evento_id: null,
       puntaje_maximo: childOpts.manejaPuntaje ? childForm.puntaje_maximo : null,
       puntaje_desde_hijos: false,
       puntaje_por_participar: childOpts.manejaPuntaje && childForm.puntaje_por_participar,
@@ -1201,6 +1214,7 @@ async function saveChildSubevent(): Promise<void> {
           ? childForm.resultado_esperado_etiqueta.trim() || null
           : null,
       mostrar_resultados_participantes: childForm.mostrar_resultados_participantes !== false,
+      visibilidad_director: normalizeDirectorInfoVisibility(childForm.visibilidad_director),
       participantes_min:
         childOpts.controlParticipantes &&
         childForm.permite_inscribir_no_participantes &&
@@ -1371,6 +1385,7 @@ function resetForm(): void {
   form.resultado_esperado = null
   form.resultado_esperado_etiqueta = ''
   form.mostrar_resultados_participantes = true
+  assignDirectorInfoVisibility(form.visibilidad_director, defaultDirectorInfoVisibility())
   form.participantes_min = 1
   form.participantes_max = null
   form.permite_inscribir_no_participantes = false
@@ -1434,12 +1449,12 @@ function openCreateChild(item: ClubEvent): void {
   resetChildForm()
   childForm.starts_at = dateOnly(item.starts_at) || dateOnly(contextStartsAt())
   childForm.ends_at = dateOnly(item.ends_at) || dateOnly(contextEndsAt())
-  childForm.tipo_evento_id = item.tipo_evento_id ?? childForm.tipo_evento_id
   childForm.reglas = item.reglas || childForm.reglas
   childForm.juez_ids = [...(item.juez_ids ?? item.jueces?.map((j) => j.id) ?? childForm.juez_ids)]
   childForm.supervisor_ids = [
     ...(item.supervisor_ids ?? item.supervisores?.map((s) => s.id) ?? childForm.supervisor_ids),
   ]
+  assignDirectorInfoVisibility(childForm.visibilidad_director, item.visibilidad_director)
   childOpts.esEnSitio = item.es_en_sitio ?? true
   childDrawerVisible.value = true
 }
@@ -1451,7 +1466,6 @@ function openEdit(item: ClubEvent): void {
   form.descripcion = item.descripcion || ''
   form.reglas = item.reglas || ''
   form.categoria_subevento_id = item.categoria_subevento_id ?? null
-  form.tipo_evento_id = item.tipo_evento_id ?? null
   form.puntaje_maximo = item.puntaje_maximo ?? null
   form.puntaje_por_participar = !!item.puntaje_por_participar
   form.criterios_compartidos = item.criterios_compartidos !== false
@@ -1475,6 +1489,7 @@ function openEdit(item: ClubEvent): void {
   form.resultado_esperado = item.resultado_esperado ?? null
   form.resultado_esperado_etiqueta = item.resultado_esperado_etiqueta ?? ''
   form.mostrar_resultados_participantes = item.mostrar_resultados_participantes !== false
+  assignDirectorInfoVisibility(form.visibilidad_director, item.visibilidad_director)
   form.participantes_min = item.participantes_min ?? null
   form.participantes_max = item.participantes_max ?? null
   form.permite_inscribir_no_participantes = !!item.permite_inscribir_no_participantes
@@ -1743,7 +1758,7 @@ async function saveSubevent(keepDrawerOpen = false): Promise<number | null> {
         : { evento_padre_id: editingParentId.value ?? activeParentId.value }),
       organizacion_id: contextOrganizacionId(),
       categoria_subevento_id: form.categoria_subevento_id,
-      tipo_evento_id: form.tipo_evento_id,
+      tipo_evento_id: null,
       puntaje_maximo: opts.puntajeDesdeHijos
         ? childrenScoreSum.value
         : opts.manejaPuntaje
@@ -1773,6 +1788,7 @@ async function saveSubevent(keepDrawerOpen = false): Promise<number | null> {
           ? form.resultado_esperado_etiqueta.trim() || null
           : null,
       mostrar_resultados_participantes: form.mostrar_resultados_participantes !== false,
+      visibilidad_director: normalizeDirectorInfoVisibility(form.visibilidad_director),
       participantes_min:
         opts.controlParticipantes &&
         form.permite_inscribir_no_participantes &&
@@ -1974,6 +1990,30 @@ async function patchSelectedEstado(estado: string): Promise<void> {
       ends_at: isoToApiDate(selected.value.ends_at),
       estado,
       is_active: estado === 'publicado',
+    })
+    await load()
+  } catch (error) {
+    errorMessage.value = getApiErrorMessage(error)
+  }
+}
+
+function selectedDirectorVisible(key: DirectorInfoVisibilityKey): boolean {
+  return normalizeDirectorInfoVisibility(selected.value?.visibilidad_director)[key]
+}
+
+async function patchSelectedDirectorVisibility(
+  key: DirectorInfoVisibilityKey,
+  visible: boolean,
+): Promise<void> {
+  if (!selected.value) return
+  const next = normalizeDirectorInfoVisibility(selected.value.visibilidad_director)
+  next[key] = visible
+  try {
+    await eventsService.update(selected.value.id, {
+      name: selected.value.name,
+      starts_at: isoToApiDate(selected.value.starts_at),
+      ends_at: isoToApiDate(selected.value.ends_at),
+      visibilidad_director: next,
     })
     await load()
   } catch (error) {
@@ -2445,21 +2485,18 @@ watch(categoriasDisponibles, (list) => {
 
 async function loadCategorias(): Promise<void> {
   try {
-    const [cats, tipos, juecesList, supervisoresList, criterios] = await Promise.all([
+    const [cats, juecesList, supervisoresList, criterios] = await Promise.all([
       eventsService.categoriasSubevento(),
-      eventsService.tipos(),
       eventsService.jueces(),
       eventsService.supervisores(),
       eventsService.criteriosEvaluacion(),
     ])
     categorias.value = cats
-    tiposEvento.value = tipos
     jueces.value = juecesList
     supervisores.value = supervisoresList
     criteriosBank.value = criterios
   } catch {
     categorias.value = []
-    tiposEvento.value = []
     jueces.value = []
     supervisores.value = []
     criteriosBank.value = []
@@ -2791,13 +2828,17 @@ onBeforeUnmount(() => {
           <div v-show="detailTab === 'info'" class="sub-detail__body">
             <h4>{{ t('events.wizard.shortDescription') }}</h4>
             <p>{{ selected.descripcion || t('events.wizard.previewPending') }}</p>
+            <p class="pj-muted sub-detail__director-lead">{{ t('events.wizard.subDirectorVisibleLead') }}</p>
             <ul class="meta-list">
               <li v-if="selected.puntaje_por_participar">
                 <i class="pi pi-verified" />
                 <span>{{ t('events.wizard.subOptScoreByParticipation') }}</span>
                 <strong>{{ t('common.yes') }}</strong>
               </li>
-              <li v-if="selected.puntaje_maximo != null || selected.es_calificable || selected.puntaje_desde_hijos">
+              <li
+                v-if="selected.puntaje_maximo != null || selected.es_calificable || selected.puntaje_desde_hijos"
+                class="has-director-check"
+              >
                 <i class="pi pi-star" />
                 <span>
                   {{
@@ -2812,16 +2853,34 @@ onBeforeUnmount(() => {
                     · {{ t('events.wizard.subScoreFromChildrenBadge') }}
                   </template>
                 </strong>
+                <Checkbox
+                  :model-value="selectedDirectorVisible('puntaje')"
+                  binary
+                  :title="t('events.wizard.subDirectorVisibleCheck')"
+                  @update:model-value="(value) => patchSelectedDirectorVisibility('puntaje', Boolean(value))"
+                />
               </li>
-              <li>
+              <li class="has-director-check">
                 <i class="pi pi-bookmark" />
                 <span>{{ t('events.tipoEvento') }}</span>
                 <strong>{{ selected.tipo_evento?.nombre || '—' }}</strong>
+                <Checkbox
+                  :model-value="selectedDirectorVisible('tipo_evento')"
+                  binary
+                  :title="t('events.wizard.subDirectorVisibleCheck')"
+                  @update:model-value="(value) => patchSelectedDirectorVisibility('tipo_evento', Boolean(value))"
+                />
               </li>
-              <li>
+              <li class="has-director-check">
                 <i class="pi pi-tag" />
                 <span>{{ t('events.wizard.subColCategory') }}</span>
                 <strong>{{ selected.categoria_subevento?.nombre || '—' }}</strong>
+                <Checkbox
+                  :model-value="selectedDirectorVisible('categoria')"
+                  binary
+                  :title="t('events.wizard.subDirectorVisibleCheck')"
+                  @update:model-value="(value) => patchSelectedDirectorVisibility('categoria', Boolean(value))"
+                />
               </li>
               <li v-if="selected.requiere_puesto_entrega">
                 <i class="pi pi-map-marker" />
@@ -2880,7 +2939,7 @@ onBeforeUnmount(() => {
                 <span>{{ t('events.wizard.subOptJoint') }}</span>
                 <strong>{{ conjuntoSummary(selected.nivel_conjunto, selected.rol_conjunto) }}</strong>
               </li>
-              <li v-if="selected.maneja_fecha_fin">
+              <li v-if="selected.maneja_fecha_fin" class="has-director-check">
                 <i class="pi pi-calendar-times" />
                 <span>{{ t('events.endsAt') }}</span>
                 <strong>
@@ -2890,6 +2949,12 @@ onBeforeUnmount(() => {
                       : '—'
                   }}
                 </strong>
+                <Checkbox
+                  :model-value="selectedDirectorVisible('fecha_fin')"
+                  binary
+                  :title="t('events.wizard.subDirectorVisibleCheck')"
+                  @update:model-value="(value) => patchSelectedDirectorVisibility('fecha_fin', Boolean(value))"
+                />
               </li>
               <li v-if="selected.maneja_fecha_fin">
                 <i class="pi pi-lock" />
@@ -2935,7 +3000,7 @@ onBeforeUnmount(() => {
                 <span>{{ t('events.wizard.subOptEvidence') }}</span>
                 <strong>{{ evidenciaTiposLabel(selected.tipos_evidencia) }}</strong>
               </li>
-              <li>
+              <li class="has-director-check">
                 <i class="pi pi-user" />
                 <span>{{ t('events.wizard.subJudge') }}</span>
                 <strong>
@@ -2950,8 +3015,14 @@ onBeforeUnmount(() => {
                     )
                   }}
                 </strong>
+                <Checkbox
+                  :model-value="selectedDirectorVisible('jueces')"
+                  binary
+                  :title="t('events.wizard.subDirectorVisibleCheck')"
+                  @update:model-value="(value) => patchSelectedDirectorVisibility('jueces', Boolean(value))"
+                />
               </li>
-              <li>
+              <li class="has-director-check">
                 <i class="pi pi-eye" />
                 <span>{{ t('events.wizard.subSupervisor') }}</span>
                 <strong>
@@ -2966,6 +3037,12 @@ onBeforeUnmount(() => {
                     )
                   }}
                 </strong>
+                <Checkbox
+                  :model-value="selectedDirectorVisible('supervisores')"
+                  binary
+                  :title="t('events.wizard.subDirectorVisibleCheck')"
+                  @update:model-value="(value) => patchSelectedDirectorVisibility('supervisores', Boolean(value))"
+                />
               </li>
             </ul>
             <div class="tips-mini">
@@ -3070,18 +3147,6 @@ onBeforeUnmount(() => {
           <small class="pj-muted">{{ t('events.wizard.subRulesHint') }}</small>
         </div>
         <div class="field-grid">
-          <div class="field">
-            <label>{{ t('events.tipoEvento') }}</label>
-            <Select
-              v-model="form.tipo_evento_id"
-              :options="tiposEvento"
-              option-label="nombre"
-              option-value="id"
-              show-clear
-              :placeholder="t('events.tipoEventoPlaceholder')"
-              class="w-full"
-            />
-          </div>
           <div v-if="selectedCategoria?.maneja_fecha_inicio" class="field">
             <label>{{ t('events.startsAt') }}</label>
             <DatePicker
@@ -3239,18 +3304,6 @@ onBeforeUnmount(() => {
           <small class="pj-muted">{{ t('events.wizard.subRulesHint') }}</small>
         </div>
         <div class="field-grid">
-          <div class="field">
-            <label>{{ t('events.tipoEvento') }}</label>
-            <Select
-              v-model="childForm.tipo_evento_id"
-              :options="tiposEvento"
-              option-label="nombre"
-              option-value="id"
-              show-clear
-              :placeholder="t('events.tipoEventoPlaceholder')"
-              class="w-full"
-            />
-          </div>
           <div class="field">
             <label>{{ t('events.startsAt') }}</label>
             <DatePicker
@@ -3825,6 +3878,17 @@ onBeforeUnmount(() => {
   align-items: center;
   font-size: 0.84rem;
   color: var(--pj-text);
+}
+
+.sub-detail__director-lead {
+  margin: 0.35rem 0 0.65rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: #5b6b82;
+}
+
+.meta-list li.has-director-check {
+  grid-template-columns: 1.1rem minmax(0, 1fr) auto auto;
 }
 
 .meta-list span,

@@ -45,6 +45,7 @@ final class EventListEnricher
                 ->exists()
             : false;
         $isJudge = $actor->can('evaluate', $rootModel);
+        $managesTree = $actor->can('update', $rootModel);
         $directorOrgId = $this->tryDirectorOrgId($actor);
         $payload['club_inscritos_propios'] = null;
         $payload['club_acompanantes_propios'] = null;
@@ -65,14 +66,18 @@ final class EventListEnricher
             return $this->withLotChoice($actor, $rootModel, $this->enrichForDirector($directorOrgId, $rootModel, $payload));
         }
 
-        return $this->withLotChoice($actor, $rootModel, $this->enrichForJudge($actor, $rootModel, $payload));
+        return $this->withLotChoice(
+            $actor,
+            $rootModel,
+            $this->enrichForJudge($actor, $rootModel, $payload, ! $managesTree),
+        );
     }
 
     /**
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    private function enrichForJudge(User $actor, Event $root, array $payload): array
+    private function enrichForJudge(User $actor, Event $root, array $payload, bool $pruneHidden = true): array
     {
         $scope = $this->judgeService->scopeForActor($root, $actor);
         $scoreableIds = $this->collectScoreableIds($root, $scope);
@@ -107,7 +112,7 @@ final class EventListEnricher
             ];
         }
 
-        return $this->mapJudgeTree($payload, $root, $scope, $statsByEvent, true);
+        return $this->mapJudgeTree($payload, $root, $scope, $statsByEvent, true, $pruneHidden);
     }
 
     /**
@@ -122,6 +127,7 @@ final class EventListEnricher
         array $scope,
         array $statsByEvent,
         bool $isRoot,
+        bool $pruneHidden = true,
     ): array {
         $id = (int) $payload['id'];
         $node = $id === (int) $root->id ? $root : $this->findNode($root, $id);
@@ -152,15 +158,15 @@ final class EventListEnricher
                 continue;
             }
             $childId = (int) ($child['id'] ?? 0);
-            if (! $scope['open'] && ! isset($scope['visible_ids'][$childId]) && ! isset($scope['assigned_ids'][$childId])) {
+            if ($pruneHidden && ! $scope['open'] && ! isset($scope['visible_ids'][$childId]) && ! isset($scope['assigned_ids'][$childId])) {
                 continue;
             }
-            $mappedChild = $this->mapJudgeTree($child, $root, $scope, $statsByEvent, false);
+            $mappedChild = $this->mapJudgeTree($child, $root, $scope, $statsByEvent, false, $pruneHidden);
             // Ocultar ramas vacías no asignadas sin hijos visibles.
             $hasKids = is_array($mappedChild['hijos'] ?? null) && ($mappedChild['hijos'] !== []);
             $childAsignado = ! empty($mappedChild['asignado_a_mi']);
             $childScoreable = ($mappedChild['progreso_juez'] ?? null) !== null;
-            if ($scope['open'] || $childAsignado || $hasKids || $childScoreable) {
+            if (! $pruneHidden || $scope['open'] || $childAsignado || $hasKids || $childScoreable) {
                 $mapped[] = $mappedChild;
             }
         }

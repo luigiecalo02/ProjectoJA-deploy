@@ -1,18 +1,26 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Dialog from 'primevue/dialog'
 import Button from 'primevue/button'
 
-const VIEW = 280
+const CIRCLE_VIEW = 280
+const RECT_VIEW_W = 360
 const OUTPUT = 512
+const RECT_MAX_EDGE = 1600
 const MIN_ZOOM = 1
 const MAX_ZOOM = 4
 
-const props = defineProps<{
-  visible: boolean
-  file: File | null
-}>()
+const props = withDefaults(
+  defineProps<{
+    visible: boolean
+    file: File | null
+    aspectRatio?: number
+    shape?: 'circle' | 'rect'
+    hint?: string
+  }>(),
+  { aspectRatio: 1, shape: 'circle' },
+)
 
 const emit = defineEmits<{
   'update:visible': [value: boolean]
@@ -29,12 +37,20 @@ const offsetY = ref(0)
 const ready = ref(false)
 const exporting = ref(false)
 const imageEl = ref<HTMLImageElement | null>(null)
+const stageEl = ref<HTMLElement | null>(null)
+const viewW = ref(CIRCLE_VIEW)
+const viewH = ref(CIRCLE_VIEW)
 
 let drag: { x: number; y: number; ox: number; oy: number } | null = null
+let resizeObserver: ResizeObserver | null = null
+
+const isRect = computed(() => props.shape === 'rect')
+const aspect = computed(() => (props.aspectRatio > 0 ? props.aspectRatio : 1))
+const preferredW = computed(() => (isRect.value ? RECT_VIEW_W : CIRCLE_VIEW))
 
 const coverScale = computed(() => {
   if (!naturalW.value || !naturalH.value) return 1
-  return Math.max(VIEW / naturalW.value, VIEW / naturalH.value)
+  return Math.max(viewW.value / naturalW.value, viewH.value / naturalH.value)
 })
 
 const displayW = computed(() => naturalW.value * coverScale.value * zoom.value)
@@ -46,23 +62,53 @@ const imageStyle = computed(() => ({
   transform: `translate(${offsetX.value}px, ${offsetY.value}px)`,
 }))
 
+const stageStyle = computed(() => ({
+  height: `${viewH.value}px`,
+}))
+
+function syncViewSize(): void {
+  const measured = stageEl.value ? Math.round(stageEl.value.clientWidth) : 0
+  const nextW = measured > 0 ? Math.min(preferredW.value, measured) : preferredW.value
+  const nextH = Math.max(1, Math.round(nextW / aspect.value))
+  const changed = nextW !== viewW.value || nextH !== viewH.value
+  viewW.value = nextW
+  viewH.value = nextH
+  if (changed && ready.value) center()
+}
+
+async function bindStage(): Promise<void> {
+  resizeObserver?.disconnect()
+  await nextTick()
+  if (!stageEl.value) await nextTick()
+  const el = stageEl.value
+  if (!el) return
+  resizeObserver = new ResizeObserver(() => syncViewSize())
+  resizeObserver.observe(el)
+  syncViewSize()
+}
+
+const dialogStyle = computed(() => ({
+  width: isRect.value ? 'min(520px, 96vw)' : 'min(420px, 96vw)',
+}))
+
 function clamp(): void {
-  offsetX.value = Math.min(0, Math.max(VIEW - displayW.value, offsetX.value))
-  offsetY.value = Math.min(0, Math.max(VIEW - displayH.value, offsetY.value))
+  offsetX.value = Math.min(0, Math.max(viewW.value - displayW.value, offsetX.value))
+  offsetY.value = Math.min(0, Math.max(viewH.value - displayH.value, offsetY.value))
 }
 
 function center(): void {
-  offsetX.value = (VIEW - displayW.value) / 2
-  offsetY.value = (VIEW - displayH.value) / 2
+  offsetX.value = (viewW.value - displayW.value) / 2
+  offsetY.value = (viewH.value - displayH.value) / 2
   clamp()
 }
 
 watch(zoom, (next, prev) => {
   if (!ready.value || !prev || next === prev) return
   const ratio = next / prev
-  const anchor = VIEW / 2
-  offsetX.value = anchor - (anchor - offsetX.value) * ratio
-  offsetY.value = anchor - (anchor - offsetY.value) * ratio
+  const anchorX = viewW.value / 2
+  const anchorY = viewH.value / 2
+  offsetX.value = anchorX - (anchorX - offsetX.value) * ratio
+  offsetY.value = anchorY - (anchorY - offsetY.value) * ratio
   clamp()
 })
 
@@ -84,6 +130,8 @@ function onLoad(): void {
   naturalW.value = img.naturalWidth
   naturalH.value = img.naturalHeight
   ready.value = true
+  void bindStage()
+  syncViewSize()
   center()
 }
 
@@ -121,20 +169,24 @@ async function apply(): Promise<void> {
     const scale = coverScale.value * zoom.value
     const sx = -offsetX.value / scale
     const sy = -offsetY.value / scale
-    const sourceSize = VIEW / scale
-    const out = Math.max(1, Math.min(OUTPUT, Math.round(sourceSize)))
+    const sourceW = viewW.value / scale
+    const sourceH = viewH.value / scale
+    const maxEdge = isRect.value ? RECT_MAX_EDGE : OUTPUT
+    const fit = Math.min(1, maxEdge / Math.max(sourceW, sourceH))
+    const outW = Math.max(1, Math.round(sourceW * fit))
+    const outH = Math.max(1, Math.round(sourceH * fit))
     const canvas = document.createElement('canvas')
-    canvas.width = out
-    canvas.height = out
+    canvas.width = outW
+    canvas.height = outH
     const context = canvas.getContext('2d')
     if (!context) return
-    context.drawImage(img, sx, sy, sourceSize, sourceSize, 0, 0, out, out)
+    context.drawImage(img, sx, sy, sourceW, sourceH, 0, 0, outW, outH)
     const type = file.type === 'image/png' || file.type === 'image/webp' ? file.type : 'image/jpeg'
     const blob = await new Promise<Blob | null>((resolve) => {
       canvas.toBlob(resolve, type, 0.92)
     })
     if (!blob) return
-    const base = file.name.replace(/\.[^.]+$/, '') || 'logo'
+    const base = file.name.replace(/\.[^.]+$/, '') || 'imagen'
     const ext = type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg'
     emit('confirm', new File([blob], `${base}.${ext}`, { type, lastModified: Date.now() }))
     emit('update:visible', false)
@@ -147,7 +199,19 @@ function close(): void {
   emit('update:visible', false)
 }
 
+watch(
+  () => [props.visible, props.shape, props.aspectRatio] as const,
+  async ([visible]) => {
+    if (!visible) {
+      resizeObserver?.disconnect()
+      return
+    }
+    await bindStage()
+  },
+)
+
 onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
   if (url.value) URL.revokeObjectURL(url.value)
 })
 </script>
@@ -156,15 +220,20 @@ onBeforeUnmount(() => {
   <Dialog
     :visible="visible"
     modal
+    append-to="body"
+    :base-z-index="1400"
     :header="t('media.cropTitle')"
-    :style="{ width: 'min(420px, 96vw)' }"
+    :style="dialogStyle"
     :closable="!exporting"
     :close-on-escape="!exporting"
     @update:visible="emit('update:visible', $event)"
   >
-    <p class="crop-hint">{{ t('media.cropHint') }}</p>
+    <p class="crop-hint">{{ hint || t('media.cropHint') }}</p>
     <div
+      ref="stageEl"
       class="stage"
+      :class="{ 'is-rect': isRect }"
+      :style="stageStyle"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
       @pointerup="onPointerUp"
@@ -180,7 +249,7 @@ onBeforeUnmount(() => {
         :style="imageStyle"
         @load="onLoad"
       />
-      <div class="stage__ring" />
+      <div class="stage__ring" :class="{ 'is-rect': isRect }" />
     </div>
     <label class="zoom">
       <span>{{ t('media.cropZoom') }}</span>
@@ -210,15 +279,18 @@ onBeforeUnmount(() => {
 
 .stage {
   position: relative;
-  width: 280px;
-  height: 280px;
-  max-width: 100%;
+  width: 100%;
+  max-width: 280px;
   margin: 0 auto;
   overflow: hidden;
   border-radius: 12px;
   background: #0b1b33;
   touch-action: none;
   cursor: grab;
+}
+
+.stage.is-rect {
+  max-width: 360px;
 }
 
 .stage:active {
@@ -244,11 +316,16 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
+.stage__ring.is-rect {
+  border-radius: 10px;
+  box-shadow: none;
+}
+
 .zoom {
   display: grid;
   gap: 0.35rem;
   margin-top: 0.85rem;
-  color: var(--pj-text);
+  color: #071e48;
   font-size: 0.82rem;
   font-weight: 700;
 }

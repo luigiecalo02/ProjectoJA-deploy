@@ -16,6 +16,7 @@ import {
   type ParticipationEvalStatus,
 } from '@/modules/events/participationNodeStatus'
 import { eventsService } from '@/services/eventsService'
+import { directorCanSee } from '@/modules/events/directorInfoVisibility'
 import { getApiErrorMessage } from '@/services/api'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import type {
@@ -108,6 +109,7 @@ function toJudgeSubevento(node: ParticipationNode): JudgeSubevento {
     resultado_esperado: node.resultado_esperado,
     resultado_esperado_etiqueta: node.resultado_esperado_etiqueta,
     mostrar_resultados_participantes: node.mostrar_resultados_participantes !== false,
+    visibilidad_director: node.visibilidad_director,
     participantes_min: node.participantes_min,
     participantes_max: node.participantes_max,
     permite_inscribir_no_participantes: node.permite_inscribir_no_participantes,
@@ -145,14 +147,19 @@ function toJudgeTreeNode(node: ParticipationNode): JudgeTreeNode {
     id: node.id,
     name: node.name,
     image_url: node.image_url,
-    puntaje_maximo: node.puntaje_maximo,
     puntaje_obtenido: node.calificacion?.puntaje_obtenido ?? null,
     es_calificable: node.es_calificable,
     requiere_evidencia: node.requiere_evidencia,
     icono: node.icono || node.categoria_subevento?.icono || node.tipo_evento?.icono || 'pi pi-flag',
     color: node.color || node.categoria_subevento?.color || node.tipo_evento?.color || null,
-    categoria: node.categoria_subevento?.nombre || null,
-    tipo: node.tipo_evento?.nombre || null,
+    categoria: directorCanSee(node.visibilidad_director, 'categoria')
+      ? node.categoria_subevento?.nombre || null
+      : null,
+    tipo: directorCanSee(node.visibilidad_director, 'tipo_evento')
+      ? node.tipo_evento?.nombre || null
+      : null,
+    visibilidad_director: node.visibilidad_director,
+    puntaje_maximo: directorCanSee(node.visibilidad_director, 'puntaje') ? node.puntaje_maximo : null,
     hijos: (node.hijos || []).map(toJudgeTreeNode),
   }
 }
@@ -760,8 +767,10 @@ function cancelEvidenceEdit(): void {
           <i class="pi pi-star score-box__icon" />
           <strong>
             {{ node.calificacion ? node.calificacion.puntaje_obtenido : '—' }}
-            /
-            {{ node.puntaje_maximo ?? '—' }}
+            <template v-if="directorCanSee(node.visibilidad_director, 'puntaje')">
+              /
+              {{ node.puntaje_maximo ?? '—' }}
+            </template>
           </strong>
           <span>{{ t('events.maxScoreLabel') }}</span>
           <small v-if="node.calificacion?.es_promedio" class="score-box__avg">

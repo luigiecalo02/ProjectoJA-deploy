@@ -404,7 +404,7 @@ final class EventInscripcionService
                 'requiere_seguro' => (bool) $root->requiere_seguro,
                 'seguro_valor' => $root->seguro_valor,
                 'metodo_pago' => $root->metodo_pago,
-                'cuenta_bancaria' => $this->cuentasBancarias->toPayload($root->cuentaBancaria),
+                ...$this->cuentasBancarias->eventAccountsPayload($root),
             ],
             'miembros' => $personas->map(function (Persona $p) use ($batch, $cargosPorPersona) {
                 $c = $batch[(int) $p->id] ?? ['cubierta' => false, 'estado' => 'SIN_SEGURO', 'motivo' => null];

@@ -63,6 +63,7 @@ export type PublicEventoDetail = PublicEventoCard & {
   seguro_valor?: number | null
   metodo_pago?: string | null
   cuenta_bancaria?: PublicEventoCuenta | null
+  cuentas_bancarias?: PublicEventoCuenta[]
   noches: number
   oferta_cabana?: PublicEventoOfertaCabana | null
   lotes: PublicEventoLote[]

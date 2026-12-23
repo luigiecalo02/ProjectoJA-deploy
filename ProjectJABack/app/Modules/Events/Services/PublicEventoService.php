@@ -49,7 +49,7 @@ final class PublicEventoService
     public function findEligibleOrFail(int $id): Event
     {
         $event = $this->eligibleQuery()
-            ->with(['catalogLugar', 'cuentaBancaria.qrFile'])
+            ->with(['catalogLugar', 'cuentaBancaria.qrFile', 'cuentasBancarias.qrFile'])
             ->whereKey($id)
             ->first();
 
@@ -103,7 +103,7 @@ final class PublicEventoService
             'requiere_seguro' => (bool) $event->requiere_seguro,
             'seguro_valor' => $event->seguro_valor !== null ? (float) $event->seguro_valor : null,
             'metodo_pago' => $event->metodo_pago,
-            'cuenta_bancaria' => $this->cuentasBancarias->toPayload($event->cuentaBancaria),
+            ...$this->cuentasBancarias->eventAccountsPayload($event),
             'noches' => $dias,
             'oferta_cabana' => $ofertaCabana
                 ? [

@@ -181,10 +181,15 @@ const clubOrganizacionId = computed(() => auth.contexto?.organizacion_id ?? null
 const clubId = computed(() => auth.contexto?.club_id ?? null)
 const clubOrgName = computed(() => auth.contexto?.organizacion_nombre ?? '')
 const clubLogoUrl = computed(() => resolveFileUrl(auth.contexto?.club_logo_url))
-const bankAccount = computed(() => roster.value?.evento.cuenta_bancaria ?? null)
-const bankAccountQrUrl = computed(
-  () => resolveFileUrl(bankAccount.value?.qr_url) || bankAccount.value?.qr_url || null,
-)
+const bankAccounts = computed(() => {
+  const fromList = roster.value?.evento.cuentas_bancarias ?? []
+  if (fromList.length) return fromList
+  return roster.value?.evento.cuenta_bancaria ? [roster.value.evento.cuenta_bancaria] : []
+})
+
+function bankAccountQrUrl(account: { qr_url?: string | null }): string | null {
+  return resolveFileUrl(account.qr_url) || account.qr_url || null
+}
 
 function bankAccountTipoLabel(tipo?: string | null): string {
   if (!tipo) return '—'
@@ -2157,37 +2162,43 @@ onMounted(() => void loadData())
         <aside v-if="roster?.evento.requiere_pago" class="bank-account-card">
           <h3>{{ t('events.enrollBankAccountTitle') }}</h3>
           <p v-if="roster.evento.metodo_pago" class="pj-muted">{{ roster.evento.metodo_pago }}</p>
-          <div v-if="bankAccount" class="bank-account-card__body">
-            <dl>
-              <div>
-                <dt>{{ t('settings.bankAccounts.nombre') }}</dt>
-                <dd>{{ bankAccount.nombre }}</dd>
-              </div>
-              <div v-if="bankAccount.banco">
-                <dt>{{ t('settings.bankAccounts.banco') }}</dt>
-                <dd>{{ bankAccount.banco }}</dd>
-              </div>
-              <div>
-                <dt>{{ t('settings.bankAccounts.tipo') }}</dt>
-                <dd>{{ bankAccountTipoLabel(bankAccount.tipo_cuenta) }}</dd>
-              </div>
-              <div>
-                <dt>{{ t('settings.bankAccounts.numero') }}</dt>
-                <dd>{{ bankAccount.numero_cuenta }}</dd>
-              </div>
-              <div v-if="bankAccount.titular">
-                <dt>{{ t('settings.bankAccounts.titular') }}</dt>
-                <dd>{{ bankAccount.titular }}</dd>
-              </div>
-              <div v-if="bankAccount.identificacion_titular">
-                <dt>{{ t('settings.bankAccounts.identificacion') }}</dt>
-                <dd>{{ bankAccount.identificacion_titular }}</dd>
-              </div>
-            </dl>
-            <figure v-if="bankAccountQrUrl" class="bank-account-card__qr">
-              <img :src="bankAccountQrUrl" :alt="t('settings.bankAccounts.qr')" />
-              <figcaption>{{ t('settings.bankAccounts.qr') }}</figcaption>
-            </figure>
+          <div v-if="bankAccounts.length" class="bank-account-card__list">
+            <div
+              v-for="account in bankAccounts"
+              :key="account.id"
+              class="bank-account-card__body"
+            >
+              <dl>
+                <div>
+                  <dt>{{ t('settings.bankAccounts.nombre') }}</dt>
+                  <dd>{{ account.nombre }}</dd>
+                </div>
+                <div v-if="account.banco">
+                  <dt>{{ t('settings.bankAccounts.banco') }}</dt>
+                  <dd>{{ account.banco }}</dd>
+                </div>
+                <div>
+                  <dt>{{ t('settings.bankAccounts.tipo') }}</dt>
+                  <dd>{{ bankAccountTipoLabel(account.tipo_cuenta) }}</dd>
+                </div>
+                <div>
+                  <dt>{{ t('settings.bankAccounts.numero') }}</dt>
+                  <dd>{{ account.numero_cuenta }}</dd>
+                </div>
+                <div v-if="account.titular">
+                  <dt>{{ t('settings.bankAccounts.titular') }}</dt>
+                  <dd>{{ account.titular }}</dd>
+                </div>
+                <div v-if="account.identificacion_titular">
+                  <dt>{{ t('settings.bankAccounts.identificacion') }}</dt>
+                  <dd>{{ account.identificacion_titular }}</dd>
+                </div>
+              </dl>
+              <figure v-if="bankAccountQrUrl(account)" class="bank-account-card__qr">
+                <img :src="bankAccountQrUrl(account)!" :alt="t('settings.bankAccounts.qr')" />
+                <figcaption>{{ t('settings.bankAccounts.qr') }}</figcaption>
+              </figure>
+            </div>
           </div>
           <Message v-else severity="warn" :closable="false">
             {{ t('events.enrollBankAccountEmpty') }}
@@ -3250,6 +3261,7 @@ onMounted(() => void loadData())
 .overall-additions li span { color: var(--pj-text-muted); }
 .bank-account-card { display: grid; gap: .7rem; padding: .9rem 1rem; border: 1px solid var(--pj-border); border-radius: 12px; background: color-mix(in srgb, var(--p-primary-color) 5%, transparent); }
 .bank-account-card h3 { margin: 0; font-size: 1rem; }
+.bank-account-card__list { display: grid; gap: .85rem; }
 .bank-account-card__body { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem; align-items: start; }
 .bank-account-card dl { display: grid; gap: .4rem; margin: 0; }
 .bank-account-card dl > div { display: grid; gap: .1rem; }

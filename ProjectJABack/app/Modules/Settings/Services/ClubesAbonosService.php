@@ -93,6 +93,7 @@ final class ClubesAbonosService
                     'items' => 1,
                     'pendientes' => ($comprometido - $abonado) > 0.009 ? 1 : 0,
                     'cuenta_bancaria' => $this->cuentas->forAbono($row->evento?->cuentaBancaria, $orgId),
+                    'cuentas_bancarias' => $this->cuentas->forEvent($row->evento, $orgId),
                     'pedidos' => $detalle ? $this->pedidos($row) : [],
                     'abonos' => $detalle
                         ? $visibles->map(fn (EventoParticipacionAbono $abono) => $this->presentacion->movimiento($abono))->values()->all()
@@ -722,6 +723,7 @@ final class ClubesAbonosService
                 'persona.user',
                 'evento.tipoEvento',
                 'evento.cuentaBancaria.qrFile',
+                'evento.cuentasBancarias.qrFile',
                 'evento.gananciaEclesiastica.distribucion',
                 'ventas.producto',
             ])
@@ -954,6 +956,7 @@ final class ClubesAbonosService
                 'items' => $rows->count(),
                 'pendientes' => $rows->where('pendiente', '>', 0)->count(),
                 'cuenta_bancaria' => $first['cuenta_bancaria'] ?? null,
+                'cuentas_bancarias' => $first['cuentas_bancarias'] ?? [],
                 'abonos' => [],
             ];
         })->sortByDesc('starts_at')->values();

@@ -39,6 +39,10 @@ final class EventPolicy
             return true;
         }
 
+        if ($this->managesDescendantTree($actor, $event)) {
+            return true;
+        }
+
         return $event->isVisibleTo($actor);
     }
 
@@ -66,6 +70,10 @@ final class EventPolicy
             return true;
         }
 
+        if ($this->managesDescendantTree($actor, $event)) {
+            return true;
+        }
+
         return $event->isVisibleTo($actor);
     }
 
@@ -79,6 +87,10 @@ final class EventPolicy
             return true;
         }
 
+        if ($this->managesDescendantTree($actor, $event)) {
+            return true;
+        }
+
         return $event->isVisibleTo($actor);
     }
 
@@ -89,6 +101,10 @@ final class EventPolicy
         }
 
         if ($this->orgAccess->bypassesOrganizationScope($actor)) {
+            return true;
+        }
+
+        if ($this->managesDescendantTree($actor, $event)) {
             return true;
         }
 
@@ -203,6 +219,23 @@ final class EventPolicy
             return true;
         }
 
+        if ($this->managesDescendantTree($actor, $event)) {
+            return true;
+        }
+
         return $event->isVisibleTo($actor);
+    }
+
+    /**
+     * Quien edita el evento raíz puede abrir y administrar los subeventos,
+     * aunque sean privados o de otra audiencia.
+     */
+    private function managesDescendantTree(User $actor, Event $event): bool
+    {
+        if ($event->evento_padre_id === null) {
+            return false;
+        }
+
+        return $this->events->actorCanManageEventTree($actor, $event);
     }
 }

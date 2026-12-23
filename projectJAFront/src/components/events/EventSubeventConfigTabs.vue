@@ -18,9 +18,11 @@ import type {
   EventoNivelConjunto,
   EventoRolConjunto,
 } from '@/modules/events/types'
+import { DIRECTOR_INFO_VISIBILITY_KEYS } from '@/modules/events/directorInfoVisibility'
 import { iconBoxStyle } from '@/utils/iconVisual'
 
 export type SubeventOptionsTab =
+  | 'informacion'
   | 'calificaciones'
   | 'control'
   | 'evidencias'
@@ -56,6 +58,14 @@ export type SubeventEditorForm = {
   resultado_esperado: number | null
   resultado_esperado_etiqueta: string
   mostrar_resultados_participantes: boolean
+  visibilidad_director: {
+    puntaje: boolean
+    tipo_evento: boolean
+    categoria: boolean
+    fecha_fin: boolean
+    jueces: boolean
+    supervisores: boolean
+  }
   participantes_min: number | null
   participantes_max: number | null
   permite_inscribir_no_participantes: boolean
@@ -117,7 +127,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const optionsTab = ref<SubeventOptionsTab>('calificaciones')
+const optionsTab = ref<SubeventOptionsTab>('informacion')
 
 const evidenciaTipoOptions = computed(() => [
   { key: 'link' as const, label: t('events.wizard.subEvidenceLink') },
@@ -137,7 +147,15 @@ const criteriosSumOk = computed(() => {
   return Math.abs(criteriosSum.value - Number(props.form.puntaje_maximo)) < 0.01
 })
 
+const directorInfoRows = computed(() =>
+  DIRECTOR_INFO_VISIBILITY_KEYS.map((key) => ({
+    key,
+    label: t(`events.wizard.subDirectorVisible.${key}`),
+  })),
+)
+
 const hasConfig = computed(() => ({
+  informacion: DIRECTOR_INFO_VISIBILITY_KEYS.some((key) => props.form.visibilidad_director?.[key] === false),
   calificaciones:
     props.opts.manejaPuntaje ||
     props.opts.puntajeDesdeHijos ||
@@ -249,7 +267,7 @@ watch(
 watch(
   () => props.hideChildren,
   (hidden) => {
-    if (hidden && optionsTab.value === 'hijos') optionsTab.value = 'calificaciones'
+    if (hidden && optionsTab.value === 'hijos') optionsTab.value = 'informacion'
   },
 )
 
@@ -264,6 +282,13 @@ const recursosHasConfig = computed(
     <p class="sub-options__lead">{{ t('events.wizard.subOptionsLead') }}</p>
 
     <div class="sub-tabs sub-tabs--options">
+      <button
+        type="button"
+        :class="{ 'is-active': optionsTab === 'informacion', 'has-config': hasConfig.informacion }"
+        @click="optionsTab = 'informacion'"
+      >
+        {{ t('events.wizard.subTabInfo') }}
+      </button>
       <button
         type="button"
         :class="{ 'is-active': optionsTab === 'calificaciones', 'has-config': hasConfig.calificaciones }"
@@ -307,6 +332,16 @@ const recursosHasConfig = computed(
       >
         {{ t('events.wizard.subTabResources') }}
       </button>
+    </div>
+
+    <div v-show="optionsTab === 'informacion'" class="sub-options__pane">
+      <p class="pj-muted">{{ t('events.wizard.subDirectorVisibleLead') }}</p>
+      <div v-for="row in directorInfoRows" :key="row.key" class="sub-option">
+        <label class="sub-option__toggle">
+          <Checkbox v-model="form.visibilidad_director[row.key]" binary />
+          <span>{{ row.label }}</span>
+        </label>
+      </div>
     </div>
 
     <div v-show="optionsTab === 'calificaciones'" class="sub-options__pane">

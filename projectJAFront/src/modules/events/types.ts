@@ -5,6 +5,15 @@ export type EventoNivelConjunto = 'club' | 'iglesia' | 'distrito' | 'zona' | 'as
 
 export type EventoRolConjunto = 'director' | 'subdirector' | 'secretario' | 'tesorero' | 'pastor'
 
+export type DirectorInfoVisibility = {
+  puntaje: boolean
+  tipo_evento: boolean
+  categoria: boolean
+  fecha_fin: boolean
+  jueces: boolean
+  supervisores: boolean
+}
+
 export interface EventOrganizacionRef {
   id: number
   nombre: string
@@ -210,6 +219,7 @@ export interface ParticipationNode {
   resultado_esperado?: number | null
   resultado_esperado_etiqueta?: string | null
   mostrar_resultados_participantes?: boolean
+  visibilidad_director?: DirectorInfoVisibility | null
   participantes_min?: number | null
   participantes_max?: number | null
   permite_inscribir_no_participantes?: boolean
@@ -407,6 +417,7 @@ export interface JudgeSubevento {
   resultado_esperado?: number | null
   resultado_esperado_etiqueta?: string | null
   mostrar_resultados_participantes?: boolean
+  visibilidad_director?: DirectorInfoVisibility | null
   participantes_min?: number | null
   participantes_max?: number | null
   permite_inscribir_no_participantes?: boolean
@@ -457,6 +468,7 @@ export interface JudgeTreeNode {
   icono_tamano?: number | null
   categoria?: string | null
   tipo?: string | null
+  visibilidad_director?: DirectorInfoVisibility | null
   hijos?: JudgeTreeNode[]
 }
 
@@ -735,6 +747,7 @@ export interface ClubEvent {
   resultado_esperado?: number | null
   resultado_esperado_etiqueta?: string | null
   mostrar_resultados_participantes?: boolean
+  visibilidad_director?: DirectorInfoVisibility | null
   participantes_min?: number | null
   participantes_max?: number | null
   permite_inscribir_no_participantes?: boolean
@@ -773,7 +786,9 @@ export interface ClubEvent {
   fecha_limite_pago?: string | null
   metodo_pago?: string | null
   cuenta_bancaria_id?: number | null
+  cuenta_bancaria_ids?: number[]
   cuenta_bancaria?: CuentaBancaria | null
+  cuentas_bancarias?: CuentaBancaria[]
   requiere_seguro?: boolean
   tipo_seguro_id?: number | null
   seguro_valor?: number | null
@@ -913,6 +928,7 @@ export interface EventFormPayload {
   resultado_esperado?: number | null
   resultado_esperado_etiqueta?: string | null
   mostrar_resultados_participantes?: boolean
+  visibilidad_director?: DirectorInfoVisibility | null
   participantes_min?: number | null
   participantes_max?: number | null
   permite_inscribir_no_participantes?: boolean
@@ -952,6 +968,7 @@ export interface EventFormPayload {
   fecha_limite_pago?: string | null
   metodo_pago?: string | null
   cuenta_bancaria_id?: number | null
+  cuenta_bancaria_ids?: number[] | null
   requiere_seguro?: boolean
   tipo_seguro_id?: number | null
   seguro_valor?: number | null
@@ -1105,6 +1122,7 @@ export interface RosterCobertura {
     seguro_valor?: number | null
     metodo_pago?: string | null
     cuenta_bancaria?: CuentaBancaria | null
+    cuentas_bancarias?: CuentaBancaria[]
   }
   miembros: RosterCoberturaMiembro[]
 }

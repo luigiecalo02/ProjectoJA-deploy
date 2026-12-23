@@ -90,6 +90,69 @@ class CuentasBancariasApiTest extends TestCase
             'id' => $event->json('data.id'),
             'cuenta_bancaria_id' => $cuentaId,
         ]);
+        $this->assertDatabaseHas('evento_cuenta_bancaria', [
+            'evento_id' => $event->json('data.id'),
+            'cuenta_bancaria_id' => $cuentaId,
+        ]);
         $this->assertInstanceOf(Event::class, Event::query()->find($event->json('data.id')));
+    }
+
+    public function test_event_can_have_several_bank_accounts(): void
+    {
+        Sanctum::actingAs($this->admin());
+
+        $primera = $this->postJson('/api/v1/settings/cuentas-bancarias', [
+            'nombre' => 'Cuenta iglesia',
+            'banco' => 'Bancolombia',
+            'tipo_cuenta' => 'ahorros',
+            'numero_cuenta' => '111',
+        ])->assertCreated()->json('data.id');
+        $segunda = $this->postJson('/api/v1/settings/cuentas-bancarias', [
+            'nombre' => 'Cuenta asociación',
+            'banco' => 'Davivienda',
+            'tipo_cuenta' => 'corriente',
+            'numero_cuenta' => '222',
+        ])->assertCreated()->json('data.id');
+
+        $union = Organizacion::query()->create([
+            'organizacion_padre_id' => null,
+            'tipo_organizacion_id' => Organizacion::TIPO_UNION,
+            'nombre' => 'Unión Varias Cuentas',
+            'codigo' => 'UNVCT',
+            'estado' => true,
+        ]);
+
+        $created = $this->postJson('/api/v1/events', [
+            'name' => 'Evento con varias cuentas',
+            'starts_at' => '2026-08-01 08:00:00',
+            'ends_at' => '2026-08-03 18:00:00',
+            'organizacion_id' => $union->id,
+            'organizacion_ids' => [$union->id],
+            'requiere_pago' => true,
+            'cuenta_bancaria_ids' => [$primera, $segunda],
+        ])->assertCreated();
+
+        $created
+            ->assertJsonPath('data.cuenta_bancaria_id', $primera)
+            ->assertJsonPath('data.cuenta_bancaria_ids.0', $primera)
+            ->assertJsonPath('data.cuenta_bancaria_ids.1', $segunda)
+            ->assertJsonPath('data.cuentas_bancarias.0.numero_cuenta', '111')
+            ->assertJsonPath('data.cuentas_bancarias.1.numero_cuenta', '222');
+
+        $eventId = (int) $created->json('data.id');
+        $this->putJson("/api/v1/events/{$eventId}", [
+            'cuenta_bancaria_ids' => [$segunda, $primera],
+        ])->assertOk()
+            ->assertJsonPath('data.cuenta_bancaria_id', $segunda)
+            ->assertJsonPath('data.cuentas_bancarias.0.numero_cuenta', '222');
+
+        $this->assertDatabaseHas('evento_cuenta_bancaria', [
+            'evento_id' => $eventId,
+            'cuenta_bancaria_id' => $primera,
+        ]);
+        $this->assertDatabaseHas('evento_cuenta_bancaria', [
+            'evento_id' => $eventId,
+            'cuenta_bancaria_id' => $segunda,
+        ]);
     }
 }

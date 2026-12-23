@@ -3,6 +3,7 @@
 namespace App\Modules\Settings\Services;
 
 use App\Models\User;
+use App\Modules\Events\Models\Event;
 use App\Modules\Settings\Models\AppSetting;
 use App\Modules\Settings\Models\CuentaBancaria;
 use App\Modules\Shared\Models\StoredFile;
@@ -142,6 +143,24 @@ final class ClubesCuentasBancariasService
             ->first();
 
         return $fallback ? $this->payload($fallback) : null;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function forEvent(?Event $event, int $orgId): array
+    {
+        $list = [];
+        foreach ($event?->resolvedCuentasBancarias() ?? [] as $cuenta) {
+            $list[] = $this->payload($cuenta);
+        }
+        if ($list) {
+            return $list;
+        }
+
+        $fallback = $this->forAbono(null, $orgId);
+
+        return $fallback ? [$fallback] : [];
     }
 
     /**

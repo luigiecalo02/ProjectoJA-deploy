@@ -898,7 +898,11 @@ final class ClubesFinanzasService
     private function whereEventoDeCuentaBancaria($query, int $orgId, int $cuentaBancariaId)
     {
         return $query->where(function ($inner) use ($orgId, $cuentaBancariaId) {
-            $inner->where('cuenta_bancaria_id', $cuentaBancariaId);
+            $inner->where('cuenta_bancaria_id', $cuentaBancariaId)
+                ->orWhereHas(
+                    'cuentasBancarias',
+                    fn ($cuentas) => $cuentas->where('cuentas_bancarias.id', $cuentaBancariaId),
+                );
             if (! $this->orgHasAssignedCuentas($orgId)) {
                 $inner->orWhereNull('cuenta_bancaria_id');
             }
@@ -910,7 +914,10 @@ final class ClubesFinanzasService
         return $this->orgHasAssignedCuentas ??= Event::query()
             ->where('organizacion_id', $orgId)
             ->whereNull('evento_padre_id')
-            ->whereNotNull('cuenta_bancaria_id')
+            ->where(function ($query) {
+                $query->whereNotNull('cuenta_bancaria_id')
+                    ->orWhereHas('cuentasBancarias');
+            })
             ->tap(fn ($query) => $this->whereEventNotCancelled($query))
             ->whereHas('tipoEvento', fn ($tipo) => $tipo->where('slug', TipoEvento::SLUG_ACTIVIDAD_ECONOMICA))
             ->exists();
@@ -1234,8 +1241,11 @@ final class ClubesFinanzasService
     private function cuentaBancariaIdDelEvento(?Event $event, int $orgId): ?int
     {
         if ($event) {
-            $event->loadMissing('padre');
-            $id = (int) ($event->cuenta_bancaria_id ?: $event->padre?->cuenta_bancaria_id ?: 0);
+            $event->loadMissing(['padre.cuentasBancarias', 'padre.cuentaBancaria', 'cuentasBancarias', 'cuentaBancaria']);
+            $id = (int) ($event->resolvedCuentasBancarias()->first()?->id ?: 0);
+            if ($id <= 0 && $event->padre) {
+                $id = (int) ($event->padre->resolvedCuentasBancarias()->first()?->id ?: 0);
+            }
             if ($id > 0) {
                 return $id;
             }

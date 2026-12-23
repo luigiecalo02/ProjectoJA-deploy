@@ -101,6 +101,7 @@ class Event extends Model
         'resultado_esperado',
         'resultado_esperado_etiqueta',
         'mostrar_resultados_participantes',
+        'visibilidad_director',
         'participantes_min',
         'participantes_max',
         'permite_inscribir_no_participantes',
@@ -199,6 +200,7 @@ class Event extends Model
             'requiere_puesto_entrega' => 'boolean',
             'requiere_tiempo_entrega' => 'boolean',
             'mostrar_resultados_participantes' => 'boolean',
+            'visibilidad_director' => 'array',
             'resultado_esperado' => 'integer',
             'participantes_min' => 'integer',
             'participantes_max' => 'integer',
@@ -492,6 +494,29 @@ class Event extends Model
     public function cuentaBancaria(): BelongsTo
     {
         return $this->belongsTo(CuentaBancaria::class, 'cuenta_bancaria_id');
+    }
+
+    public function cuentasBancarias(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            CuentaBancaria::class,
+            'evento_cuenta_bancaria',
+            'evento_id',
+            'cuenta_bancaria_id',
+        )->withPivot('orden')->withTimestamps()->orderByPivot('orden');
+    }
+
+    /**
+     * @return Collection<int, CuentaBancaria>
+     */
+    public function resolvedCuentasBancarias(): Collection
+    {
+        $this->loadMissing(['cuentasBancarias.qrFile', 'cuentaBancaria.qrFile']);
+        if ($this->cuentasBancarias->isNotEmpty()) {
+            return $this->cuentasBancarias;
+        }
+
+        return collect($this->cuentaBancaria ? [$this->cuentaBancaria] : []);
     }
 
     public function gananciaEclesiastica(): BelongsTo

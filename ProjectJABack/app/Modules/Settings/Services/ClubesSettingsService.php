@@ -299,7 +299,8 @@ final class ClubesSettingsService
             $createPayload['ganancia_eclesiastica_id'] = $this->canChangeEventGanancia($actor)
                 ? $this->gananciaEclesiasticaId($data, $organizacionId)
                 : $this->defaultGananciaEclesiasticaId($organizacionId);
-            $createPayload['cuenta_bancaria_id'] = $this->cuentaBancariaId($data, $organizacionId);
+            $createPayload['cuenta_bancaria_ids'] = $this->cuentaBancariaIds($data, $organizacionId);
+            $createPayload['cuenta_bancaria_id'] = $createPayload['cuenta_bancaria_ids'][0] ?? null;
             $createPayload['capital'] = $this->capitalAmount($data);
         }
         $event = $this->eventService->create($actor, $createPayload);
@@ -344,7 +345,8 @@ final class ClubesSettingsService
             if ($this->canChangeEventGanancia($actor)) {
                 $payload['ganancia_eclesiastica_id'] = $this->gananciaEclesiasticaId($data, $organizacionId);
             }
-            $payload['cuenta_bancaria_id'] = $this->cuentaBancariaId($data, $organizacionId);
+            $payload['cuenta_bancaria_ids'] = $this->cuentaBancariaIds($data, $organizacionId);
+            $payload['cuenta_bancaria_id'] = $payload['cuenta_bancaria_ids'][0] ?? null;
             $payload['capital'] = $this->capitalAmount($data);
         }
         $estado = $this->safeEstado($data['estado'] ?? null);
@@ -433,21 +435,34 @@ final class ClubesSettingsService
     /**
      * @param  array<string, mixed>  $data
      */
-    private function cuentaBancariaId(array $data, int $orgId): ?int
+    /**
+     * @param  array<string, mixed>  $data
+     * @return list<int>
+     */
+    private function cuentaBancariaIds(array $data, int $orgId): array
     {
-        if (! array_key_exists('cuenta_bancaria_id', $data) || $data['cuenta_bancaria_id'] === null || $data['cuenta_bancaria_id'] === '') {
-            return null;
+        $raw = $data['cuenta_bancaria_ids'] ?? null;
+        if (is_array($raw)) {
+            $ids = array_values(array_unique(array_filter(
+                array_map('intval', $raw),
+                fn (int $id) => $id > 0,
+            )));
+        } elseif (array_key_exists('cuenta_bancaria_id', $data) && $data['cuenta_bancaria_id'] !== null && $data['cuenta_bancaria_id'] !== '') {
+            $ids = [(int) $data['cuenta_bancaria_id']];
+        } else {
+            $ids = [];
         }
 
-        $id = (int) $data['cuenta_bancaria_id'];
-        $row = CuentaBancaria::query()->find($id);
-        if (! $row || (int) ($row->organizacion_id ?? 0) !== $orgId) {
-            throw ValidationException::withMessages([
-                'cuenta_bancaria_id' => ['Elige una cuenta bancaria de este club.'],
-            ]);
+        foreach ($ids as $id) {
+            $row = CuentaBancaria::query()->find($id);
+            if (! $row || (int) ($row->organizacion_id ?? 0) !== $orgId) {
+                throw ValidationException::withMessages([
+                    'cuenta_bancaria_ids' => ['Elige cuentas bancarias de este club.'],
+                ]);
+            }
         }
 
-        return $id;
+        return $ids;
     }
 
     /**
@@ -518,8 +533,10 @@ final class ClubesSettingsService
             'organizacion:id,nombre,codigo',
             'tipoEvento:id,nombre,slug,color,icono',
             'cuentaBancaria.qrFile',
+            'cuentasBancarias.qrFile',
         ]);
         $showGanancias = $viewer?->isClubDirectiva() === true;
+        $cuentas = $this->cuentas->forEvent($event, (int) $event->organizacion_id);
 
         return [
             'id' => $event->id,
@@ -549,13 +566,10 @@ final class ClubesSettingsService
             'ganancia_eclesiastica_id' => $showGanancias && $event->ganancia_eclesiastica_id
                 ? (int) $event->ganancia_eclesiastica_id
                 : null,
-            'cuenta_bancaria_id' => $showGanancias && $event->cuenta_bancaria_id
-                ? (int) $event->cuenta_bancaria_id
-                : null,
-            'cuenta_bancaria' => $this->cuentas->forAbono(
-                $event->cuentaBancaria,
-                (int) $event->organizacion_id,
-            ),
+            'cuenta_bancaria_id' => $showGanancias ? ($cuentas[0]['id'] ?? null) : null,
+            'cuenta_bancaria_ids' => $showGanancias ? array_column($cuentas, 'id') : [],
+            'cuenta_bancaria' => $cuentas[0] ?? null,
+            'cuentas_bancarias' => $cuentas,
             'capital' => $showGanancias ? round((float) ($event->capital ?? 0), 2) : null,
             'tipo_evento' => $event->tipoEvento
                 ? [

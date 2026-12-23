@@ -28,6 +28,11 @@ const loading = ref(true)
 const submitting = ref(false)
 const errorMessage = ref('')
 const evento = ref<PublicEventoDetail | null>(null)
+const bankAccounts = computed(() => {
+  if (!evento.value) return []
+  if (evento.value.cuentas_bancarias?.length) return evento.value.cuentas_bancarias
+  return evento.value.cuenta_bancaria ? [evento.value.cuenta_bancaria] : []
+})
 const submitted = ref<PublicEventoEnrollResult | null>(null)
 const step = ref(0)
 const comprobante = ref<File | null>(null)
@@ -397,15 +402,15 @@ onMounted(async () => {
 
         <div v-if="grandTotal > 0" class="pay">
           <h3>{{ t('publicEventos.payTitle') }}</h3>
-          <div v-if="evento.cuenta_bancaria" class="bank">
-            <p><strong>{{ evento.cuenta_bancaria.nombre }}</strong></p>
-            <p v-if="evento.cuenta_bancaria.banco">{{ evento.cuenta_bancaria.banco }} · {{ evento.cuenta_bancaria.tipo_cuenta }}</p>
-            <p v-if="evento.cuenta_bancaria.numero_cuenta">{{ evento.cuenta_bancaria.numero_cuenta }}</p>
-            <p v-if="evento.cuenta_bancaria.titular">{{ evento.cuenta_bancaria.titular }}</p>
+          <div v-for="account in bankAccounts" :key="account.id" class="bank">
+            <p><strong>{{ account.nombre }}</strong></p>
+            <p v-if="account.banco">{{ account.banco }} · {{ account.tipo_cuenta }}</p>
+            <p v-if="account.numero_cuenta">{{ account.numero_cuenta }}</p>
+            <p v-if="account.titular">{{ account.titular }}</p>
             <img
-              v-if="resolveAssetUrl(evento.cuenta_bancaria.qr_url)"
+              v-if="resolveAssetUrl(account.qr_url)"
               class="qr"
-              :src="resolveAssetUrl(evento.cuenta_bancaria.qr_url)!"
+              :src="resolveAssetUrl(account.qr_url)!"
               alt="QR"
             />
           </div>
@@ -491,7 +496,7 @@ onMounted(async () => {
 .account legend { font-weight: 700; font-size: 0.85rem; margin-bottom: 0.35rem; }
 .pay { display: flex; flex-direction: column; gap: 0.55rem; }
 .pay h3 { margin: 0; font-size: 1rem; }
-.bank { font-size: 0.85rem; }
+.bank { font-size: 0.85rem; display: grid; gap: 0.2rem; }
 .qr { width: 140px; height: auto; border-radius: 8px; }
 .actions { display: flex; justify-content: space-between; gap: 0.6rem; }
 .done { display: flex; flex-direction: column; align-items: flex-start; gap: 0.55rem; }

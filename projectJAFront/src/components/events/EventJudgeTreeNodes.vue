@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { JudgeNodeStatus, JudgeTreeNode } from '@/modules/events/types'
+import { directorCanSee } from '@/modules/events/directorInfoVisibility'
 import { iconBoxStyle } from '@/utils/iconVisual'
 
 const props = withDefaults(
@@ -36,13 +37,14 @@ function iconFor(node: JudgeTreeNode): string {
 }
 
 function scoreLabel(node: JudgeTreeNode): string | null {
-  if (node.puntaje_obtenido != null && node.puntaje_maximo != null) {
+  const showMax = directorCanSee(node.visibilidad_director, 'puntaje')
+  if (node.puntaje_obtenido != null && showMax && node.puntaje_maximo != null) {
     return `${node.puntaje_obtenido} / ${node.puntaje_maximo} pts`
   }
   if (node.puntaje_obtenido != null) {
     return `${node.puntaje_obtenido} pts`
   }
-  if (node.puntaje_maximo != null) {
+  if (showMax && node.puntaje_maximo != null) {
     return `${node.puntaje_maximo} pts`
   }
   return null
