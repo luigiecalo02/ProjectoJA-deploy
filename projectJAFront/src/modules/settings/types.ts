@@ -28,6 +28,8 @@ export type { LoginHeroCopy, LoginHeroDevice, LoginHeroVariant } from '@/modules
 
 export type CuentaBancariaTipo = 'ahorros' | 'corriente'
 
+export type CuentaBancariaLogoForma = 'cuadrado' | 'rectangular'
+
 export interface CuentaBancaria {
   id: number
   nombre: string
@@ -39,6 +41,8 @@ export interface CuentaBancaria {
   activo: boolean
   orden: number
   qr_url?: string | null
+  logo_url?: string | null
+  logo_forma?: CuentaBancariaLogoForma | string | null
 }
 
 export interface CuentaBancariaPayload {
@@ -50,6 +54,7 @@ export interface CuentaBancariaPayload {
   identificacion_titular?: string | null
   activo?: boolean
   orden?: number
+  logo_forma?: CuentaBancariaLogoForma | string
 }
 
 export interface BrandSettings {

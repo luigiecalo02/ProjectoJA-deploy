@@ -46,4 +46,21 @@ export const cuentasBancariasService = {
     )
     return data.data
   },
+
+  async uploadLogo(id: number, file: File): Promise<CuentaBancaria> {
+    const body = new FormData()
+    body.append('logo', file)
+    const { data } = await api.post<ApiEnvelope<CuentaBancaria>>(
+      `/api/v1/settings/cuentas-bancarias/${id}/logo`,
+      body,
+    )
+    return data.data
+  },
+
+  async deleteLogo(id: number): Promise<CuentaBancaria> {
+    const { data } = await api.delete<ApiEnvelope<CuentaBancaria>>(
+      `/api/v1/settings/cuentas-bancarias/${id}/logo`,
+    )
+    return data.data
+  },
 }

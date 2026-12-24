@@ -1,7 +1,6 @@
 import {
   createRouter,
   createWebHistory,
-  type NavigationGuardNext,
   type RouteLocationNormalized,
   type RouteRecordRaw,
 } from 'vue-router'
@@ -242,7 +241,11 @@ const routes: RouteRecordRaw[] = [
         path: 'events/:id/inscripciones-revision',
         name: 'events.inscripcionesRevision',
         component: () => import('@/pages/events/EventInscripcionesRevisionPage.vue'),
-        meta: { permission: 'events.update', titleKey: 'events.revisionTitle', backTo: { name: 'events' } },
+        meta: {
+          permissionsAny: ['events.update', 'events.review_enrollments'],
+          titleKey: 'events.revisionTitle',
+          backTo: { name: 'events' },
+        },
       },
       {
         path: 'events/:id/alojamiento',
@@ -454,16 +457,16 @@ const router = createRouter({
   routes,
 })
 
-router.beforeEach(async (
-  to: RouteLocationNormalized,
-  _from: RouteLocationNormalized,
-  next: NavigationGuardNext,
-) => {
+router.beforeEach(async (to: RouteLocationNormalized) => {
   const auth = useAuthStore()
-  await auth.bootstrap()
+  try {
+    await auth.bootstrap()
+  } catch {
+    // Seguir con la sesión local si /auth/me no responde.
+  }
 
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
-    return next({ name: 'login', query: { redirect: to.fullPath } })
+    return { name: 'login', query: { redirect: to.fullPath } }
   }
 
   if (
@@ -476,20 +479,20 @@ router.beforeEach(async (
     && to.name !== 'eventos.publicos.inscribir'
   ) {
     if (auth.requiresContext) {
-      return next({ name: 'auth.context' })
+      return { name: 'auth.context' }
     }
-    return next({ name: 'dashboard' })
+    return { name: 'dashboard' }
   }
 
   if (auth.isAuthenticated && auth.requiresContext && !to.meta.contextSelection) {
-    return next({
+    return {
       name: 'auth.context',
       query: to.name === 'auth.context' ? to.query : { redirect: to.fullPath },
-    })
+    }
   }
 
   if (auth.isAuthenticated && !auth.requiresContext && to.meta.contextSelection) {
-    return next({ name: 'dashboard' })
+    return { name: 'dashboard' }
   }
 
   if (
@@ -500,27 +503,27 @@ router.beforeEach(async (
     && !to.meta.fieldShell
     && to.meta.requiresAuth
   ) {
-    return next({ name: 'campo' })
+    return { name: 'campo' }
   }
 
   if (
     auth.contexto?.is_club &&
     (to.name === 'mi-club.create' || to.name === 'mi-club.edit')
   ) {
-    return next({ name: 'mi-club' })
+    return { name: 'mi-club' }
   }
 
   const permission = to.meta.permission as string | undefined
   if (permission && !auth.hasPermission(permission)) {
-    return next({ name: 'dashboard' })
+    return { name: 'dashboard' }
   }
 
   const permissionsAny = to.meta.permissionsAny as string[] | undefined
   if (permissionsAny?.length && !permissionsAny.some((p) => auth.hasPermission(p))) {
-    return next({ name: 'dashboard' })
+    return { name: 'dashboard' }
   }
 
-  return next()
+  return true
 })
 
 router.afterEach(() => {

@@ -84,6 +84,7 @@ class RolePermissionSeeder extends Seeder
                     ['action' => 'view_scores', 'display_name' => 'Ver puntajes', 'sort_order' => 6],
                     ['action' => 'change_status', 'display_name' => 'Cambiar estado de eventos', 'sort_order' => 7],
                     ['action' => 'self_assign', 'display_name' => 'Elegir lote', 'sort_order' => 9],
+                    ['action' => 'review_enrollments', 'display_name' => 'Revisar inscripciones', 'sort_order' => 10],
                 ],
             ],
             [
@@ -369,6 +370,13 @@ class RolePermissionSeeder extends Seeder
                 'is_super' => false,
                 'sort_order' => 11,
             ],
+            [
+                'name' => 'coordinador',
+                'display_name' => 'Coordinador',
+                'description' => 'Revisa inscripciones y abonos de los eventos asignados',
+                'is_super' => false,
+                'sort_order' => 12,
+            ],
         ];
 
         foreach ($systemRoles as $roleData) {
@@ -398,6 +406,7 @@ class RolePermissionSeeder extends Seeder
         $miembro = Role::query()->where('name', 'miembro')->firstOrFail();
         $juez = Role::query()->where('name', 'juez')->firstOrFail();
         $supervisor = Role::query()->where('name', 'supervisor')->firstOrFail();
+        $coordinador = Role::query()->where('name', 'coordinador')->firstOrFail();
 
         $allPermissionIds = Permission::query()->pluck('id');
         $admin->permissions()->sync($allPermissionIds);
@@ -584,6 +593,16 @@ class RolePermissionSeeder extends Seeder
                 'events.view_scores',
             ])->pluck('id')
         );
+
+        $coordinador->permissions()->sync(
+            Permission::query()->whereIn('name', [
+                'dashboard.view',
+                'events.view',
+                'campamentos.view',
+                'seguros_consulta.view',
+                'events.review_enrollments',
+            ])->pluck('id')
+        );
     }
 
     /**
@@ -645,6 +664,7 @@ class RolePermissionSeeder extends Seeder
                 'tesorero',
                 'invitado',
                 'miembro',
+                'coordinador',
             ])
             ->update(['is_system' => false]);
     }

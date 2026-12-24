@@ -28,7 +28,7 @@ final class ClubesCuentasBancariasService
         $orgId = $this->assertCanView($actor);
 
         return CuentaBancaria::query()
-            ->with('qrFile')
+            ->with(['qrFile', 'logoFile'])
             ->where('organizacion_id', $orgId)
             ->orderBy('orden')
             ->orderBy('nombre')
@@ -135,7 +135,7 @@ final class ClubesCuentasBancariasService
         }
 
         $fallback = CuentaBancaria::query()
-            ->with('qrFile')
+            ->with(['qrFile', 'logoFile'])
             ->where('organizacion_id', $orgId)
             ->where('activo', true)
             ->orderBy('orden')
@@ -168,7 +168,7 @@ final class ClubesCuentasBancariasService
      */
     private function payload(CuentaBancaria $cuenta): array
     {
-        $cuenta->loadMissing('qrFile');
+        $cuenta->loadMissing(['qrFile', 'logoFile']);
 
         return [
             'id' => (int) $cuenta->id,
@@ -182,6 +182,10 @@ final class ClubesCuentasBancariasService
             'activo' => (bool) $cuenta->activo,
             'orden' => (int) $cuenta->orden,
             'qr_url' => $this->publicFiles->url($cuenta->qrFile?->path),
+            'logo_url' => $this->publicFiles->url($cuenta->logoFile?->path),
+            'logo_forma' => $cuenta->logo_forma === CuentaBancaria::LOGO_FORMA_RECTANGULAR
+                ? CuentaBancaria::LOGO_FORMA_RECTANGULAR
+                : CuentaBancaria::LOGO_FORMA_CUADRADO,
         ];
     }
 
@@ -209,6 +213,9 @@ final class ClubesCuentasBancariasService
                 : $cuenta?->identificacion_titular,
             'activo' => array_key_exists('activo', $data) ? (bool) $data['activo'] : ($cuenta?->activo ?? true),
             'orden' => isset($data['orden']) ? (int) $data['orden'] : ($cuenta?->orden ?? 0),
+            'logo_forma' => ($data['logo_forma'] ?? $cuenta?->logo_forma) === CuentaBancaria::LOGO_FORMA_RECTANGULAR
+                ? CuentaBancaria::LOGO_FORMA_RECTANGULAR
+                : CuentaBancaria::LOGO_FORMA_CUADRADO,
         ];
     }
 

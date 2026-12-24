@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import Toast from 'primevue/toast'
 import PageLoader from '@/components/PageLoader.vue'
 import { useI18n } from 'vue-i18n'
@@ -7,21 +7,43 @@ import { useRouter } from 'vue-router'
 
 const { t } = useI18n()
 const router = useRouter()
-const navigating = ref(false)
+const navigating = ref(true)
+let hideTimer: number | undefined
+let failsafeTimer: number | undefined
 
-router.beforeEach((_to, _from, next) => {
+function clearLoaderTimers(): void {
+  if (hideTimer) window.clearTimeout(hideTimer)
+  if (failsafeTimer) window.clearTimeout(failsafeTimer)
+  hideTimer = undefined
+  failsafeTimer = undefined
+}
+
+function hideLoader(): void {
+  clearLoaderTimers()
+  navigating.value = false
+}
+
+router.beforeEach(() => {
   navigating.value = true
-  next()
+  if (failsafeTimer) window.clearTimeout(failsafeTimer)
+  failsafeTimer = window.setTimeout(hideLoader, 8000)
 })
 
 router.afterEach(() => {
-  window.setTimeout(() => {
-    navigating.value = false
-  }, 280)
+  if (hideTimer) window.clearTimeout(hideTimer)
+  hideTimer = window.setTimeout(hideLoader, 280)
 })
 
 router.onError(() => {
-  navigating.value = false
+  hideLoader()
+})
+
+void router.isReady().then(() => {
+  hideTimer = window.setTimeout(hideLoader, 280)
+})
+
+onBeforeUnmount(() => {
+  clearLoaderTimers()
 })
 </script>
 

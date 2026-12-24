@@ -117,7 +117,7 @@ final class PageService
 
     private function actorCanSeePage(User $actor, Page $page): bool
     {
-        if ($actor->isSuperAdmin()) {
+        if ($actor->isSuperAdmin() && ! $actor->active_organizacion_id) {
             return true;
         }
 

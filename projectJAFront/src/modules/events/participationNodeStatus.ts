@@ -18,6 +18,14 @@ export function nodeHasJudgeScore(node: ParticipationNode): boolean {
   return false
 }
 
+export function nodeHasSentEvidence(node: ParticipationNode): boolean {
+  return (node.evidencias ?? []).some((item) => item.estado !== 'borrador')
+}
+
+export function nodeHasPendingReceipt(node: ParticipationNode): boolean {
+  return (node.comprobantes ?? []).some((item) => item.estado === 'pendiente')
+}
+
 function collectScoreableLeaves(node: ParticipationNode): ParticipationNode[] {
   const out: ParticipationNode[] = []
   function walk(n: ParticipationNode) {
@@ -31,26 +39,23 @@ function collectScoreableLeaves(node: ParticipationNode): ParticipationNode[] {
   return out
 }
 
+export function nodeAwaitsJudgeScore(node: ParticipationNode): boolean {
+  return (nodeHasSentEvidence(node) || nodeHasPendingReceipt(node)) && !nodeHasJudgeScore(node)
+}
+
+function nodeIsParent(node: ParticipationNode): boolean {
+  return Boolean(node.puntaje_desde_hijos) || (node.hijos?.length ?? 0) > 0
+}
+
 export function participationNodeStatus(node: ParticipationNode): ParticipationEvalStatus {
-  if (nodeHasJudgeScore(node)) {
-    if (
-      node.puntaje_desde_hijos &&
-      node.calificacion?.es_agregado &&
-      node.calificacion.observaciones?.includes('Parcial')
-    ) {
-      return 'en_revision'
-    }
-    return 'calificada'
+  if (nodeIsParent(node)) {
+    const leaves = collectScoreableLeaves(node)
+    if (leaves.length && leaves.every((n) => nodeHasJudgeScore(n))) return 'calificada'
+    return 'neutral'
   }
-  if (node.requiere_evidencia) {
-    if ((node.evidencias?.length ?? 0) > 0) return 'en_revision'
-    if (node.puntaje_desde_hijos) {
-      const leaves = collectScoreableLeaves(node)
-      if (leaves.length && leaves.every((n) => nodeHasJudgeScore(n))) return 'calificada'
-      if (leaves.some((n) => nodeHasJudgeScore(n) || (n.evidencias?.length ?? 0) > 0)) {
-        return 'en_revision'
-      }
-    }
+  if (nodeHasJudgeScore(node)) return 'calificada'
+  if (nodeAwaitsJudgeScore(node)) return 'en_revision'
+  if (node.requiere_evidencia || node.requiere_pago || node.precio != null) {
     if (node.requiere_inscripcion) {
       return node.inscrito ? 'inscrito' : 'pendiente'
     }

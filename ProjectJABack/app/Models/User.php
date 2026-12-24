@@ -130,7 +130,7 @@ class User extends Authenticatable
 
     public function hasPermission(string $permission): bool
     {
-        if ($this->isSuperAdmin()) {
+        if ($this->isSuperAdmin() && ! $this->active_organizacion_id) {
             return true;
         }
 
@@ -177,7 +177,7 @@ class User extends Authenticatable
      */
     public function permissionNames(): array
     {
-        if ($this->isSuperAdmin()) {
+        if ($this->isSuperAdmin() && ! $this->active_organizacion_id) {
             return Cache::remember('permissions:all:names', now()->addMinutes(30), function () {
                 return Permission::query()
                     ->orderBy('name')
@@ -235,6 +235,7 @@ class User extends Authenticatable
 
     public function clearPermissionCache(): void
     {
+        $this->cachedActiveRolePermissions = null;
         Cache::forget("user:{$this->id}:permissions");
         Cache::forget("user:{$this->id}:permissions:all");
         if ($this->active_rol_id) {
@@ -252,7 +253,7 @@ class User extends Authenticatable
     {
         $names = collect();
 
-        if ($this->is_super) {
+        if ($this->is_super && ! $this->active_organizacion_id) {
             $names->push('super_admin');
         }
 

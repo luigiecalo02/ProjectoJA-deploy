@@ -109,6 +109,7 @@ function toJudgeTreeNode(node: ParticipationNode): JudgeTreeNode {
   return {
     id: node.id,
     name: node.name,
+    orden: node.orden,
     image_url: node.image_url,
     puntaje_obtenido: node.calificacion?.puntaje_obtenido ?? null,
     es_calificable: node.es_calificable,
@@ -143,9 +144,11 @@ const treeStatusById = computed(() => {
         ? 'evaluado'
         : status === 'inscrito'
           ? 'inscrito'
-          : status === 'neutral'
-            ? 'neutral'
-            : 'pendiente'
+          : status === 'en_revision'
+            ? 'en_revision'
+            : status === 'neutral'
+              ? 'neutral'
+              : 'pendiente'
     for (const hijo of node.hijos || []) walk(hijo)
   }
   if (data.value) walk(data.value.evento)
@@ -183,7 +186,9 @@ const participationEvidenciaById = computed(() => {
 
 const evidenceStats = computed(() => {
   const nodes = flatNodes.value.filter((n) => n.requiere_evidencia && !isSubeventPreparation(n.estado))
-  const loaded = nodes.filter((n) => (n.evidencias?.length ?? 0) > 0).length
+  const loaded = nodes.filter((n) =>
+    (n.evidencias ?? []).some((item) => item.estado !== 'borrador'),
+  ).length
   const total = nodes.length || flatNodes.value.length
   const pct = total ? Math.round((loaded / total) * 100) : 0
   return { loaded, total, pct }
@@ -550,6 +555,7 @@ onBeforeUnmount(() => {
                 :pending-by-id="treePendingById"
                 :status-by-id="treeStatusById"
                 :pending-label="t('events.statusPending')"
+                :review-label="t('events.statusReview')"
                 :scored-label="t('events.statusScored')"
                 :enrolled-label="t('events.statusEnrolled')"
                 @toggle="toggleEvalTreeNode"

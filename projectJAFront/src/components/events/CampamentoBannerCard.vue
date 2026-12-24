@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { pad2, useEventCountdown } from '@/composables/useEventCountdown'
+import { useEventCountdown, type EventCountdownState } from '@/composables/useEventCountdown'
+import {
+  remainingDeadlineParts,
+  visibleDeadlineUnits,
+  type DeadlineUnit,
+  type DeadlineUnitKey,
+} from '@/modules/events/deadlineCountdown'
 import LotAssignmentCard from '@/components/terrenos/LotAssignmentCard.vue'
 import LotTurnWaitingBanner from '@/components/terrenos/LotTurnWaitingBanner.vue'
 import type { LotAssignmentCardData } from '@/modules/terrenos/types'
@@ -128,11 +134,42 @@ const datesLabel = computed(() => {
   return `${startText} - ${endText}`
 })
 
+function clockUnitsUntil(
+  target: Date | string | null | undefined,
+  tick: EventCountdownState | null,
+): DeadlineUnit[] {
+  if (!target || !tick || tick.expired) return []
+  void tick.seconds
+  const end = new Date(target).getTime()
+  if (Number.isNaN(end)) return []
+  return visibleDeadlineUnits(remainingDeadlineParts(end, Date.now()))
+}
+
+function clockUnitLabel(key: DeadlineUnitKey, value = 0): string {
+  if (key === 'months') return value === 1 ? t('events.evidenceDeadlineMonths') : 'meses'
+  return {
+    days: t('events.evidenceDeadlineDays'),
+    hours: t('events.evidenceDeadlineHours'),
+    minutes: t('events.evidenceDeadlineMins'),
+    seconds: t('events.evidenceDeadlineSecs'),
+  }[key]
+}
+
+const countdownUnits = computed(() => {
+  const current = countdown.value
+  if (!current || current.expired) return []
+  return clockUnitsUntil(current.running ? props.endsAt : props.startsAt, current)
+})
+
+const lotCountdownUnits = computed(() => clockUnitsUntil(props.lotOpensAt, lotCountdown.value))
+
 const countdownText = computed(() => {
   const current = countdown.value
   if (!current) return '—'
   if (current.expired) return t('events.countdownEnded')
-  return `${current.days} d ${pad2(current.hours)} h ${pad2(current.minutes)} m ${pad2(current.seconds)} s`
+  return countdownUnits.value
+    .map((unit) => `${unit.padded} ${clockUnitLabel(unit.key, unit.value)}`)
+    .join(' ')
 })
 
 onMounted(() => {
@@ -206,10 +243,9 @@ onBeforeUnmount(() => {
         </span>
         <strong v-if="!countdown || countdown.expired">{{ countdownText }}</strong>
         <div v-else class="campamento-card__clock">
-          <span><b>{{ countdown.days }}</b><small>d</small></span>
-          <span><b>{{ pad2(countdown.hours) }}</b><small>h</small></span>
-          <span><b>{{ pad2(countdown.minutes) }}</b><small>m</small></span>
-          <span><b>{{ pad2(countdown.seconds) }}</b><small>s</small></span>
+          <span v-for="unit in countdownUnits" :key="unit.key">
+            <b>{{ unit.padded }}</b><small>{{ clockUnitLabel(unit.key, unit.value) }}</small>
+          </span>
         </div>
       </div>
 
@@ -315,10 +351,9 @@ onBeforeUnmount(() => {
           {{ t('terrenos.lotSelectionCountdown') }}
         </span>
         <div class="campamento-card__clock">
-          <span><b>{{ lotCountdown.days }}</b><small>d</small></span>
-          <span><b>{{ pad2(lotCountdown.hours) }}</b><small>h</small></span>
-          <span><b>{{ pad2(lotCountdown.minutes) }}</b><small>m</small></span>
-          <span><b>{{ pad2(lotCountdown.seconds) }}</b><small>s</small></span>
+          <span v-for="unit in lotCountdownUnits" :key="unit.key">
+            <b>{{ unit.padded }}</b><small>{{ clockUnitLabel(unit.key, unit.value) }}</small>
+          </span>
         </div>
       </div>
 
@@ -620,7 +655,7 @@ onBeforeUnmount(() => {
 
 .campamento-card__clock {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(2.4rem, 1fr));
   gap: 0.45rem;
 }
 

@@ -52,6 +52,8 @@ class UpdateEventRequest extends FormRequest
             'juez_ids.*' => ['integer', 'exists:users,id'],
             'supervisor_ids' => ['sometimes', 'array'],
             'supervisor_ids.*' => ['integer', 'exists:users,id'],
+            'coordinador_ids' => ['sometimes', 'array'],
+            'coordinador_ids.*' => ['integer', 'exists:users,id'],
             'organizacion_ids' => ['sometimes', 'array'],
             'organizacion_ids.*' => ['integer', 'exists:organizacion,id'],
             'tipo_organizacion_ids' => ['sometimes', 'array'],

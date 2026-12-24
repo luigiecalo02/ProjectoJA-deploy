@@ -12,10 +12,12 @@ use App\Modules\Events\Models\EventoCalificacionObsDirector;
 use App\Modules\Events\Models\EventoEvidencia;
 use App\Modules\Events\Models\EventoInscripcion;
 use App\Modules\Events\Models\EventoInscripcionPersona;
+use App\Modules\Events\Models\EventoValorComprobante;
 use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Terrains\Models\EventoTerreno;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
 use App\Modules\Organizations\Services\OrganizationAccessService;
+use App\Modules\Settings\Services\CuentaBancariaService;
 use App\Modules\Shared\Models\StoredFile;
 use App\Modules\Shared\Services\ImageOptimizer;
 use App\Modules\Users\Models\Role;
@@ -23,6 +25,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
@@ -46,6 +49,7 @@ final class EventParticipationService
         private readonly EventCalificacionAggregator $calificacionAggregator,
         private readonly ImageOptimizer $imageOptimizer,
         private readonly EventConjuntoShareService $conjuntoShare,
+        private readonly CuentaBancariaService $cuentasBancarias,
     ) {}
 
     /**
@@ -255,14 +259,32 @@ final class EventParticipationService
             ->get()
             ->groupBy('evento_id');
 
+        $comprobantes = EventoValorComprobante::query()
+            ->whereIn('evento_id', $eventoIds)
+            ->where('organizacion_id', $orgId)
+            ->with(['archivo', 'cuentaBancaria'])
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy(fn (EventoValorComprobante $row) => (int) $row->evento_id);
+
         $locked = $this->directorModificationsLocked($root);
+        $rootCancelledForEvidence = $root->estado === Event::ESTADO_CANCELADO;
         $inscritos = EventoActividadParticipante::query()
             ->where('organizacion_id', $orgId)
             ->whereIn('evento_id', $eventoIds)
             ->selectRaw('evento_id, COUNT(*) as total')
             ->groupBy('evento_id')
             ->pluck('total', 'evento_id');
-        $tree = $this->mapNode($root, $calificaciones, $evidencias, true, $locked, $inscritos);
+        $tree = $this->mapNode(
+            $root,
+            $calificaciones,
+            $evidencias,
+            $comprobantes,
+            true,
+            $locked,
+            $inscritos,
+            $rootCancelledForEvidence,
+        );
         $progreso = $this->buildProgress($root, $calificaciones);
 
         $clubLogo = Club::query()
@@ -311,7 +333,7 @@ final class EventParticipationService
             throw new AccessDeniedHttpException('No puedes ver este evento.');
         }
 
-        $this->assertDirectorCanModify($subevento);
+        $this->assertDirectorCanSubmitEvidence($subevento);
         $this->assertDirectorCanEditEvidenceAfterScore($subevento, $ctx['organizacion_id']);
 
         if (! $subevento->requiere_evidencia) {
@@ -365,7 +387,9 @@ final class EventParticipationService
             'url' => $url ?: null,
             'file_id' => $fileId ?: null,
             'subido_por' => $actor->id,
-            'estado' => $data['estado'] ?? EventoEvidencia::ESTADO_ENVIADA,
+            'estado' => ($data['estado'] ?? EventoEvidencia::ESTADO_ENVIADA) === EventoEvidencia::ESTADO_BORRADOR
+                ? EventoEvidencia::ESTADO_BORRADOR
+                : EventoEvidencia::ESTADO_ENVIADA,
         ])->load('file:id,name,path,mime_type,size');
     }
 
@@ -487,7 +511,7 @@ final class EventParticipationService
 
         $actividad = Event::query()->find($evidencia->evento_id);
         if ($actividad) {
-            $this->assertDirectorCanModify($actividad);
+            $this->assertDirectorCanSubmitEvidence($actividad);
             $this->assertDirectorCanEditEvidenceAfterScore($actividad, $ctx['organizacion_id']);
         }
 
@@ -565,6 +589,10 @@ final class EventParticipationService
             'jueces:id,name,email',
             'supervisores:id,name,email',
             'archivos.file',
+            'cuentasBancarias.qrFile',
+            'cuentasBancarias.logoFile',
+            'cuentaBancaria.qrFile',
+            'cuentaBancaria.logoFile',
             'hijos' => fn ($q) => $q->orderBy('orden')->orderBy('id'),
         ]);
 
@@ -589,19 +617,38 @@ final class EventParticipationService
     /**
      * @param  Collection<int, array<string, mixed>>  $calificaciones
      * @param  Collection<int, Collection<int, EventoEvidencia>>  $evidencias
+     * @param  Collection<int, Collection<int, EventoValorComprobante>>  $comprobantes
      * @return array<string, mixed>
      */
-    private function mapNode(Event $event, $calificaciones, $evidencias, bool $isRoot, bool $modificacionBloqueada, $inscritos): array
-    {
+    private function mapNode(
+        Event $event,
+        $calificaciones,
+        $evidencias,
+        $comprobantes,
+        bool $isRoot,
+        bool $modificacionBloqueada,
+        $inscritos,
+        bool $rootCancelledForEvidence = false,
+    ): array {
         $nodeLocked = $modificacionBloqueada
             || $event->locksDirectorModifications()
             || $event->locksDirectorAfterDeadline();
+        $evidenceLocked = $rootCancelledForEvidence || $event->locksDirectorEvidence();
 
         $hijos = $event->isPreparationLockedForParticipants()
             ? []
             : ($event->hijos ?? collect())
                 ->reject(fn (Event $hijo) => $hijo->isHiddenFromParticipants())
-                ->map(fn (Event $hijo) => $this->mapNode($hijo, $calificaciones, $evidencias, false, $modificacionBloqueada, $inscritos))
+                ->map(fn (Event $hijo) => $this->mapNode(
+                    $hijo,
+                    $calificaciones,
+                    $evidencias,
+                    $comprobantes,
+                    false,
+                    $modificacionBloqueada,
+                    $inscritos,
+                    $rootCancelledForEvidence,
+                ))
                 ->values()
                 ->all();
 
@@ -617,6 +664,7 @@ final class EventParticipationService
         $node = [
             'id' => $event->id,
             'name' => $event->name,
+            'orden' => (int) ($event->orden ?? 0),
             'descripcion' => $event->descripcion,
             'reglas' => $event->reglas,
             'estado' => $event->estado,
@@ -672,6 +720,12 @@ final class EventParticipationService
             'rol_conjunto' => $event->rol_conjunto,
             'requiere_pago' => (bool) $event->requiere_pago,
             'precio' => $event->precio !== null ? (float) $event->precio : null,
+            'metodo_pago' => $event->metodo_pago,
+            ...$this->cuentasBancarias->eventAccountsPayload($event),
+            'comprobantes' => ($comprobantes->get((int) $event->id) ?? collect())
+                ->map(fn (EventoValorComprobante $row) => $this->valorComprobantePayload($row))
+                ->values()
+                ->all(),
             'starts_at' => $event->starts_at?->toIso8601String(),
             'ends_at' => $event->ends_at?->toIso8601String(),
             'tipo_evento' => $tipo ? [
@@ -715,6 +769,7 @@ final class EventParticipationService
             'calificacion' => $calificacion,
             'evidencias' => $evs->map(fn (EventoEvidencia $e) => $this->evidenciaPayload($e))->values()->all(),
             'modificacion_bloqueada' => $nodeLocked,
+            'evidencia_bloqueada' => $evidenceLocked,
             'is_root' => $isRoot,
             'hijos' => $hijos,
         ];
@@ -739,7 +794,17 @@ final class EventParticipationService
         $eventoIds = $rows->pluck('evento_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $events = Event::query()
             ->whereIn('id', $eventoIds)
-            ->get(['id', 'criterios_compartidos', 'puntaje_por_participar', 'puntaje_maximo'])
+            ->get([
+                'id',
+                'criterios_compartidos',
+                'puntaje_por_participar',
+                'puntaje_maximo',
+                'maneja_fecha_fin',
+                'ends_at',
+                'permite_editar_despues_fin',
+                'maneja_penalizaciones',
+                'puntos_penalizacion',
+            ])
             ->keyBy('id');
 
         return $rows
@@ -757,9 +822,29 @@ final class EventParticipationService
 
                 $event = $events->get((int) $eventoId);
                 if ($event && ! $event->usesSharedCriteria()) {
-                    $bonus = $event->puntaje_por_participar && $event->puntaje_maximo !== null
-                        ? (float) $event->puntaje_maximo
-                        : 0.0;
+                    $eventHasCriteria = $event->relationLoaded('criterios')
+                        ? $event->criterios->isNotEmpty()
+                        : $event->criterios()->exists();
+                    if (! $eventHasCriteria) {
+                        $latest = $group
+                            ->filter(fn (EventoCalificacion $c) => $c->calificado_por !== null)
+                            ->sortByDesc('id')
+                            ->first();
+
+                        return $latest
+                            ? $this->calificacionAggregator->singlePayload($latest, false)
+                            : null;
+                    }
+
+                    $orgId = (int) ($group->first()?->organizacion_id ?? 0);
+                    $submittedAt = EventoEvidencia::query()
+                        ->enviadas()
+                        ->where('evento_id', $event->id)
+                        ->where('organizacion_id', $orgId)
+                        ->max('created_at');
+                    $submitted = $submittedAt ? Carbon::parse($submittedAt) : null;
+                    $penalty = $event->lateSubmissionPenaltyPoints($submitted);
+                    $bonus = max(0.0, $event->participationBasePoints() - $penalty);
 
                     return $this->calificacionAggregator->composedPayload($group, $bonus);
                 }
@@ -932,6 +1017,181 @@ final class EventParticipationService
             'estado' => $e->estado,
             'created_at' => $e->created_at?->toIso8601String(),
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function valorComprobantePayload(EventoValorComprobante $comprobante): array
+    {
+        $comprobante->loadMissing(['archivo', 'cuentaBancaria']);
+        $cuenta = $comprobante->cuentaBancaria;
+
+        return [
+            'id' => (int) $comprobante->id,
+            'evento_id' => (int) $comprobante->evento_id,
+            'organizacion_id' => (int) $comprobante->organizacion_id,
+            'valor' => (float) $comprobante->valor,
+            'cuenta_bancaria_id' => $comprobante->cuenta_bancaria_id
+                ? (int) $comprobante->cuenta_bancaria_id
+                : null,
+            'cuenta_bancaria' => $cuenta ? [
+                'id' => (int) $cuenta->id,
+                'nombre' => $cuenta->nombre,
+                'banco' => $cuenta->banco,
+                'tipo_cuenta' => $cuenta->tipo_cuenta,
+                'numero_cuenta' => $cuenta->numero_cuenta,
+                'titular' => $cuenta->titular,
+            ] : null,
+            'estado' => $comprobante->estado,
+            'observacion' => $comprobante->observacion,
+            'archivo_url' => $comprobante->archivo?->path
+                ? Storage::disk('public')->url($comprobante->archivo->path)
+                : null,
+            'archivo_nombre' => $comprobante->archivo?->name,
+            'mime_type' => $comprobante->archivo?->mime_type,
+            'created_at' => $comprobante->created_at?->toIso8601String(),
+        ];
+    }
+
+    public function storeValorComprobante(
+        User $actor,
+        Event $evento,
+        UploadedFile $archivo,
+        float $valor,
+        ?int $cuentaBancariaId = null,
+    ): EventoValorComprobante {
+        $ctx = $this->assertClubDirectorContext($actor);
+        $this->assertDirectorCanSubmitValorComprobante($actor, $evento);
+        $cuentaId = $this->cuentasBancarias->assertAccountForEvent($evento, $cuentaBancariaId);
+        $file = $this->storeValorComprobanteFile($archivo, (int) $evento->id, $actor->id);
+
+        return EventoValorComprobante::query()->create([
+            'evento_id' => $evento->id,
+            'organizacion_id' => $ctx['organizacion_id'],
+            'file_id' => $file->id,
+            'valor' => $valor,
+            'cuenta_bancaria_id' => $cuentaId,
+            'estado' => EventoValorComprobante::ESTADO_PENDIENTE,
+            'subido_por' => $actor->id,
+        ])->load(['archivo', 'cuentaBancaria']);
+    }
+
+    public function replaceValorComprobante(
+        User $actor,
+        EventoValorComprobante $comprobante,
+        UploadedFile $archivo,
+        float $valor,
+        ?int $cuentaBancariaId = null,
+    ): EventoValorComprobante {
+        $comprobante->loadMissing(['evento', 'archivo']);
+        $ctx = $this->assertClubDirectorContext($actor);
+        if ((int) $comprobante->organizacion_id !== $ctx['organizacion_id']) {
+            throw new AccessDeniedHttpException('No puedes modificar este comprobante.');
+        }
+        $evento = $comprobante->evento;
+        if (! $evento) {
+            throw ValidationException::withMessages([
+                'comprobante' => ['El comprobante no tiene evento.'],
+            ]);
+        }
+        $this->assertDirectorCanSubmitValorComprobante($actor, $evento);
+        if ($comprobante->estado === EventoValorComprobante::ESTADO_APROBADO) {
+            throw ValidationException::withMessages([
+                'comprobante' => ['Un comprobante aprobado no se puede reemplazar.'],
+            ]);
+        }
+
+        $oldFile = $comprobante->archivo;
+        $newFile = $this->storeValorComprobanteFile($archivo, (int) $evento->id, $actor->id);
+        $cuentaId = $this->cuentasBancarias->assertAccountForEvent(
+            $evento,
+            $cuentaBancariaId ?? $comprobante->cuenta_bancaria_id,
+        );
+
+        $comprobante->update([
+            'file_id' => $newFile->id,
+            'valor' => $valor,
+            'cuenta_bancaria_id' => $cuentaId,
+            'estado' => EventoValorComprobante::ESTADO_PENDIENTE,
+            'observacion' => null,
+        ]);
+
+        if ($oldFile) {
+            Storage::disk('public')->delete($oldFile->path);
+            $oldFile->delete();
+        }
+
+        return $comprobante->fresh(['archivo', 'cuentaBancaria', 'evento']);
+    }
+
+    public function deleteValorComprobante(User $actor, EventoValorComprobante $comprobante): void
+    {
+        $comprobante->loadMissing(['evento', 'archivo']);
+        $ctx = $this->assertClubDirectorContext($actor);
+        if ((int) $comprobante->organizacion_id !== $ctx['organizacion_id']) {
+            throw new AccessDeniedHttpException('No puedes eliminar este comprobante.');
+        }
+        $evento = $comprobante->evento;
+        if ($evento) {
+            $this->assertDirectorCanSubmitValorComprobante($actor, $evento);
+        }
+        if ($comprobante->estado === EventoValorComprobante::ESTADO_APROBADO) {
+            throw ValidationException::withMessages([
+                'comprobante' => ['Un comprobante aprobado no se puede eliminar.'],
+            ]);
+        }
+
+        $oldFile = $comprobante->archivo;
+        $comprobante->delete();
+        if ($oldFile) {
+            Storage::disk('public')->delete($oldFile->path);
+            $oldFile->delete();
+        }
+    }
+
+    private function assertDirectorCanSubmitValorComprobante(User $actor, Event $evento): void
+    {
+        $root = $this->resolveRoot($evento);
+        if (! $actor->can('view', $root)) {
+            throw new AccessDeniedHttpException('No puedes ver este evento.');
+        }
+        if (! $this->eventHasAssociatedValue($evento)) {
+            throw ValidationException::withMessages([
+                'evento' => ['Este subevento no tiene un valor para consignar.'],
+            ]);
+        }
+        if ($evento->isClosedOrCancelled() || $root->isClosedOrCancelled()) {
+            throw ValidationException::withMessages([
+                'evento' => ['Este evento está cerrado y ya no admite comprobantes.'],
+            ]);
+        }
+    }
+
+    private function eventHasAssociatedValue(Event $evento): bool
+    {
+        return (bool) $evento->requiere_pago || $evento->precio !== null;
+    }
+
+    private function storeValorComprobanteFile(UploadedFile $archivo, int $eventoId, int $actorId): StoredFile
+    {
+        $mime = $archivo->getMimeType() ?? '';
+        if (! str_starts_with($mime, 'image/') && $mime !== 'application/pdf') {
+            throw ValidationException::withMessages([
+                'archivo' => ['Solo se permiten imágenes o PDF.'],
+            ]);
+        }
+
+        $stored = $this->imageOptimizer->store($archivo, "comprobantes/evento-{$eventoId}", 'comp');
+
+        return StoredFile::query()->create([
+            'name' => $archivo->getClientOriginalName(),
+            'path' => $stored->path,
+            'size' => $stored->size,
+            'mime_type' => $stored->mime,
+            'hash' => $stored->hash,
+            'uploaded_by' => $actorId,
+        ]);
     }
 
     /**
@@ -1271,6 +1531,22 @@ final class EventParticipationService
         if ($this->directorModificationsLocked($root) || $actividad->locksDirectorModifications()) {
             throw ValidationException::withMessages([
                 'evento' => ['El evento está en proceso. Ya no puedes modificar la participación.'],
+            ]);
+        }
+        if ($actividad->locksDirectorAfterDeadline()) {
+            throw ValidationException::withMessages([
+                'evento' => ['El plazo de este subevento venció. Ya no puedes cambiar ni adjuntar evidencia.'],
+            ]);
+        }
+    }
+
+    private function assertDirectorCanSubmitEvidence(Event $actividad): void
+    {
+        $this->assertDirectorCanAccess($actividad);
+        $root = $this->resolveRoot($actividad);
+        if ($root->estado === Event::ESTADO_CANCELADO || $actividad->estado === Event::ESTADO_CANCELADO) {
+            throw ValidationException::withMessages([
+                'evento' => ['El evento está cerrado. Ya no puedes cambiar la evidencia.'],
             ]);
         }
         if ($actividad->locksDirectorAfterDeadline()) {

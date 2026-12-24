@@ -60,7 +60,7 @@ const isMobile = useMediaQuery('(max-width: 900px)')
 const lotesPanelOpen = ref(false)
 const mapRef = ref<InstanceType<typeof TerrenoMapCanvas> | null>(null)
 const loteMenu = ref<{ x: number; y: number; lote: EventoLote } | null>(null)
-let loteMenuCloser: ((e: MouseEvent) => void) | null = null
+let loteMenuCloser: ((e: Event) => void) | null = null
 let distributionPollTimer: number | null = null
 let realtimeRefreshRunning = false
 let realtimeRefreshPending = false
@@ -286,19 +286,30 @@ function closeLoteMenu(): void {
   loteMenu.value = null
   if (loteMenuCloser) {
     window.removeEventListener('mousedown', loteMenuCloser, true)
+    window.removeEventListener('touchstart', loteMenuCloser, true)
     loteMenuCloser = null
   }
 }
 
 function openLoteMenu(lote: EventoLote, x: number, y: number): void {
   closeLoteMenu()
-  loteMenu.value = { lote, x, y }
-  loteMenuCloser = (e: MouseEvent) => {
+  const wrap = document.querySelector('.map-wrap') as HTMLElement | null
+  const w = wrap?.clientWidth ?? window.innerWidth
+  const h = wrap?.clientHeight ?? window.innerHeight
+  const menuW = Math.min(240, Math.max(180, w - 16))
+  const menuH = canAssign.value ? 268 : 120
+  loteMenu.value = {
+    lote,
+    x: Math.min(Math.max(8, x), Math.max(8, w - menuW - 8)),
+    y: Math.min(Math.max(8, y), Math.max(8, h - menuH - 8)),
+  }
+  loteMenuCloser = (e: Event) => {
     const target = e.target as HTMLElement | null
     if (target?.closest('.lote-ctx-menu')) return
     closeLoteMenu()
   }
   window.addEventListener('mousedown', loteMenuCloser, true)
+  window.addEventListener('touchstart', loteMenuCloser, true)
 }
 
 async function loadConfigs(terrenoId: number | null): Promise<void> {
@@ -423,7 +434,6 @@ function onSelectFeature(f: MapFeature): void {
   if (direct) {
     selectedZona.value = null
     selectedLote.value = direct
-    if (isMobile.value) drawerOpen.value = true
     return
   }
   for (const zona of distribucion.value?.zonas || []) {
@@ -431,7 +441,6 @@ function onSelectFeature(f: MapFeature): void {
     if (lote) {
       selectedZona.value = zona
       selectedLote.value = lote
-      if (isMobile.value) drawerOpen.value = true
       break
     }
   }
@@ -442,6 +451,7 @@ function onLoteContextMenu(payload: { feature: MapFeature; x: number; y: number 
   const lote = findLoteById(payload.feature.id)
   if (!lote) return
   selectedLote.value = lote
+  if (isMobile.value) drawerOpen.value = false
   openLoteMenu(lote, payload.x, payload.y)
 }
 
@@ -629,6 +639,7 @@ onBeforeUnmount(() => {
         icon="pi pi-list"
         text
         rounded
+        :aria-label="t('terrenos.showLotesList')"
         @click="drawerOpen = true"
       />
     </header>
@@ -729,6 +740,7 @@ onBeforeUnmount(() => {
           class="lote-ctx-menu"
           :style="{ left: `${loteMenu.x}px`, top: `${loteMenu.y}px` }"
           @mousedown.stop
+          @touchstart.stop
         >
           <header class="lote-ctx-menu__head">{{ loteMenu.lote.codigo }}</header>
           <button
@@ -899,7 +911,12 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
-    <Drawer v-model:visible="drawerOpen" position="bottom" :style="{ height: '70vh' }">
+    <Drawer
+      v-model:visible="drawerOpen"
+      class="distribucion-lotes-drawer"
+      position="bottom"
+      :style="{ height: '70vh' }"
+    >
       <div class="panel">
         <div class="lotes-list">
           <article v-for="row in allLotes" :key="row.lote.id" class="lote-card">
@@ -1000,11 +1017,19 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  min-height: calc(100vh - 6rem);
+  height: calc(100dvh - var(--pj-topbar-height) - 5.6rem);
+  max-height: calc(100dvh - var(--pj-topbar-height) - 5.6rem);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.distribucion-page > :not(.distribucion-page__body) {
+  flex-shrink: 0;
 }
 
 .distribucion-page__toolbar {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
@@ -1016,6 +1041,7 @@ onBeforeUnmount(() => {
 
 .self-assignment-banner {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 0.65rem;
   padding: 0.7rem 0.85rem;
@@ -1072,10 +1098,11 @@ onBeforeUnmount(() => {
 
 .distribucion-page__body {
   display: grid;
-  grid-template-columns: 1fr 360px;
+  grid-template-columns: minmax(0, 1fr) 360px;
   gap: 0.75rem;
   flex: 1;
-  min-height: 480px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .distribucion-page__body.is-panel-hidden {
@@ -1085,9 +1112,10 @@ onBeforeUnmount(() => {
 .map-wrap,
 .panel-wrap {
   position: relative;
-  min-height: 480px;
-  border-radius: 12px;
+  min-height: 0;
+  height: 100%;
   overflow: hidden;
+  border-radius: 12px;
   background: var(--pj-surface, #fff);
   border: 1px solid color-mix(in srgb, var(--pj-border, #ddd) 70%, transparent);
 }
@@ -1162,11 +1190,13 @@ onBeforeUnmount(() => {
   gap: 0.75rem;
   padding: 1rem;
   height: 100%;
-  overflow: auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .panel__head {
   display: flex;
+  flex: 0 0 auto;
   justify-content: space-between;
   gap: 0.5rem;
 }
@@ -1197,8 +1227,12 @@ onBeforeUnmount(() => {
 
 .lotes-list {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 0.5rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .lote-card {
@@ -1280,8 +1314,32 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 900px) {
+  .distribucion-page {
+    height: calc(100dvh - var(--pj-topbar-height) - var(--pj-tabbar-clearance, 3.8rem) - 1rem);
+    max-height: calc(100dvh - var(--pj-topbar-height) - var(--pj-tabbar-clearance, 3.8rem) - 1rem);
+  }
+
   .distribucion-page__body {
     grid-template-columns: 1fr;
   }
+}
+</style>
+
+<style>
+.distribucion-lotes-drawer.p-drawer {
+  display: flex;
+  flex-direction: column;
+}
+
+.distribucion-lotes-drawer .p-drawer-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.distribucion-lotes-drawer .panel {
+  flex: 1;
+  min-height: 0;
 }
 </style>

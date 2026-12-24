@@ -2,9 +2,11 @@
 
 namespace App\Modules\Auth\Services;
 
+use App\Modules\Events\Models\Event;
 use App\Modules\Settings\Models\AppSetting;
 use App\Modules\Settings\Services\BrandSettingsService;
 use App\Modules\Settings\Services\ClubesSettingsService;
+use App\Modules\Shared\Services\PublicFileService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
@@ -13,6 +15,7 @@ final class BrandedMailView
     public function __construct(
         private readonly BrandSettingsService $brand,
         private readonly ClubesSettingsService $clubes,
+        private readonly PublicFileService $publicFiles,
     ) {}
 
     /**
@@ -34,6 +37,56 @@ final class BrandedMailView
         }
 
         return $this->platformLayout();
+    }
+
+    /**
+     * @return array{
+     *     line1: string,
+     *     line2: string,
+     *     subtitle: string,
+     *     heroPath: ?string,
+     *     patternPath: ?string,
+     *     logoPath: ?string,
+     *     brandName: string,
+     *     footer: string
+     * }
+     */
+    public function eventLayout(Event $event): array
+    {
+        $root = $this->eventRoot($event);
+        $banner = $this->publicFiles->absolutePath($root->banner_url)
+            ?: $this->publicFiles->absolutePath($event->banner_url);
+        $logo = $this->publicFiles->absolutePath($root->image_url)
+            ?: $this->publicFiles->absolutePath($event->image_url);
+        $activity = trim((string) $event->name);
+        $eventName = trim((string) $root->name) ?: $activity;
+
+        return [
+            'line1' => '',
+            'line2' => $eventName,
+            'subtitle' => ($activity !== '' && strcasecmp($activity, $eventName) !== 0) ? $activity : '',
+            'heroPath' => $banner,
+            'patternPath' => null,
+            'logoPath' => $this->mailPngPath($logo),
+            'brandName' => $eventName,
+            'footer' => $eventName,
+        ];
+    }
+
+    private function eventRoot(Event $event): Event
+    {
+        $current = $event;
+        $guard = 0;
+        while ($current->evento_padre_id && $guard < 20) {
+            $parent = $current->padre ?? Event::query()->find($current->evento_padre_id);
+            if (! $parent) {
+                break;
+            }
+            $current = $parent;
+            $guard++;
+        }
+
+        return $current;
     }
 
     /**

@@ -2,8 +2,10 @@
 
 namespace App\Modules\Events\Http\Controllers;
 
+use App\Models\User;
 use App\Modules\Events\Models\Event;
 use App\Modules\Events\Models\EventoEvidencia;
+use App\Modules\Events\Models\EventoValorComprobante;
 use App\Modules\Events\Services\EventActivityMailService;
 use App\Modules\Events\Services\EventParticipationService;
 use App\Modules\Shared\Http\Responses\ApiResponse;
@@ -82,11 +84,14 @@ final class EventParticipationController
         );
 
         $payload = $this->service->evidenciaPayload($evidencia);
-        $payload['notificaciones'] = $this->activityMail->notifyEvidenceSaved(
-            $request->user(),
-            $event,
-            $evidencia,
-        );
+        $enviada = ($evidencia->estado ?? EventoEvidencia::ESTADO_ENVIADA) !== EventoEvidencia::ESTADO_BORRADOR;
+        $payload['notificaciones'] = $enviada
+            ? $this->activityMail->notifyEvidenceSaved(
+                $request->user(),
+                $event,
+                $evidencia,
+            )
+            : [];
 
         return ApiResponse::success(
             $payload,
@@ -181,6 +186,107 @@ final class EventParticipationController
             ['permite_editar_evidencia' => true],
             'Ya puedes editar la evidencia',
         );
+    }
+
+    public function storeValorComprobante(Request $request, Event $event): JsonResponse
+    {
+        $this->rejectIfRequestExceedsPhpLimit($request);
+
+        $archivo = $request->file('archivo');
+        if ($archivo && ! $archivo->isValid()) {
+            throw ValidationException::withMessages([
+                'archivo' => [$this->uploadErrorMessage($archivo)],
+            ]);
+        }
+
+        $data = $request->validate([
+            'valor' => ['required', 'numeric', 'min:0'],
+            'archivo' => ['required', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,pdf'],
+            'cuenta_bancaria_id' => ['nullable', 'integer', 'exists:cuentas_bancarias,id'],
+        ]);
+
+        $file = $request->file('archivo');
+        abort_unless($file instanceof UploadedFile, 422, 'Adjunta el comprobante.');
+
+        $comprobante = $this->service->storeValorComprobante(
+            $request->user(),
+            $event,
+            $file,
+            (float) $data['valor'],
+            isset($data['cuenta_bancaria_id']) ? (int) $data['cuenta_bancaria_id'] : null,
+        );
+
+        return ApiResponse::success(
+            $this->valorComprobanteMailPayload($request->user(), $event, $comprobante),
+            'Comprobante cargado',
+            Response::HTTP_CREATED,
+        );
+    }
+
+    public function replaceValorComprobante(
+        Request $request,
+        EventoValorComprobante $eventoValorComprobante,
+    ): JsonResponse {
+        $this->rejectIfRequestExceedsPhpLimit($request);
+
+        $archivo = $request->file('archivo');
+        if ($archivo && ! $archivo->isValid()) {
+            throw ValidationException::withMessages([
+                'archivo' => [$this->uploadErrorMessage($archivo)],
+            ]);
+        }
+
+        $data = $request->validate([
+            'valor' => ['required', 'numeric', 'min:0'],
+            'archivo' => ['required', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,pdf'],
+            'cuenta_bancaria_id' => ['nullable', 'integer', 'exists:cuentas_bancarias,id'],
+        ]);
+
+        $file = $request->file('archivo');
+        abort_unless($file instanceof UploadedFile, 422, 'Adjunta el comprobante.');
+
+        $comprobante = $this->service->replaceValorComprobante(
+            $request->user(),
+            $eventoValorComprobante,
+            $file,
+            (float) $data['valor'],
+            isset($data['cuenta_bancaria_id']) ? (int) $data['cuenta_bancaria_id'] : null,
+        );
+
+        $evento = $comprobante->evento ?? $eventoValorComprobante->evento;
+        abort_unless($evento instanceof Event, 422, 'El comprobante no tiene evento.');
+
+        return ApiResponse::success(
+            $this->valorComprobanteMailPayload($request->user(), $evento, $comprobante),
+            'Comprobante reemplazado',
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function valorComprobanteMailPayload(
+        User $actor,
+        Event $event,
+        EventoValorComprobante $comprobante,
+    ): array {
+        $payload = $this->service->valorComprobantePayload($comprobante);
+        $payload['notificaciones'] = $this->activityMail->notifyValorComprobanteSaved(
+            $actor,
+            $event,
+            $comprobante,
+        );
+
+        return $payload;
+    }
+
+    public function destroyValorComprobante(
+        Request $request,
+        EventoValorComprobante $eventoValorComprobante,
+    ): JsonResponse {
+        $this->service->deleteValorComprobante($request->user(), $eventoValorComprobante);
+
+        return ApiResponse::success(null, 'Comprobante eliminado');
     }
 
     public function storeDirectorObservacion(Request $request, Event $event): JsonResponse

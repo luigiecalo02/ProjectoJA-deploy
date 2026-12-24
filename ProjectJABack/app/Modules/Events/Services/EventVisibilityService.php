@@ -49,6 +49,7 @@ final class EventVisibilityService
 
         return $jueces->contains('id', $actor->id)
             || $supervisores->contains('id', $actor->id)
+            || $this->actorIsCoordinator($event, $actor)
             || $this->actorAssignedInDescendants($event, $actor);
     }
 
@@ -327,6 +328,7 @@ final class EventVisibilityService
         $events = Event::query()->get(['id', 'evento_padre_id', 'visibilidad'])->keyBy('id');
         $judgeAssignments = DB::table('evento_juez')->get(['evento_id', 'user_id'])->groupBy('evento_id');
         $supervisorAssignments = DB::table('evento_supervisor')->get(['evento_id', 'user_id'])->groupBy('evento_id');
+        $coordinatorAssignments = DB::table('evento_coordinador')->get(['evento_id', 'user_id'])->groupBy('evento_id');
         $childrenByParent = $events
             ->filter(fn (Event $event) => $event->evento_padre_id !== null)
             ->groupBy(fn (Event $event) => (int) $event->evento_padre_id);
@@ -335,6 +337,11 @@ final class EventVisibilityService
             ->pluck('evento_id')
             ->merge(
                 DB::table('evento_supervisor')
+                    ->where('user_id', $actor->id)
+                    ->pluck('evento_id')
+            )
+            ->merge(
+                DB::table('evento_coordinador')
                     ->where('user_id', $actor->id)
                     ->pluck('evento_id')
             )
@@ -349,6 +356,7 @@ final class EventVisibilityService
                 $events,
                 $judgeAssignments,
                 $supervisorAssignments,
+                $coordinatorAssignments,
                 $childrenByParent,
                 $actorAssignedEventIds,
                 $actor
@@ -363,6 +371,11 @@ final class EventVisibilityService
                     $events,
                     $supervisorAssignments,
                     (int) $actor->id
+                ) || $this->hasEffectiveAssignment(
+                    $event,
+                    $events,
+                    $coordinatorAssignments,
+                    (int) $actor->id
                 ) || $this->descendantsContainAssignment(
                     (int) $event->id,
                     $childrenByParent,
@@ -373,6 +386,26 @@ final class EventVisibilityService
             ->map(fn ($id) => (int) $id)
             ->values()
             ->all();
+    }
+
+    private function actorIsCoordinator(Event $event, User $actor): bool
+    {
+        $root = $event;
+        $guard = 0;
+        while ($root->evento_padre_id && $guard < 32) {
+            $parent = $root->relationLoaded('padre') && $root->padre
+                ? $root->padre
+                : Event::query()->find($root->evento_padre_id);
+            if (! $parent) {
+                break;
+            }
+            $root = $parent;
+            $guard++;
+        }
+
+        return $root->ownCoordinadores()->contains(
+            fn ($user) => (int) $user->id === (int) $actor->id
+        );
     }
 
     private function hasEffectiveAssignment(
@@ -430,6 +463,10 @@ final class EventVisibilityService
             ->whereIn('evento_id', $descendantIds)
             ->exists()
             || DB::table('evento_supervisor')
+                ->where('user_id', $actor->id)
+                ->whereIn('evento_id', $descendantIds)
+                ->exists()
+            || DB::table('evento_coordinador')
                 ->where('user_id', $actor->id)
                 ->whereIn('evento_id', $descendantIds)
                 ->exists();

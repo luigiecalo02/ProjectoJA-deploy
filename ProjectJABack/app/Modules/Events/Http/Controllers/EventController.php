@@ -227,6 +227,26 @@ final class EventController
         return ApiResponse::success($supervisores);
     }
 
+    public function coordinadores(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless(
+            $user->can('viewAny', Event::class)
+            || $user->hasPermission(Event::PERMISSION_CREATE)
+            || $user->hasPermission(Event::PERMISSION_CREATE_ORGANIZATION)
+            || $user->hasPermission('events.update'),
+            Response::HTTP_FORBIDDEN,
+        );
+
+        $coordinadores = collect($this->eventService->listCoordinadores())->map(fn ($coordinador) => [
+            'id' => $coordinador->id,
+            'name' => $coordinador->name,
+            'email' => $coordinador->email,
+        ])->values()->all();
+
+        return ApiResponse::success($coordinadores);
+    }
+
     public function reorderChildren(Request $request, Event $event): JsonResponse
     {
         abort_unless($request->user()->can('update', $event), Response::HTTP_FORBIDDEN);
@@ -290,6 +310,7 @@ final class EventController
 
         $ownJueces = $event->ownJueces();
         $ownSupervisores = $event->ownSupervisores();
+        $ownCoordinadores = $event->ownCoordinadores();
         [$juecesEfectivos, $juecesHeredados] = $event->resolveEffectiveJueces($inheritedJueces);
         [$supervisoresEfectivos, $supervisoresHeredados] = $event->resolveEffectiveSupervisores($inheritedSupervisores);
         $mapUser = static fn ($u) => [
@@ -485,6 +506,8 @@ final class EventController
             'supervisores' => $ownSupervisores->map($mapUser)->values()->all(),
             'supervisores_efectivos' => $supervisoresEfectivos->map($mapUser)->values()->all(),
             'supervisores_heredados' => $supervisoresHeredados,
+            'coordinador_ids' => $ownCoordinadores->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
+            'coordinadores' => $ownCoordinadores->map($mapUser)->values()->all(),
             'organizacion_ids' => $organizaciones->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
             'organizaciones' => $organizaciones->map(fn ($org) => [
                 'id' => $org->id,

@@ -51,7 +51,8 @@ class CuentasBancariasApiTest extends TestCase
         $created->assertCreated()
             ->assertJsonPath('data.nombre', 'Cuenta camporee')
             ->assertJsonPath('data.tipo_cuenta', 'ahorros')
-            ->assertJsonPath('data.numero_cuenta', '123456789');
+            ->assertJsonPath('data.numero_cuenta', '123456789')
+            ->assertJsonPath('data.logo_forma', 'cuadrado');
 
         $cuentaId = (int) $created->json('data.id');
         $qr = UploadedFile::fake()->image('qr.jpg', 400, 400);
@@ -63,6 +64,24 @@ class CuentasBancariasApiTest extends TestCase
 
         $this->assertNotNull($created->json('data.id'));
         $this->assertNotNull(CuentaBancaria::query()->find($cuentaId)?->qr_file_id);
+
+        $logo = UploadedFile::fake()->image('logo.png', 200, 200);
+        $this->post("/api/v1/settings/cuentas-bancarias/{$cuentaId}/logo", [
+            'logo' => $logo,
+        ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.id', $cuentaId);
+        $this->assertNotNull(CuentaBancaria::query()->find($cuentaId)?->logo_file_id);
+
+        $this->putJson("/api/v1/settings/cuentas-bancarias/{$cuentaId}", [
+            'nombre' => 'Cuenta camporee',
+            'banco' => 'Bancolombia',
+            'tipo_cuenta' => 'ahorros',
+            'numero_cuenta' => '123456789',
+            'titular' => 'Asociación JA',
+            'identificacion_titular' => '900123456',
+            'logo_forma' => 'rectangular',
+        ])->assertOk()->assertJsonPath('data.logo_forma', 'rectangular');
 
         $union = Organizacion::query()->create([
             'organizacion_padre_id' => null,
@@ -153,6 +172,56 @@ class CuentasBancariasApiTest extends TestCase
         $this->assertDatabaseHas('evento_cuenta_bancaria', [
             'evento_id' => $eventId,
             'cuenta_bancaria_id' => $segunda,
+        ]);
+    }
+
+    public function test_subevent_with_value_can_select_bank_accounts(): void
+    {
+        Sanctum::actingAs($this->admin());
+
+        $cuentaId = (int) $this->postJson('/api/v1/settings/cuentas-bancarias', [
+            'nombre' => 'Cuenta subevento',
+            'banco' => 'Bancolombia',
+            'tipo_cuenta' => 'ahorros',
+            'numero_cuenta' => '333',
+        ])->assertCreated()->json('data.id');
+
+        $union = Organizacion::query()->create([
+            'organizacion_padre_id' => null,
+            'tipo_organizacion_id' => Organizacion::TIPO_UNION,
+            'nombre' => 'Unión Subevento Cuentas',
+            'codigo' => 'UNSUBC',
+            'estado' => true,
+        ]);
+
+        $root = $this->postJson('/api/v1/events', [
+            'name' => 'Camporee cuentas',
+            'starts_at' => '2026-08-01 08:00:00',
+            'ends_at' => '2026-08-03 18:00:00',
+            'organizacion_id' => $union->id,
+            'tiene_subeventos' => true,
+            'estado' => Event::ESTADO_PUBLICADO,
+        ])->assertCreated()->json('data');
+
+        $child = $this->postJson('/api/v1/events', [
+            'name' => 'Actividad con valor',
+            'starts_at' => '2026-08-01 08:00:00',
+            'ends_at' => '2026-08-03 18:00:00',
+            'evento_padre_id' => $root['id'],
+            'organizacion_id' => $union->id,
+            'requiere_pago' => true,
+            'precio' => 25000,
+            'cuenta_bancaria_ids' => [$cuentaId],
+        ])->assertCreated();
+
+        $child
+            ->assertJsonPath('data.requiere_pago', true)
+            ->assertJsonPath('data.cuenta_bancaria_id', $cuentaId)
+            ->assertJsonPath('data.cuenta_bancaria_ids.0', $cuentaId);
+
+        $this->assertDatabaseHas('evento_cuenta_bancaria', [
+            'evento_id' => $child->json('data.id'),
+            'cuenta_bancaria_id' => $cuentaId,
         ]);
     }
 }

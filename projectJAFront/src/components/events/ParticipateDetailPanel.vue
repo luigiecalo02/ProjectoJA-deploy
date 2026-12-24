@@ -3,33 +3,44 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
+import Dialog from 'primevue/dialog'
+import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
+import Message from 'primevue/message'
 import Textarea from 'primevue/textarea'
 import EventJudgeActivityCard from '@/components/events/EventJudgeActivityCard.vue'
 import EventActivityRosterTab from '@/components/events/EventActivityRosterTab.vue'
+import BankAccountLogos from '@/components/settings/BankAccountLogos.vue'
+import DeadlineCountdownBox from '@/components/events/DeadlineCountdownBox.vue'
+import FacebookLinkCopyHint from '@/components/events/FacebookLinkCopyHint.vue'
+import EvidenceMediaPreview from '@/components/events/EvidenceMediaPreview.vue'
 import MediaGalleryUpload from '@/components/media/MediaGalleryUpload.vue'
 import MediaDocumentsUpload from '@/components/media/MediaDocumentsUpload.vue'
-import { dateOnly, formatDateOnly } from '@/modules/events/dateUtils'
+import { parseDeadlineMs } from '@/modules/events/deadlineCountdown'
 import {
   participationNodeStatus,
   type ParticipationEvalStatus,
 } from '@/modules/events/participationNodeStatus'
 import { eventsService } from '@/services/eventsService'
+import { useAuthStore } from '@/stores/auth'
 import { directorCanSee } from '@/modules/events/directorInfoVisibility'
 import { isSubeventPreparation } from '@/modules/events/subeventEstado'
 import { activityMailNoticeText } from '@/modules/events/activityMailNotice'
-import { getApiErrorMessage } from '@/services/api'
+import { getApiErrorMessage, resolveFileUrl } from '@/services/api'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import type {
   EventoEvidenciaItem,
+  EventoValorComprobante,
   JudgeSubevento,
   JudgeTreeNode,
   ParticipationNode,
 } from '@/modules/events/types'
+import type { CuentaBancaria } from '@/modules/settings/types'
 import {
   previewFromEvidenceFile,
   previewFromEvidenceUrl,
   parseEvidenceUrl,
+  isFacebookShareLink,
   type EvidencePreview,
 } from '@/modules/events/evidencePreview'
 import {
@@ -64,8 +75,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const toast = useToast()
+const auth = useAuthStore()
 
 const saving = ref(false)
+const confirmSendVisible = ref(false)
 const savingDirectorObs = ref(false)
 const unlockingEvidence = ref(false)
 const editingEvidence = ref(true)
@@ -192,32 +205,6 @@ function statusMeta(status: ParticipationEvalStatus): { label: string; css: stri
   return { label: t('events.statusPending'), css: 'is-pending' }
 }
 
-function evidenceDeadlineMs(iso: string | null | undefined): number | null {
-  if (!iso) return null
-  const instant = new Date(iso)
-  if (Number.isNaN(instant.getTime())) return null
-  const midnightUtc =
-    instant.getUTCHours() === 0 &&
-    instant.getUTCMinutes() === 0 &&
-    instant.getUTCSeconds() === 0
-  const midnightLocal =
-    instant.getHours() === 0 &&
-    instant.getMinutes() === 0 &&
-    instant.getSeconds() === 0
-  if (midnightUtc || midnightLocal) {
-    const day = dateOnly(iso)
-    if (day) {
-      day.setHours(23, 59, 59, 999)
-      return day.getTime()
-    }
-  }
-  return instant.getTime()
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0')
-}
-
 const nodeStatus = computed(() => participationNodeStatus(props.node))
 const actividad = computed(() => toJudgeSubevento(props.node))
 const childNodes = computed(() => (props.node.hijos || []).map(toJudgeTreeNode))
@@ -234,82 +221,261 @@ const scoredLocked = computed(() => {
   return hasJudge && !cal.permite_editar_evidencia
 })
 
-const evidenceLocked = computed(() => directorLocked.value || scoredLocked.value)
-
 const deadlineLocked = computed(() => {
   if (!props.node.maneja_fecha_fin || props.node.permite_editar_despues_fin) return false
-  const end = evidenceDeadlineMs(props.node.ends_at)
+  const end = parseDeadlineMs(props.node.ends_at)
   return end != null && nowTick.value > end
 })
 
+const evidenceStateLocked = computed(() => {
+  if (props.node.permite_editar_despues_fin) return false
+  if (props.node.maneja_fecha_fin) return deadlineLocked.value
+  return Boolean(props.node.evidencia_bloqueada)
+})
+
+const evidenceLocked = computed(() => evidenceStateLocked.value || scoredLocked.value)
+
+const RECEIPT_ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf'
+const RECEIPT_MAX_BYTES = 10 * 1024 * 1024
+
+const uploadingReceipt = ref(false)
+const replacingReceiptId = ref<number | null>(null)
+const receiptForm = ref<{
+  valor: number | null
+  archivo: File | null
+  cuenta_bancaria_id: number | null
+}>({
+  valor: null,
+  archivo: null,
+  cuenta_bancaria_id: null,
+})
+
+const showPayment = computed(() => {
+  const node = props.node
+  return Boolean(
+    node.requiere_pago ||
+      node.precio != null ||
+      (node.cuentas_bancarias?.length ?? 0) > 0 ||
+      node.cuenta_bancaria,
+  )
+})
+
+const bankAccounts = computed<CuentaBancaria[]>(() => {
+  const fromList = props.node.cuentas_bancarias ?? []
+  if (fromList.length) return fromList
+  return props.node.cuenta_bancaria ? [props.node.cuenta_bancaria] : []
+})
+
+const paymentLocked = computed(() => {
+  const estado = props.node.estado
+  return estado === 'cerrado' || estado === 'cancelado'
+})
+
+const uploadedReceipts = computed<EventoValorComprobante[]>(() => props.node.comprobantes ?? [])
+
+const receiptDocumentItems = computed<MediaDocumentItem[]>(() => {
+  const file = receiptForm.value.archivo
+  if (!file) return []
+  return [
+    {
+      id: 'pending-receipt',
+      name: file.name,
+      sizeLabel: formatFileSize(file.size),
+      kind: documentKindFromName(file.name),
+    },
+  ]
+})
+
+function money(value: number | null | undefined): string {
+  return Number(value || 0).toLocaleString('es-CO', {
+    style: 'currency',
+    currency: 'COP',
+    maximumFractionDigits: 0,
+  })
+}
+
+function receiptFileUrl(receipt: EventoValorComprobante): string | null {
+  return resolveFileUrl(receipt.archivo_url) || receipt.archivo_url || null
+}
+
+function receiptStatusLabel(estado: string): string {
+  if (estado === 'pendiente') return t('events.statusReview')
+  return t(`events.comprobanteEstado.${estado}`, estado)
+}
+
+function receiptChipClass(estado: string): string {
+  if (estado === 'pendiente') return 'is-review'
+  return `is-${estado}`
+}
+
+function hydrateReceiptForm(): void {
+  replacingReceiptId.value = null
+  receiptForm.value = {
+    valor: props.node.precio != null ? Number(props.node.precio) : null,
+    archivo: null,
+    cuenta_bancaria_id: bankAccounts.value.length === 1 ? bankAccounts.value[0].id : null,
+  }
+}
+
+function onReceiptFiles(files: File[]): void {
+  const file = files[0]
+  if (!file) return
+  if (file.size > RECEIPT_MAX_BYTES) {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.warning'),
+      detail: t('events.comprobantesDocsHint'),
+      life: 3500,
+    })
+    return
+  }
+  receiptForm.value.archivo = file
+}
+
+function clearReceiptFile(): void {
+  receiptForm.value.archivo = null
+}
+
+function startReplaceReceipt(receipt: EventoValorComprobante): void {
+  if (paymentLocked.value || receipt.estado === 'aprobado') return
+  replacingReceiptId.value = receipt.id
+  receiptForm.value.valor = Number(receipt.valor)
+  receiptForm.value.cuenta_bancaria_id = receipt.cuenta_bancaria_id ?? receiptForm.value.cuenta_bancaria_id
+  receiptForm.value.archivo = null
+}
+
+function cancelReplaceReceipt(): void {
+  replacingReceiptId.value = null
+  receiptForm.value.archivo = null
+  if (props.node.precio != null) receiptForm.value.valor = Number(props.node.precio)
+}
+
+async function uploadReceipt(): Promise<void> {
+  if (paymentLocked.value) return
+  const valor = receiptForm.value.valor
+  const archivo = receiptForm.value.archivo
+  if (valor == null || valor < 0) {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.warning'),
+      detail: t('events.comprobantesValueRequired'),
+      life: 3500,
+    })
+    return
+  }
+  if (!archivo) {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.warning'),
+      detail: t('events.comprobantesFileRequired'),
+      life: 3500,
+    })
+    return
+  }
+  if (bankAccounts.value.length > 1 && !receiptForm.value.cuenta_bancaria_id) {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.warning'),
+      detail: t('events.participatePaymentSelectAccount'),
+      life: 3500,
+    })
+    return
+  }
+
+  uploadingReceipt.value = true
+  try {
+    const payload = {
+      valor,
+      archivo,
+      cuenta_bancaria_id: receiptForm.value.cuenta_bancaria_id,
+    }
+    const saved = replacingReceiptId.value
+      ? await eventsService.replaceValorComprobante(replacingReceiptId.value, payload)
+      : await eventsService.uploadValorComprobante(props.node.id, payload)
+    toast.add({
+      severity: 'success',
+      summary: t('common.success'),
+      detail: saved.notificaciones?.length
+        ? activityMailNoticeText(saved.notificaciones)
+        : t(
+          replacingReceiptId.value
+            ? 'events.comprobantesReplaceSuccess'
+            : 'events.comprobantesUploadSuccess',
+        ),
+      life: saved.notificaciones?.length ? 5500 : 3500,
+    })
+    hydrateReceiptForm()
+    emit('changed')
+  } catch (error) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: getApiErrorMessage(error),
+      life: 4000,
+    })
+  } finally {
+    uploadingReceipt.value = false
+  }
+}
+
+async function removeReceipt(receipt: EventoValorComprobante): Promise<void> {
+  if (paymentLocked.value || receipt.estado === 'aprobado') return
+  uploadingReceipt.value = true
+  try {
+    await eventsService.deleteValorComprobante(receipt.id)
+    if (replacingReceiptId.value === receipt.id) cancelReplaceReceipt()
+    toast.add({
+      severity: 'success',
+      summary: t('common.success'),
+      detail: t('events.comprobantesDeleteSuccess'),
+      life: 3500,
+    })
+    emit('changed')
+  } catch (error) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: getApiErrorMessage(error),
+      life: 4000,
+    })
+  } finally {
+    uploadingReceipt.value = false
+  }
+}
+
 const evidenceDeadline = computed(() => {
   if (!props.node.maneja_fecha_fin || !props.node.ends_at) return null
-  return evidenceDeadlineMs(props.node.ends_at)
+  return parseDeadlineMs(props.node.ends_at)
 })
 
 const enrollmentDeadline = computed(() => {
   if (!props.node.fecha_limite_inscripcion) return null
-  return evidenceDeadlineMs(props.node.fecha_limite_inscripcion)
+  return parseDeadlineMs(props.node.fecha_limite_inscripcion)
 })
 
-type CountdownBox = {
-  expired: boolean
-  days: number
-  hours: number
-  minutes: number
-  seconds: number
-  label: string
-  closedOn: string | null
-}
-
-function countdownFrom(
-  end: number | null,
-  activeLabel: string,
-  expiredLabel: string,
-  closedOn: string | null,
-): CountdownBox | null {
-  if (end == null) return null
-  const diff = end - nowTick.value
-  const dateLabel = closedOn ? formatDateOnly(closedOn) : null
-  if (diff <= 0) {
-    return {
-      expired: true,
-      days: 0,
-      hours: 0,
-      minutes: 0,
-      seconds: 0,
-      label: expiredLabel,
-      closedOn: dateLabel,
-    }
-  }
-  const totalSec = Math.floor(diff / 1000)
-  return {
-    expired: false,
-    days: Math.floor(totalSec / 86400),
-    hours: Math.floor((totalSec % 86400) / 3600),
-    minutes: Math.floor((totalSec % 3600) / 60),
-    seconds: totalSec % 60,
-    label: activeLabel,
-    closedOn: dateLabel,
-  }
-}
-
 const headerCountdowns = computed(() => {
-  const items: Array<CountdownBox & { kind: 'evidence' | 'enroll' }> = []
-  const evidence = countdownFrom(
-    evidenceDeadline.value,
-    t('events.evidenceDeadlineLabel'),
-    t('events.evidenceDeadlineExpired'),
-    props.node.ends_at ?? null,
-  )
-  const enrollment = countdownFrom(
-    enrollmentDeadline.value,
-    t('events.enrollmentDeadlineLabel'),
-    t('events.enrollmentDeadlineExpired'),
-    props.node.fecha_limite_inscripcion ?? null,
-  )
-  if (evidence) items.push({ ...evidence, kind: 'evidence' })
-  if (enrollment) items.push({ ...enrollment, kind: 'enroll' })
+  const items: Array<{
+    kind: 'evidence' | 'enroll'
+    endIso: string
+    label: string
+    closedLabel: string
+  }> = []
+  if (props.node.maneja_fecha_fin && props.node.ends_at) {
+    items.push({
+      kind: 'evidence',
+      endIso: props.node.ends_at,
+      label: t('events.evidenceDeadlineLabel'),
+      closedLabel: t('events.evidenceDeadlineClosed'),
+    })
+  }
+  if (props.node.fecha_limite_inscripcion) {
+    items.push({
+      kind: 'enroll',
+      endIso: props.node.fecha_limite_inscripcion,
+      label: t('events.enrollmentDeadlineLabel'),
+      closedLabel: t('events.enrollmentDeadlineClosed'),
+    })
+  }
   return items
 })
 
@@ -369,6 +535,13 @@ const tipoOptions = computed(() => {
 const usesUrlField = computed(() =>
   ['link', 'video', 'imagen'].includes(evidenceForm.value.tipo),
 )
+
+const facebookShareWarn = computed(() => isFacebookShareLink(evidenceForm.value.url))
+const showFacebookCopyHint = computed(() => {
+  if (!usesUrlField.value || evidenceForm.value.tipo !== 'link') return false
+  const url = evidenceForm.value.url.trim()
+  return !url || facebookShareWarn.value
+})
 
 const needsFile = computed(() => evidenceForm.value.tipo !== 'link')
 
@@ -459,7 +632,7 @@ function hydrateEvidenceForm(): void {
     descripcion: latest?.descripcion || '',
   }
   pendingFile.value = null
-  editingEvidence.value = !latest && !props.modificacionBloqueada
+  editingEvidence.value = !latest && !evidenceLocked.value
 }
 
 function startDeadlineTicker(): void {
@@ -479,9 +652,28 @@ watch(
   () => props.node.id,
   () => {
     hydrateEvidenceForm()
+    hydrateReceiptForm()
   },
   { immediate: true },
 )
+
+watch(bankAccounts, (accounts) => {
+  if (!accounts.length) {
+    receiptForm.value.cuenta_bancaria_id = null
+    return
+  }
+  if (accounts.length === 1) {
+    receiptForm.value.cuenta_bancaria_id = accounts[0].id
+    return
+  }
+  if (
+    receiptForm.value.cuenta_bancaria_id &&
+    accounts.some((account) => account.id === receiptForm.value.cuenta_bancaria_id)
+  ) {
+    return
+  }
+  receiptForm.value.cuenta_bancaria_id = null
+})
 
 watch(
   [evidenceDeadline, enrollmentDeadline],
@@ -569,9 +761,9 @@ async function pasteEvidenceUrl(): Promise<void> {
   }
 }
 
-async function addEvidence(): Promise<void> {
-  if (evidenceLocked.value) return
+const directorEmail = computed(() => auth.user?.email?.trim() || '')
 
+function evidenceFormIsValid(): boolean {
   if (evidenceForm.value.tipo === 'link' && !evidenceForm.value.url.trim()) {
     toast.add({
       severity: 'warn',
@@ -579,7 +771,7 @@ async function addEvidence(): Promise<void> {
       detail: t('events.evidenceUrlRequired'),
       life: 3000,
     })
-    return
+    return false
   }
 
   if (needsFile.value && !pendingFile.value && !evidenceForm.value.url.trim()) {
@@ -589,7 +781,7 @@ async function addEvidence(): Promise<void> {
       detail: t('events.evidenceFileRequired'),
       life: 3000,
     })
-    return
+    return false
   }
 
   if (pendingFile.value && pendingFile.value.size > EVIDENCE_MAX_BYTES) {
@@ -599,8 +791,21 @@ async function addEvidence(): Promise<void> {
       detail: t('events.evidenceFileTooLarge'),
       life: 4000,
     })
-    return
+    return false
   }
+
+  return true
+}
+
+function requestSaveEvidence(): void {
+  if (evidenceLocked.value) return
+  if (!evidenceFormIsValid()) return
+  confirmSendVisible.value = true
+}
+
+async function addEvidence(estado: 'enviada' | 'borrador'): Promise<void> {
+  if (evidenceLocked.value) return
+  if (!evidenceFormIsValid()) return
 
   saving.value = true
   try {
@@ -612,13 +817,17 @@ async function addEvidence(): Promise<void> {
       url: normalizedUrl,
       descripcion: evidenceForm.value.descripcion || null,
       archivo: pendingFile.value,
+      estado,
     })
     pendingFile.value = null
     editingEvidence.value = false
+    confirmSendVisible.value = false
     toast.add({
       severity: 'success',
-      summary: t('events.evidenceSaved'),
-      detail: activityMailNoticeText(saved.notificaciones),
+      summary: estado === 'borrador' ? t('events.evidenceDraftSaved') : t('events.evidenceSaved'),
+      detail: estado === 'borrador'
+        ? t('events.evidenceDraftSavedHint')
+        : activityMailNoticeText(saved.notificaciones),
       life: 5500,
     })
     emit('changed')
@@ -650,7 +859,7 @@ async function removeEvidence(item: EventoEvidenciaItem): Promise<void> {
 }
 
 async function unlockEvidenceEdit(): Promise<void> {
-  if (directorLocked.value) return
+  if (evidenceStateLocked.value) return
   unlockingEvidence.value = true
   try {
     await eventsService.unlockDirectorEvidenceEdit(props.node.id)
@@ -740,53 +949,23 @@ function cancelEvidenceEdit(): void {
               class="status-badge"
               :class="statusMeta(nodeStatus).css"
             >
-              <i class="pi pi-clock" />
-              {{ statusMeta(nodeStatus).label }}
+              <i class="pi pi-clock" aria-hidden="true" />
+              <span>{{ statusMeta(nodeStatus).label }}</span>
             </span>
           </div>
           <p v-if="node.descripcion && !sheet" class="pj-muted">{{ node.descripcion }}</p>
         </div>
       </div>
       <div class="detail-head__stats">
-        <div
+        <DeadlineCountdownBox
           v-for="box in headerCountdowns"
           :key="box.kind"
-          class="deadline-box"
-          :class="{
-            'deadline-box--expired': box.expired,
-            'deadline-box--enroll': box.kind === 'enroll' && !box.expired,
-          }"
-        >
-          <span class="deadline-box__label"><i class="pi pi-calendar" /> {{ box.label }}</span>
-          <template v-if="box.expired">
-            <strong class="deadline-box__expired-text">
-              {{
-                box.kind === 'enroll'
-                  ? t('events.enrollmentDeadlineClosed')
-                  : t('events.evidenceDeadlineClosed')
-              }}
-            </strong>
-            <small v-if="box.closedOn" class="deadline-box__date">{{ box.closedOn }}</small>
-          </template>
-          <div v-else class="deadline-box__digits">
-            <span v-if="box.days > 0">
-              <strong>{{ box.days }}</strong>
-              <small>{{ t('events.evidenceDeadlineDays') }}</small>
-            </span>
-            <span>
-              <strong>{{ pad2(box.hours) }}</strong>
-              <small>{{ t('events.evidenceDeadlineHours') }}</small>
-            </span>
-            <span>
-              <strong>{{ pad2(box.minutes) }}</strong>
-              <small>{{ t('events.evidenceDeadlineMins') }}</small>
-            </span>
-            <span>
-              <strong>{{ pad2(box.seconds) }}</strong>
-              <small>{{ t('events.evidenceDeadlineSecs') }}</small>
-            </span>
-          </div>
-        </div>
+          :end-iso="box.endIso"
+          :label="box.label"
+          :closed-label="box.closedLabel"
+          :variant="box.kind"
+          :now="nowTick"
+        />
         <div class="score-box">
           <i class="pi pi-star score-box__icon" />
           <strong>
@@ -809,6 +988,115 @@ function cancelEvidenceEdit(): void {
     </header>
 
     <div class="detail-sheet__body">
+      <section v-if="showPayment" class="detail-section payment-section">
+        <h3><i class="pi pi-wallet" /> {{ t('events.participatePaymentTitle') }}</h3>
+        <p class="hint">{{ t('events.participatePaymentLead') }}</p>
+        <div v-if="node.precio != null" class="payment-amount">
+          <span>{{ t('events.participatePaymentAmount') }}</span>
+          <strong>{{ money(node.precio) }}</strong>
+        </div>
+        <p v-if="node.metodo_pago" class="hint">{{ node.metodo_pago }}</p>
+
+        <BankAccountLogos
+          v-model="receiptForm.cuenta_bancaria_id"
+          :accounts="bankAccounts"
+          :disabled="paymentLocked"
+        />
+
+        <ul v-if="uploadedReceipts.length" class="receipt-list">
+          <li v-for="receipt in uploadedReceipts" :key="receipt.id" class="receipt-item">
+            <div class="receipt-item__meta">
+              <span class="tipo-chip" :class="receiptChipClass(receipt.estado)">
+                {{ receiptStatusLabel(receipt.estado) }}
+              </span>
+              <strong>{{ money(receipt.valor) }}</strong>
+              <small v-if="receipt.cuenta_bancaria">
+                {{ receipt.cuenta_bancaria.banco || receipt.cuenta_bancaria.nombre }}
+                · {{ receipt.cuenta_bancaria.numero_cuenta }}
+              </small>
+              <a
+                v-if="receiptFileUrl(receipt)"
+                :href="receiptFileUrl(receipt)!"
+                target="_blank"
+                rel="noopener"
+                class="evidence-link"
+              >
+                {{ receipt.archivo_nombre || t('events.comprobantesView') }}
+                <i class="pi pi-external-link" />
+              </a>
+            </div>
+            <div v-if="!paymentLocked && receipt.estado !== 'aprobado'" class="receipt-item__actions">
+              <Button
+                size="small"
+                text
+                icon="pi pi-pencil"
+                :label="t('events.comprobantesReplace')"
+                :disabled="uploadingReceipt"
+                @click="startReplaceReceipt(receipt)"
+              />
+              <Button
+                size="small"
+                text
+                severity="danger"
+                icon="pi pi-trash"
+                :label="t('common.delete')"
+                :disabled="uploadingReceipt"
+                @click="removeReceipt(receipt)"
+              />
+            </div>
+          </li>
+        </ul>
+        <p v-else class="hint">{{ t('events.participatePaymentEmpty') }}</p>
+
+        <Message v-if="paymentLocked" severity="warn" :closable="false">
+          {{ t('events.participatePaymentLocked') }}
+        </Message>
+        <Message v-else-if="replacingReceiptId" severity="info" :closable="false">
+          {{ t('events.comprobantesReplacing') }}
+        </Message>
+
+        <div v-if="!paymentLocked" class="comprobante-form">
+          <label class="comprobante-form__value">
+            <span>{{ t('events.comprobantesValue') }}</span>
+            <InputNumber
+              v-model="receiptForm.valor"
+              mode="currency"
+              currency="COP"
+              locale="es-CO"
+              :min="0"
+              class="w-full"
+              :placeholder="t('events.comprobantesValue')"
+            />
+          </label>
+          <MediaDocumentsUpload
+            :files="receiptDocumentItems"
+            :accept="RECEIPT_ACCEPT"
+            :max-bytes="RECEIPT_MAX_BYTES"
+            :busy="uploadingReceipt"
+            :optimize-images="false"
+            :title="t('events.comprobantesUpload')"
+            :subtitle="t('events.comprobantesDocsSubtitle')"
+            :hint="t('events.comprobantesDocsHint')"
+            @add="onReceiptFiles"
+            @remove="clearReceiptFile"
+          />
+          <div class="comprobante-form__actions">
+            <Button
+              icon="pi pi-upload"
+              :label="replacingReceiptId ? t('events.comprobantesReplace') : t('events.comprobantesUpload')"
+              :loading="uploadingReceipt"
+              @click="uploadReceipt"
+            />
+            <Button
+              v-if="replacingReceiptId"
+              :label="t('common.cancel')"
+              text
+              @click="cancelReplaceReceipt"
+            />
+          </div>
+        </div>
+      </section>
+
       <EventJudgeActivityCard
         :actividad="actividad"
         hide-media
@@ -843,29 +1131,21 @@ function cancelEvidenceEdit(): void {
         </template>
       </EventJudgeActivityCard>
 
-      <section class="detail-section">
+      <section v-if="node.requiere_evidencia" class="detail-section">
         <h3><i class="pi pi-image" /> {{ t('events.clubEvidenceTitle') }}</h3>
-
-        <template v-if="!node.requiere_evidencia">
-          <p class="pj-muted">{{ t('events.noEvidenceRequired') }}</p>
-        </template>
-
-        <template v-else>
           <div v-if="latestEvidence && !editingEvidence" class="evidence-preview">
             <div class="evidence-preview__top">
               <div class="evidence-preview__meta">
-                <span class="tipo-chip">{{ latestEvidence.tipo }}</span>
-                <strong>{{ latestEvidence.titulo || t('events.evidenceTitle') }}</strong>
-                <a
-                  v-if="latestEvidence.url"
-                  :href="latestEvidence.url"
-                  target="_blank"
-                  rel="noopener"
-                  class="evidence-link"
-                >
-                  {{ latestEvidence.url }}
-                  <i class="pi pi-external-link" />
-                </a>
+                <div class="evidence-preview__tags">
+                  <span class="tipo-chip">{{ latestEvidence.tipo }}</span>
+                  <span v-if="latestEvidence.estado === 'borrador'" class="tipo-chip is-draft">
+                    {{ t('events.evidenceDraftBadge') }}
+                  </span>
+                  <span v-else class="tipo-chip is-review">
+                    {{ t('events.statusReview') }}
+                  </span>
+                  <strong>{{ latestEvidence.titulo || t('events.evidenceTitle') }}</strong>
+                </div>
                 <p v-if="latestEvidence.descripcion" class="pj-muted">
                   {{ latestEvidence.descripcion }}
                 </p>
@@ -880,13 +1160,14 @@ function cancelEvidenceEdit(): void {
                 />
                 <Button
                   type="button"
-                  text
+                  outlined
                   severity="danger"
                   icon="pi pi-trash"
+                  :aria-label="t('common.delete')"
                   @click="removeEvidence(latestEvidence)"
                 />
               </div>
-              <div v-else-if="scoredLocked && !directorLocked" class="evidence-preview__actions">
+              <div v-else-if="scoredLocked && !evidenceStateLocked" class="evidence-preview__actions">
                 <Button
                   type="button"
                   outlined
@@ -898,82 +1179,25 @@ function cancelEvidenceEdit(): void {
                 />
               </div>
             </div>
-            <p v-if="scoredLocked && !directorLocked && !editingEvidence" class="pj-muted">
+            <p v-if="scoredLocked && !evidenceStateLocked && !editingEvidence" class="pj-muted">
               {{ t('events.evidenceScoredLocked') }}
             </p>
 
-            <div v-if="savedPreview" class="media-preview">
-              <p class="media-preview__label">{{ t('events.evidencePreview') }}</p>
-              <div
-                v-if="savedPreview.kind === 'youtube' || savedPreview.kind === 'vimeo'"
-                class="media-preview__embed"
-              >
-                <iframe
-                  :src="savedPreview.embedSrc"
-                  title="video"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowfullscreen
-                />
-              </div>
-              <img
-                v-else-if="savedPreview.kind === 'image'"
-                :src="savedPreview.src"
-                :alt="savedPreview.title || t('events.evidencePreview')"
-                class="media-preview__image"
-              />
-              <video
-                v-else-if="savedPreview.kind === 'video'"
-                :src="savedPreview.src"
-                class="media-preview__video"
-                controls
-                preload="metadata"
-              />
-              <audio
-                v-else-if="savedPreview.kind === 'audio'"
-                :src="savedPreview.src"
-                class="media-preview__audio"
-                controls
-                preload="metadata"
-              />
-              <iframe
-                v-else-if="savedPreview.kind === 'pdf'"
-                :src="savedPreview.embedSrc || savedPreview.src"
-                class="media-preview__pdf"
-                title="pdf"
-              />
-              <div v-else class="media-preview__link">
-                <div class="media-preview__link-icon">
-                  <i class="pi pi-link" />
-                </div>
-                <div class="media-preview__link-body">
-                  <strong>{{ savedPreview.title || savedPreview.host }}</strong>
-                  <p class="pj-muted truncate">{{ savedPreview.src }}</p>
-                  <a
-                    :href="savedPreview.src"
-                    target="_blank"
-                    rel="noopener"
-                    class="media-preview__open"
-                  >
-                    {{ t('events.judgeOpenEvidence') }}
-                    <i class="pi pi-external-link" />
-                  </a>
-                </div>
-              </div>
-            </div>
+            <EvidenceMediaPreview :preview="savedPreview" />
           </div>
 
           <div v-else-if="evidenceLocked" class="evidence-unlock">
             <p class="pj-muted">
               {{
-                deadlineLocked
+                  deadlineLocked
                   ? t('events.evidenceDeadlineLocked')
-                  : scoredLocked && !directorLocked
+                  : scoredLocked && !evidenceStateLocked
                     ? t('events.evidenceScoredLocked')
                     : t('events.evidenceLocked')
               }}
             </p>
             <Button
-              v-if="scoredLocked && !directorLocked"
+              v-if="scoredLocked && !evidenceStateLocked"
               type="button"
               outlined
               size="small"
@@ -1013,6 +1237,10 @@ function cancelEvidenceEdit(): void {
                 {{ t('events.evidencePaste') }}
               </button>
             </div>
+            <Message v-if="facebookShareWarn" severity="warn" :closable="false">
+              {{ t('events.evidenceFacebookShareWarn') }}
+            </Message>
+            <FacebookLinkCopyHint v-if="showFacebookCopyHint" />
 
             <div v-if="needsFile" class="field">
               <MediaGalleryUpload
@@ -1047,65 +1275,7 @@ function cancelEvidenceEdit(): void {
               />
             </div>
 
-            <div v-if="livePreview" class="media-preview media-preview--live">
-              <p class="media-preview__label">{{ t('events.evidencePreview') }}</p>
-              <div
-                v-if="livePreview.kind === 'youtube' || livePreview.kind === 'vimeo'"
-                class="media-preview__embed"
-              >
-                <iframe
-                  :src="livePreview.embedSrc"
-                  title="video"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowfullscreen
-                />
-              </div>
-              <img
-                v-else-if="livePreview.kind === 'image'"
-                :src="livePreview.src"
-                :alt="livePreview.title || t('events.evidencePreview')"
-                class="media-preview__image"
-              />
-              <video
-                v-else-if="livePreview.kind === 'video'"
-                :src="livePreview.src"
-                class="media-preview__video"
-                controls
-                preload="metadata"
-              />
-              <audio
-                v-else-if="livePreview.kind === 'audio'"
-                :src="livePreview.src"
-                class="media-preview__audio"
-                controls
-                preload="metadata"
-              />
-              <iframe
-                v-else-if="livePreview.kind === 'pdf'"
-                :src="livePreview.embedSrc || livePreview.src"
-                class="media-preview__pdf"
-                title="pdf"
-              />
-              <div v-else class="media-preview__link">
-                <div class="media-preview__link-icon">
-                  <i class="pi pi-link" />
-                </div>
-                <div class="media-preview__link-body">
-                  <strong>{{ livePreview.title || livePreview.host }}</strong>
-                  <p class="pj-muted truncate">{{ livePreview.src }}</p>
-                  <span v-if="livePreview.host" class="media-preview__host">{{ livePreview.host }}</span>
-                  <a
-                    :href="livePreview.src"
-                    target="_blank"
-                    rel="noopener"
-                    class="media-preview__open"
-                  >
-                    {{ t('events.judgeOpenEvidence') }}
-                    <i class="pi pi-external-link" />
-                  </a>
-                </div>
-              </div>
-            </div>
+            <EvidenceMediaPreview :preview="livePreview" live />
 
             <div class="form-actions">
               <Button
@@ -1121,7 +1291,7 @@ function cancelEvidenceEdit(): void {
                 :label="t('events.saveEvidence')"
                 :loading="saving"
                 :disabled="!tipoOptions.length"
-                @click="addEvidence"
+                @click="requestSaveEvidence"
               />
             </div>
           </div>
@@ -1141,10 +1311,43 @@ function cancelEvidenceEdit(): void {
               />
             </li>
           </ul>
-        </template>
       </section>
     </div>
   </main>
+
+  <Dialog
+    v-model:visible="confirmSendVisible"
+    modal
+    :header="t('events.evidenceSendConfirmTitle')"
+    :style="{ width: 'min(28rem, 94vw)' }"
+  >
+    <p class="confirm-send__text">
+      {{
+        t('events.evidenceSendConfirm', {
+          email: directorEmail || t('events.evidenceSendConfirmFallback'),
+        })
+      }}
+    </p>
+    <template #footer>
+      <Button
+        :label="t('common.cancel')"
+        text
+        :disabled="saving"
+        @click="confirmSendVisible = false"
+      />
+      <Button
+        :label="t('events.evidenceSaveDraft')"
+        outlined
+        :loading="saving"
+        @click="addEvidence('borrador')"
+      />
+      <Button
+        :label="t('events.evidenceSendConfirmAccept')"
+        :loading="saving"
+        @click="addEvidence('enviada')"
+      />
+    </template>
+  </Dialog>
 </template>
 
 <style scoped>
@@ -1188,11 +1391,18 @@ function cancelEvidenceEdit(): void {
 .status-badge {
   display: inline-flex;
   align-items: center;
+  gap: 0.35rem;
   padding: 0.18rem 0.55rem;
   border-radius: 999px;
   font-size: 0.72rem;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.status-badge .pi {
+  font-size: 0.95em;
+  line-height: 1;
+  width: 1em;
 }
 
 .status-badge.is-scored {
@@ -1232,9 +1442,9 @@ function cancelEvidenceEdit(): void {
 
 .detail-head__title-row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.28rem;
 }
 
 .detail-head h2 {
@@ -1271,7 +1481,7 @@ function cancelEvidenceEdit(): void {
 }
 
 .score-box__icon,
-.deadline-box__label i {
+:deep(.deadline-box__label i) {
   display: none;
 }
 
@@ -1302,76 +1512,11 @@ function cancelEvidenceEdit(): void {
   opacity: 0.85;
 }
 
-.deadline-box {
+:deep(.deadline-box) {
   flex: 1 1 0;
   align-self: stretch;
   min-width: 0;
   height: auto;
-  padding: 0.4rem 0.55rem;
-  border-radius: 10px;
-  text-align: center;
-  background: color-mix(in srgb, #ea580c 8%, transparent);
-  border: 1px solid color-mix(in srgb, #ea580c 28%, transparent);
-  color: #c2410c;
-}
-
-.deadline-box__label {
-  display: block;
-  margin-bottom: 0.12rem;
-  font-size: 0.6rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  opacity: 0.9;
-}
-
-.deadline-box__digits {
-  display: flex;
-  justify-content: center;
-  gap: 0.3rem;
-}
-
-.deadline-box__digits span {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  min-width: 1.4rem;
-}
-
-.deadline-box__digits strong {
-  font-size: 0.88rem;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-}
-
-.deadline-box__digits small {
-  font-size: 0.55rem;
-  font-weight: 650;
-  opacity: 0.85;
-}
-
-.deadline-box__expired-text {
-  display: block;
-  font-size: 0.78rem;
-}
-
-.deadline-box__date {
-  display: block;
-  margin-top: 0.12rem;
-  font-size: 0.68rem;
-  font-weight: 700;
-}
-
-.deadline-box--expired {
-  background: color-mix(in srgb, #dc2626 10%, transparent);
-  border-color: color-mix(in srgb, #dc2626 30%, transparent);
-  color: #b91c1c;
-}
-
-.deadline-box--enroll {
-  background: color-mix(in srgb, #2563eb 8%, transparent);
-  border-color: color-mix(in srgb, #2563eb 28%, transparent);
-  color: #1d4ed8;
 }
 
 .detail-section {
@@ -1387,6 +1532,108 @@ function cancelEvidenceEdit(): void {
 .hint {
   margin: 0.35rem 0 0;
   font-size: 0.84rem;
+  color: var(--participate-muted, #5b6b82);
+}
+
+.payment-section {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.payment-amount {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--pj-border);
+  color: #071e48;
+}
+
+.payment-amount span {
+  font-size: 0.78rem;
+  color: #5b6b82;
+}
+
+.payment-amount strong {
+  font-size: 1.05rem;
+}
+
+.receipt-list {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.receipt-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid var(--pj-border);
+  background: #fff;
+}
+
+.receipt-item__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  color: #071e48;
+}
+
+.receipt-item__meta small {
+  color: #5b6b82;
+}
+
+.receipt-item__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  align-items: flex-end;
+}
+
+.comprobante-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.comprobante-form__value {
+  display: grid;
+  gap: 0.35rem;
+  color: #071e48;
+}
+
+.comprobante-form__value span {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #071e48;
+}
+
+.comprobante-form__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.tipo-chip.is-pendiente {
+  background: color-mix(in srgb, #f59e0b 18%, #fff);
+  color: #92400e;
+}
+
+.tipo-chip.is-aprobado {
+  background: color-mix(in srgb, #16a34a 16%, #fff);
+  color: #166534;
+}
+
+.tipo-chip.is-rechazado {
+  background: color-mix(in srgb, #dc2626 16%, #fff);
+  color: #991b1b;
 }
 
 .evidence-preview {
@@ -1407,15 +1654,31 @@ function cancelEvidenceEdit(): void {
 .evidence-preview__meta {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.35rem;
   min-width: 0;
+}
+
+.evidence-preview__tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.evidence-preview__tags .tipo-chip {
+  align-self: center;
+}
+
+.evidence-preview__tags strong {
+  font-size: 0.92rem;
 }
 
 .evidence-preview__actions {
   display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  align-items: flex-end;
+  flex-direction: row;
+  flex-shrink: 0;
+  gap: 0.4rem;
+  align-items: center;
 }
 
 .evidence-unlock {
@@ -1437,6 +1700,26 @@ function cancelEvidenceEdit(): void {
   text-transform: uppercase;
   background: color-mix(in srgb, #2563eb 12%, transparent);
   color: #1d4ed8;
+}
+
+.tipo-chip.is-draft {
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #b45309;
+}
+
+.tipo-chip.is-review {
+  background: color-mix(in srgb, #ea580c 16%, transparent);
+  color: #c2410c;
+}
+
+.confirm-send__text {
+  margin: 0;
+  color: #071e48;
+  line-height: 1.45;
+}
+
+:global(html.dark) .confirm-send__text {
+  color: var(--pj-text);
 }
 
 .tipo-chips {
@@ -1530,108 +1813,6 @@ function cancelEvidenceEdit(): void {
   margin-top: 0.65rem;
 }
 
-.media-preview {
-  display: grid;
-  gap: 0.45rem;
-  margin-top: 0.35rem;
-  padding: 0.75rem;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--pj-border) 80%, transparent);
-  background: color-mix(in srgb, var(--pj-bg) 70%, transparent);
-}
-
-.media-preview--live {
-  margin-top: 0;
-}
-
-.media-preview__label {
-  margin: 0;
-  font-size: 0.75rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #5b6b82;
-}
-
-.media-preview__embed {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  border-radius: 10px;
-  overflow: hidden;
-  background: #0f172a;
-}
-
-.media-preview__embed iframe {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-}
-
-.media-preview__image,
-.media-preview__video {
-  display: block;
-  width: 100%;
-  max-height: 240px;
-  object-fit: contain;
-  border-radius: 10px;
-  background: color-mix(in srgb, #0f172a 8%, transparent);
-}
-
-.media-preview__audio {
-  width: 100%;
-}
-
-.media-preview__pdf {
-  width: 100%;
-  height: 220px;
-  border: 0;
-  border-radius: 10px;
-  background: #fff;
-}
-
-.media-preview__link {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-}
-
-.media-preview__link-body {
-  min-width: 0;
-  display: grid;
-  gap: 0.15rem;
-}
-
-.media-preview__link-icon {
-  width: 2.75rem;
-  height: 2.75rem;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  background: color-mix(in srgb, #2563eb 12%, transparent);
-  color: #2563eb;
-}
-
-.media-preview__host {
-  display: inline-block;
-  font-size: 0.72rem;
-  font-weight: 650;
-  color: #2563eb;
-}
-
-.media-preview__open {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  margin-top: 0.2rem;
-  font-size: 0.82rem;
-  font-weight: 650;
-  color: #1d4ed8;
-}
-
 .evidence-link {
   display: inline-flex;
   align-items: center;
@@ -1651,14 +1832,6 @@ function cancelEvidenceEdit(): void {
   font-size: 0.8rem;
   font-weight: 650;
   color: var(--participate-ink, #071e48);
-}
-
-.truncate {
-  margin: 0.15rem 0 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 28rem;
 }
 
 .form-actions {
@@ -1766,9 +1939,9 @@ function cancelEvidenceEdit(): void {
   }
 
   .panel--detail.is-sheet .detail-head.has-image .detail-head__title-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
     width: 100%;
   }
 
@@ -1784,14 +1957,14 @@ function cancelEvidenceEdit(): void {
   }
 
   .panel--detail.is-sheet .status-badge {
-    gap: 0.3rem;
+    gap: 0.35rem;
     padding: 0.22rem 0.6rem;
     background: #fff4d6;
     color: #b45309;
   }
 
-  .panel--detail.is-sheet .status-badge i {
-    font-size: 0.72rem;
+  .panel--detail.is-sheet .status-badge .pi {
+    font-size: 0.95em;
   }
 
   .panel--detail.is-sheet .detail-head__stats {
@@ -1801,7 +1974,7 @@ function cancelEvidenceEdit(): void {
     gap: 0.55rem;
   }
 
-  .panel--detail.is-sheet .deadline-box,
+  .panel--detail.is-sheet :deep(.deadline-box),
   .panel--detail.is-sheet .score-box {
     min-height: 4.4rem;
     padding: 0.7rem 0.75rem;
@@ -1809,7 +1982,7 @@ function cancelEvidenceEdit(): void {
     justify-content: center;
   }
 
-  .panel--detail.is-sheet .deadline-box {
+  .panel--detail.is-sheet :deep(.deadline-box) {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1836,7 +2009,7 @@ function cancelEvidenceEdit(): void {
     grid-column: 2;
   }
 
-  .panel--detail.is-sheet .deadline-box__label {
+  .panel--detail.is-sheet :deep(.deadline-box__label) {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1847,12 +2020,12 @@ function cancelEvidenceEdit(): void {
   }
 
   .panel--detail.is-sheet .score-box__icon,
-  .panel--detail.is-sheet .deadline-box__label i {
+  .panel--detail.is-sheet :deep(.deadline-box__label i) {
     display: inline-flex;
     font-size: 0.95rem;
   }
 
-  .panel--detail.is-sheet .deadline-box--expired {
+  .panel--detail.is-sheet :deep(.deadline-box--expired) {
     background: #fff1f2;
     border-color: #fecdd3;
     color: #e11d48;
@@ -2001,6 +2174,15 @@ function cancelEvidenceEdit(): void {
   }
 
   .evidence-preview__actions {
+    align-items: stretch;
+    justify-content: flex-end;
+  }
+
+  .receipt-item {
+    flex-direction: column;
+  }
+
+  .receipt-item__actions {
     align-items: stretch;
   }
 }

@@ -117,6 +117,7 @@ const categoriasCatalog = ref<CategoriaSubevento[]>([])
 const criteriosCatalog = ref<CriterioEvaluacion[]>([])
 const juecesCatalog = ref<Array<{ id: number; name: string; email?: string | null }>>([])
 const supervisoresCatalog = ref<Array<{ id: number; name: string; email?: string | null }>>([])
+const coordinadoresCatalog = ref<Array<{ id: number; name: string; email?: string | null }>>([])
 const juezSelectOptions = computed(() =>
   juecesCatalog.value.map((item) => ({
     ...item,
@@ -125,6 +126,12 @@ const juezSelectOptions = computed(() =>
 )
 const supervisorSelectOptions = computed(() =>
   supervisoresCatalog.value.map((item) => ({
+    ...item,
+    label: item.email ? `${item.name} (${item.email})` : item.name,
+  })),
+)
+const coordinadorSelectOptions = computed(() =>
+  coordinadoresCatalog.value.map((item) => ({
     ...item,
     label: item.email ? `${item.name} (${item.email})` : item.name,
   })),
@@ -191,6 +198,7 @@ const form = reactive({
   tiene_subeventos: false,
   juez_ids: [] as number[],
   supervisor_ids: [] as number[],
+  coordinador_ids: [] as number[],
   puntaje_maximo: null as number | null,
   categoria_ids: [] as number[],
   criterio_disponible_ids: [] as number[],
@@ -718,6 +726,7 @@ function buildPayload(estado: string): EventFormPayload {
     tiene_subeventos: form.tiene_subeventos,
     juez_ids: [...form.juez_ids],
     supervisor_ids: [...form.supervisor_ids],
+    coordinador_ids: [...form.coordinador_ids],
     puntaje_maximo: form.es_calificable ? form.puntaje_maximo : null,
     categoria_ids: [...form.categoria_ids],
     criterio_disponible_ids: [...form.criterio_disponible_ids],
@@ -1047,10 +1056,12 @@ async function loadOrgs(): Promise<void> {
 }
 
 async function loadPago(): Promise<void> {
-  const [tiposSeguro, cuentas] = await Promise.all([
+  const [tiposSeguro, cuentas, coordinadores] = await Promise.all([
     eventsService.tiposSeguro(),
     cuentasBancariasService.list({ activas: true }),
+    eventsService.coordinadores(),
   ])
+  coordinadoresCatalog.value = coordinadores
   tiposSeguroOptions.value = tiposSeguro
   const extra = cuentasBancarias.value.filter(
     (item) => (form.cuenta_bancaria_ids ?? []).includes(item.id) && !cuentas.some((c) => c.id === item.id),
@@ -1218,6 +1229,9 @@ async function loadEvent(): Promise<void> {
   form.juez_ids = [...(event.juez_ids ?? event.jueces?.map((juez) => juez.id) ?? [])]
   form.supervisor_ids = [
     ...(event.supervisor_ids ?? event.supervisores?.map((supervisor) => supervisor.id) ?? []),
+  ]
+  form.coordinador_ids = [
+    ...(event.coordinador_ids ?? event.coordinadores?.map((coordinator) => coordinator.id) ?? []),
   ]
   form.puntaje_maximo = event.puntaje_maximo ?? null
   form.categoria_ids = [...(event.categoria_ids ?? [])]
@@ -1757,6 +1771,22 @@ onBeforeUnmount(() => {
 
         <div v-show="configTab === 'inscripcion'" class="config-section config-section--payment">
           <h3>{{ t('events.wizard.paymentTitle') }}</h3>
+          <div class="field">
+            <label for="coordinador_ids">{{ t('events.coordinator') }}</label>
+            <MultiSelect
+              input-id="coordinador_ids"
+              v-model="form.coordinador_ids"
+              :options="coordinadorSelectOptions"
+              option-label="label"
+              option-value="id"
+              class="w-full"
+              display="chip"
+              filter
+              :placeholder="t('events.coordinatorPlaceholder')"
+              :empty-message="t('events.coordinatorNoneAvailable')"
+            />
+            <small class="pj-muted">{{ t('events.coordinatorHint') }}</small>
+          </div>
           <div class="field field--row">
             <label for="requiere_pago">{{ t('events.enrollmentRequires') }}</label>
             <ToggleSwitch input-id="requiere_pago" v-model="form.requiere_pago" />
@@ -2164,6 +2194,7 @@ onBeforeUnmount(() => {
           :categorias-version="categoriasVersion"
           :parent-categoria-ids="form.categoria_ids"
           :parent-criterio-ids="form.criterio_disponible_ids"
+          :parent-cuenta-bancaria-ids="form.cuenta_bancaria_ids"
         />
       </div>
 

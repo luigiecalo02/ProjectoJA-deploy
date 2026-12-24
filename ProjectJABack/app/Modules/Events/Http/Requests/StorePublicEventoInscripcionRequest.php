@@ -34,6 +34,7 @@ class StorePublicEventoInscripcionRequest extends FormRequest
             'password' => [$crearUsuario ? 'required' : 'nullable', 'confirmed', Password::defaults()],
             'comprobante' => ['nullable', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,pdf'],
             'comprobante_valor' => ['nullable', 'numeric', 'min:0'],
+            'cuenta_bancaria_id' => ['nullable', 'integer', 'exists:cuentas_bancarias,id'],
         ];
     }
 

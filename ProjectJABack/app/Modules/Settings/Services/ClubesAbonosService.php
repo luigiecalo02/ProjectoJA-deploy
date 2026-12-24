@@ -723,7 +723,9 @@ final class ClubesAbonosService
                 'persona.user',
                 'evento.tipoEvento',
                 'evento.cuentaBancaria.qrFile',
+                'evento.cuentaBancaria.logoFile',
                 'evento.cuentasBancarias.qrFile',
+                'evento.cuentasBancarias.logoFile',
                 'evento.gananciaEclesiastica.distribucion',
                 'ventas.producto',
             ])

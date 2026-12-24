@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
@@ -17,6 +17,7 @@ import {
 } from '@/services/publicEventosService'
 import { resolveAssetUrl } from '@/modules/settings/assetUrl'
 import EventMaterialsViewer from '@/components/events/EventMaterialsViewer.vue'
+import BankAccountLogos from '@/components/settings/BankAccountLogos.vue'
 import { evaluatePasswordStrength, PASSWORD_MAX_LENGTH } from '@/utils/passwordStrength'
 
 const { t } = useI18n()
@@ -36,6 +37,22 @@ const bankAccounts = computed(() => {
 const submitted = ref<PublicEventoEnrollResult | null>(null)
 const step = ref(0)
 const comprobante = ref<File | null>(null)
+const cuentaBancariaId = ref<number | null>(null)
+
+watch(
+  bankAccounts,
+  (accounts) => {
+    if (accounts.length === 1) {
+      cuentaBancariaId.value = accounts[0].id
+      return
+    }
+    if (cuentaBancariaId.value && accounts.some((account) => account.id === cuentaBancariaId.value)) {
+      return
+    }
+    if (accounts.length !== 1) cuentaBancariaId.value = null
+  },
+  { immediate: true },
+)
 
 const form = reactive({
   tipo_identificacion: 'CC',
@@ -149,6 +166,14 @@ function validateCurrent(): string | null {
   if (currentStep.value === 'pago' && grandTotal.value > 0 && !comprobante.value) {
     return t('publicEventos.comprobanteRequired')
   }
+  if (
+    currentStep.value === 'pago' &&
+    grandTotal.value > 0 &&
+    bankAccounts.value.length > 0 &&
+    !cuentaBancariaId.value
+  ) {
+    return t('publicEventos.selectAccountRequired')
+  }
   return null
 }
 
@@ -191,6 +216,7 @@ async function submit(): Promise<void> {
       password_confirmation: form.password_confirmation,
       comprobante: comprobante.value,
       comprobante_valor: grandTotal.value > 0 ? grandTotal.value : undefined,
+      cuenta_bancaria_id: cuentaBancariaId.value,
     })
     submitted.value = result
   } catch (error) {
@@ -402,18 +428,11 @@ onMounted(async () => {
 
         <div v-if="grandTotal > 0" class="pay">
           <h3>{{ t('publicEventos.payTitle') }}</h3>
-          <div v-for="account in bankAccounts" :key="account.id" class="bank">
-            <p><strong>{{ account.nombre }}</strong></p>
-            <p v-if="account.banco">{{ account.banco }} · {{ account.tipo_cuenta }}</p>
-            <p v-if="account.numero_cuenta">{{ account.numero_cuenta }}</p>
-            <p v-if="account.titular">{{ account.titular }}</p>
-            <img
-              v-if="resolveAssetUrl(account.qr_url)"
-              class="qr"
-              :src="resolveAssetUrl(account.qr_url)!"
-              alt="QR"
-            />
-          </div>
+          <BankAccountLogos
+            v-model="cuentaBancariaId"
+            :accounts="bankAccounts"
+            :hint="t('publicEventos.selectAccount')"
+          />
           <div class="field">
             <label>{{ t('publicEventos.comprobante') }}</label>
             <input type="file" accept="image/*,.pdf" @change="onFile" />
@@ -496,7 +515,23 @@ onMounted(async () => {
 .account legend { font-weight: 700; font-size: 0.85rem; margin-bottom: 0.35rem; }
 .pay { display: flex; flex-direction: column; gap: 0.55rem; }
 .pay h3 { margin: 0; font-size: 1rem; }
-.bank { font-size: 0.85rem; display: grid; gap: 0.2rem; }
+.bank {
+  font-size: 0.85rem;
+  display: grid;
+  gap: 0.2rem;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid var(--pj-border);
+  border-radius: 12px;
+  background: #fff;
+  color: #071e48;
+  padding: 0.75rem 0.9rem;
+}
+.bank.is-selected {
+  border-color: #0b2f6b;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #0b2f6b 22%, transparent);
+}
 .qr { width: 140px; height: auto; border-radius: 8px; }
 .actions { display: flex; justify-content: space-between; gap: 0.6rem; }
 .done { display: flex; flex-direction: column; align-items: flex-start; gap: 0.55rem; }

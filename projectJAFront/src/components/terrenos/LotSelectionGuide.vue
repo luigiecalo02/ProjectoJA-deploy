@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useMediaQuery } from '@vueuse/core'
 import Button from 'primevue/button'
 
 const props = defineProps<{
@@ -12,6 +13,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const isMobile = useMediaQuery('(max-width: 900px)')
 const step = ref(0)
 const STEP_COUNT = 4
 const STEP_MS = 5600
@@ -23,12 +25,12 @@ const steps = computed(() => [
     text: t('terrenos.lotGuideStep1Text'),
   },
   {
-    title: t('terrenos.lotGuideStep2Title'),
-    text: t('terrenos.lotGuideStep2Text'),
+    title: isMobile.value ? t('terrenos.lotGuideMobileStep2Title') : t('terrenos.lotGuideStep2Title'),
+    text: isMobile.value ? t('terrenos.lotGuideMobileStep2Text') : t('terrenos.lotGuideStep2Text'),
   },
   {
-    title: t('terrenos.lotGuideStep3Title'),
-    text: t('terrenos.lotGuideStep3Text'),
+    title: isMobile.value ? t('terrenos.lotGuideMobileStep3Title') : t('terrenos.lotGuideStep3Title'),
+    text: isMobile.value ? t('terrenos.lotGuideMobileStep3Text') : t('terrenos.lotGuideStep3Text'),
   },
   {
     title: t('terrenos.lotGuideStep4Title'),
@@ -102,36 +104,56 @@ onBeforeUnmount(clearTimer)
             <span class="swatch is-blocked"><i />{{ t('terrenos.estado.no_disponible') }}</span>
           </div>
 
-          <div v-else-if="step === 1" class="scene scene-map">
+          <div v-else-if="step === 1" class="scene scene-map" :class="{ 'is-touch': isMobile }">
             <span class="plot is-taken">L1</span>
             <span class="plot is-free">L4</span>
             <span class="plot is-blocked">L9</span>
             <span class="plot is-hold">L6</span>
-            <svg class="pointer" viewBox="0 0 24 24">
+            <div v-if="isMobile" class="finger finger--hold">
+              <span class="finger__ring" />
+              <span class="finger__pad" />
+            </div>
+            <svg v-else class="pointer" viewBox="0 0 24 24">
               <path d="M5 2.5 19 12l-7.2 1.2L8.2 21.5 6.4 14 5 2.5Z" />
             </svg>
+            <div v-if="isMobile" class="menu-pop">
+              <small>L4</small>
+              <em>{{ t('terrenos.elegirEsteLote') }}</em>
+            </div>
           </div>
 
-          <div v-else-if="step === 2" class="scene scene-list">
-            <div class="fake-row">
+          <div v-else-if="step === 2" class="scene" :class="isMobile ? 'scene-menu' : 'scene-list'">
+            <div v-if="isMobile" class="fake-menu">
+              <small>L4</small>
+              <em>{{ t('terrenos.elegirEsteLote') }}</em>
+            </div>
+            <div v-else class="fake-row">
               <span>
                 <strong>L4</strong>
                 <small>{{ t('terrenos.estado.disponible') }}</small>
               </span>
               <em>{{ t('terrenos.elegirEsteLote') }}</em>
             </div>
-            <svg class="pointer" viewBox="0 0 24 24">
+            <div v-if="isMobile" class="finger finger--button">
+              <span class="finger__ring finger__ring--tap" />
+              <span class="finger__pad" />
+            </div>
+            <svg v-else class="pointer" viewBox="0 0 24 24">
               <path d="M5 2.5 19 12l-7.2 1.2L8.2 21.5 6.4 14 5 2.5Z" />
             </svg>
           </div>
 
-          <div v-else class="scene scene-confirm">
+          <div v-else class="scene scene-confirm" :class="{ 'is-touch': isMobile }">
             <div class="fake-dialog">
               <strong>{{ t('terrenos.elegirLote') }}</strong>
               <span>L4</span>
               <em>{{ t('terrenos.confirmarLote') }}</em>
             </div>
-            <svg class="pointer" viewBox="0 0 24 24">
+            <div v-if="isMobile" class="finger finger--confirm">
+              <span class="finger__ring finger__ring--tap" />
+              <span class="finger__pad" />
+            </div>
+            <svg v-else class="pointer" viewBox="0 0 24 24">
               <path d="M5 2.5 19 12l-7.2 1.2L8.2 21.5 6.4 14 5 2.5Z" />
             </svg>
             <i class="pi pi-check-circle scene-confirm__ok" />
@@ -312,6 +334,7 @@ onBeforeUnmount(clearTimer)
 .plot.is-hold { bottom: 16px; left: 22px; border-color: #f9a825; }
 
 .scene-list,
+.scene-menu,
 .scene-confirm {
   display: grid;
   place-items: center;
@@ -348,7 +371,9 @@ onBeforeUnmount(clearTimer)
 }
 
 .fake-row em,
-.fake-dialog em {
+.fake-dialog em,
+.fake-menu em,
+.menu-pop em {
   display: inline-flex;
   align-items: center;
   padding: 0.4rem 0.65rem;
@@ -371,8 +396,52 @@ onBeforeUnmount(clearTimer)
   justify-content: center;
 }
 
-.pointer {
+.menu-pop,
+.fake-menu {
   position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 168px;
+  padding: 0.45rem;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 8px 20px rgb(7 30 72 / 16%);
+  color: #071e48;
+}
+
+.menu-pop {
+  top: 28px;
+  left: 168px;
+  animation: menu-pop-in 2.4s ease-in-out infinite;
+}
+
+.fake-menu {
+  position: relative;
+  top: auto;
+  left: auto;
+}
+
+.menu-pop small,
+.fake-menu small {
+  padding: 0 0.35rem;
+  color: #5b6b82;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.menu-pop em,
+.fake-menu em {
+  justify-content: flex-start;
+}
+
+.pointer,
+.finger {
+  position: absolute;
+  pointer-events: none;
+}
+
+.pointer {
   width: 28px;
   height: 28px;
   fill: #071e48;
@@ -383,6 +452,57 @@ onBeforeUnmount(clearTimer)
 .scene-list .pointer,
 .scene-confirm .pointer {
   animation-name: point-button;
+}
+
+.finger {
+  width: 42px;
+  height: 52px;
+}
+
+.finger__pad {
+  position: absolute;
+  top: 10px;
+  left: 8px;
+  width: 26px;
+  height: 34px;
+  border-radius: 13px 13px 16px 16px;
+  background: linear-gradient(180deg, #4a5d78 0%, #071e48 100%);
+  box-shadow: 0 4px 10px rgb(7 30 72 / 35%);
+}
+
+.finger__ring {
+  position: absolute;
+  top: 4px;
+  left: 2px;
+  width: 38px;
+  height: 38px;
+  border: 3px solid #1d4ed8;
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.finger--hold {
+  animation: hold-map 2.4s ease-in-out infinite;
+}
+
+.finger--hold .finger__ring {
+  animation: hold-ring 2.4s ease-in-out infinite;
+}
+
+.finger--hold .finger__pad {
+  animation: hold-pad 2.4s ease-in-out infinite;
+}
+
+.finger--button {
+  animation: tap-menu 1.8s ease-in-out infinite;
+}
+
+.finger--confirm {
+  animation: tap-confirm 1.8s ease-in-out infinite;
+}
+
+.finger__ring--tap {
+  animation: tap-ring 1.8s ease-in-out infinite;
 }
 
 .scene-confirm__ok {
@@ -450,6 +570,43 @@ onBeforeUnmount(clearTimer)
   58% { transform: scale(0.82); }
 }
 
+@keyframes hold-map {
+  0%, 12% { top: 118px; left: 206px; }
+  38%, 100% { top: 64px; left: 144px; }
+}
+
+@keyframes hold-ring {
+  0%, 38% { opacity: 0; transform: scale(0.4); }
+  55% { opacity: 1; transform: scale(1.15); }
+  78%, 100% { opacity: 0.25; transform: scale(1.7); }
+}
+
+@keyframes hold-pad {
+  0%, 38% { transform: scale(1); }
+  50%, 100% { transform: scale(0.86); }
+}
+
+@keyframes menu-pop-in {
+  0%, 62% { opacity: 0; transform: translateY(8px); }
+  76%, 100% { opacity: 1; transform: none; }
+}
+
+@keyframes tap-menu {
+  0% { top: 118px; left: 36px; }
+  42%, 100% { top: 86px; left: 196px; }
+}
+
+@keyframes tap-confirm {
+  0% { top: 118px; left: 36px; }
+  42%, 100% { top: 104px; left: 198px; }
+}
+
+@keyframes tap-ring {
+  0%, 42% { opacity: 0; transform: scale(0.5); }
+  58% { opacity: 1; transform: scale(1.1); }
+  80%, 100% { opacity: 0; transform: scale(1.45); }
+}
+
 @keyframes point-button {
   0% { top: 108px; left: 40px; }
   42%, 100% { top: 78px; left: 230px; }
@@ -472,7 +629,13 @@ onBeforeUnmount(clearTimer)
   .plot.is-free,
   .fake-row em,
   .fake-dialog em,
+  .fake-menu em,
+  .menu-pop,
+  .menu-pop em,
   .pointer,
+  .finger,
+  .finger__ring,
+  .finger__pad,
   .scene-confirm__ok {
     animation: none;
   }

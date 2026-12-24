@@ -1,18 +1,21 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
+import Dialog from 'primevue/dialog'
+import Popover from 'primevue/popover'
 import InputNumber from 'primevue/inputnumber'
 import InputText from 'primevue/inputtext'
-import Select from 'primevue/select'
+import Textarea from 'primevue/textarea'
 import PageLoader from '@/components/PageLoader.vue'
 import AppStackDrawer from '@/components/drawers/AppStackDrawer.vue'
 import EventJudgeClubList from '@/components/events/EventJudgeClubList.vue'
 import EventJudgeTreeNodes from '@/components/events/EventJudgeTreeNodes.vue'
 import EventJudgeActivityCard from '@/components/events/EventJudgeActivityCard.vue'
+import EvidenceMediaPreview from '@/components/events/EvidenceMediaPreview.vue'
 import { eventsService } from '@/services/eventsService'
 import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
 import { extractBannerHeroVars } from '@/utils/dominantColor'
@@ -20,12 +23,14 @@ import { cssColor } from '@/utils/color'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import { getApiErrorMessage, isNetworkError } from '@/services/api'
 import { activityMailNoticeText } from '@/modules/events/activityMailNotice'
+import { parseDeadlineMs } from '@/modules/events/deadlineCountdown'
 import { FieldPackMissingError } from '@/services/fieldModeService'
 import { resolveCachedEvidenceUrl } from '@/modules/fieldMode/evidenceCache'
 import { useFieldModeStore } from '@/stores/fieldMode'
 import type { FieldPhotoOutboxItem } from '@/modules/fieldMode/types'
 import type {
   EventoEvidenciaItem,
+  EventoValorComprobante,
   JudgeBoard,
   JudgeCalificacion,
   JudgeClub,
@@ -67,6 +72,11 @@ const fieldMode = useFieldModeStore()
 const loading = ref(true)
 const saving = ref(false)
 const notifyingDirector = ref(false)
+const confirmSendVisible = ref(false)
+const confirmMode = ref<'score' | 'aviso'>('score')
+const pendingGoNext = ref(false)
+const noticeRecipients = ref<Array<{ rol: string; email: string; name: string }>>([])
+const loadingNoticeRecipients = ref(false)
 const unlockingEvidence = ref(false)
 const board = ref<JudgeBoard | null>(null)
 const selectedSubeventoId = ref<number | null>(null)
@@ -97,11 +107,13 @@ const resultadoObtenido = ref<number | null>(null)
 const criterioScores = ref<Record<number, number>>({})
 const selectedEvidenceId = ref<number | null>(null)
 const expandedTreeIds = ref<Set<number>>(new Set())
+const treeBodyEl = ref<HTMLElement | null>(null)
 const treeInitialized = ref(false)
 const drawerVisible = ref(false)
 const treeSheetVisible = ref(false)
 const clubSheetVisible = ref(false)
 const clubSheetOpenedOnce = ref(false)
+const pendingClubMenu = ref<InstanceType<typeof Popover> | null>(null)
 const isMobile = useMediaQuery('(max-width: 900px)')
 const drawerPosition = computed(() => (isMobile.value ? 'bottom' : 'right'))
 const gradingDrawerLevel = computed(() => (isMobile.value && isEventFirst.value ? 3 : 1))
@@ -212,6 +224,24 @@ const drawerClubs = computed(() => {
   return clubesCatalog.value
 })
 
+const pendingActivityId = computed(
+  () => actividad.value?.id ?? selectedActividadId.value ?? selectedBrowseEventId.value,
+)
+
+const pendingClubsForActivity = computed(() => {
+  const actId = pendingActivityId.value
+  if (!actId) return [] as JudgeClubResumen[]
+  return clubesCatalog.value
+    .filter((club) => clubPendingForActivity(club, actId) > 0)
+    .sort((a, b) => compareClubs(a, b, clubSort.value))
+})
+
+const canPickPendingClub = computed(() => pendingClubsForActivity.value.length > 0)
+
+const pendingClubNavIndex = computed(() =>
+  pendingClubsForActivity.value.findIndex((c) => c.organizacion_id === selectedOrgId.value),
+)
+
 const clubNavIndex = computed(() =>
   drawerClubs.value.findIndex((c) => c.organizacion_id === selectedOrgId.value),
 )
@@ -271,7 +301,25 @@ const clubEvidencias = computed(() => {
   return map
 })
 
-const selectedActivityClub = computed(() => activityClubForOrg(selectedOrgId.value))
+const selectedActivityClub = computed((): JudgeClub | null => {
+  const fromBoard = activityClubForOrg(selectedOrgId.value)
+  if (fromBoard) return fromBoard
+  const club = selectedClub.value
+  if (!club) return null
+  return {
+    organizacion_id: club.organizacion_id,
+    nombre: club.nombre,
+    logo_url: club.logo_url,
+    estado: club.estado,
+    evidencias_count: club.evidencias_count ?? 0,
+    evidencias: [],
+    participantes: [],
+    calificacion: null,
+    eventos_pendientes: club.eventos_pendientes,
+    evidencias_pendientes: 'evidencias_pendientes' in club ? club.evidencias_pendientes : 0,
+    eventos_evaluados: club.eventos_evaluados,
+  }
+})
 
 const treeSelectedId = computed(() => selectedActividadId.value ?? selectedSubeventoId.value)
 
@@ -287,10 +335,7 @@ function nodeCanScore(node: JudgeTreeNode): boolean {
   return Boolean(node.es_calificable)
 }
 
-const activityDefaultTab = computed<JudgeDetailTab>(() => {
-  if (selectedClub.value && canScoreActivity.value) return 'calificacion'
-  return 'info'
-})
+const activityDefaultTab = computed<JudgeDetailTab>(() => 'info')
 
 const obsResultado = computed<ParticipationCalificacion | null>(() => {
   const club = selectedActivityClub.value
@@ -317,18 +362,55 @@ const canWriteJudgeObs = computed(
   () => canScoreActivity.value && Boolean(selectedActivityClub.value?.calificacion),
 )
 
-const drawerTitle = computed(() => {
-  if (selectedClub.value) return selectedClub.value.nombre
-  return actividad.value?.name || t('events.judgeTitle')
-})
+const drawerTitle = computed(() => t('events.judgeClubsTitle'))
 
 const drawerSubtitle = computed(() => {
-  if (selectedClub.value && actividad.value) return actividad.value.name
-  if (subevento.value && actividad.value && subevento.value.id !== actividad.value.id) {
-    return `${subevento.value.name} › ${actividad.value.name}`
-  }
-  return board.value?.evento.name || ''
+  const act = actividad.value?.name
+  const parent = parentEventName.value || board.value?.evento.name || ''
+  if (act && parent && parent !== act) return `${act} · ${parent}`
+  return act || parent || t('events.judgeTitle')
 })
+
+const CRIT_ICONS = [
+  'pi pi-flag',
+  'pi pi-users',
+  'pi pi-lightbulb',
+  'pi pi-check-circle',
+  'pi pi-star',
+  'pi pi-heart',
+]
+
+function criterionIcon(icon: string | null | undefined, index: number): string {
+  const value = (icon || '').trim()
+  if (value) return value.startsWith('pi ') ? value : `pi ${value}`
+  return CRIT_ICONS[index % CRIT_ICONS.length]
+}
+
+function clubInitials(name?: string | null): string {
+  const parts = (name || '').trim().split(/\s+/).filter(Boolean).slice(0, 2)
+  const letters = parts.map((part) => part[0] || '').join('')
+  return letters.toUpperCase() || 'CL'
+}
+
+const gradingProgress = computed(() => {
+  const clubs = drawerClubs.value
+  const actId = selectedActividadId.value ?? selectedSubeventoId.value
+  const total = clubs.length
+  const done = clubs.filter((club) => clubScoredActivity(club, actId)).length
+  const pct = total ? Math.round((done / total) * 100) : 0
+  return { total, done, pct }
+})
+
+const displayMaxScore = computed(() => {
+  if (splitCriteria.value && hasCriteria.value && !awardsParticipation.value) {
+    return judgeCriteriaMax.value || 0
+  }
+  return Number(maxScore.value ?? participationBase.value ?? 0)
+})
+
+function closeGradingDrawer(): void {
+  drawerVisible.value = false
+}
 
 function findTreeNode(nodes: JudgeTreeNode[], id: number): JudgeTreeNode | null {
   for (const node of nodes) {
@@ -392,12 +474,18 @@ const activityChildNodes = computed(() => {
   return [] as JudgeTreeNode[]
 })
 
+const judgeHiddenTabs = computed<JudgeDetailTab[]>(() => {
+  const hidden: JudgeDetailTab[] = ['categoria']
+  if (!activityChildNodes.value.length) hidden.push('puntaje')
+  return hidden
+})
+
 const treePendingById = computed(() => {
   const map: Record<number, number> = {}
   const walk = (nodes: JudgeTreeNode[]): number => {
     let sum = 0
     for (const node of nodes) {
-      const self = nodeCanScore(node) ? pendingForEvento(node.id) : 0
+      const self = pendingForEvento(node.id)
       const children = node.hijos?.length ? walk(node.hijos) : 0
       const total = self + children
       map[node.id] = total
@@ -421,19 +509,20 @@ const treeStatusById = computed(() => {
       const pending = pendingForEvento(node.id)
       const scored = isEvaluado(node.id)
 
-      if (nodeCanScore(node)) {
+      if (pending > 0) {
+        status = 'en_revision'
+        anyPending = true
         anyRelevant = true
-        if (pending > 0) {
-          status = 'pendiente'
-          anyPending = true
-        } else if (scored) {
+      } else if (nodeCanScore(node)) {
+        anyRelevant = true
+        if (scored) {
           status = 'evaluado'
           anyScored = true
         }
       }
 
-      if (childStatus === 'pendiente') {
-        status = 'pendiente'
+      if (childStatus === 'pendiente' || childStatus === 'en_revision') {
+        status = node.hijos?.length ? 'pendiente' : 'en_revision'
         anyPending = true
         anyRelevant = true
       } else if (status === 'neutral' && childStatus === 'evaluado') {
@@ -545,6 +634,29 @@ function toggleTreeNode(id: number): void {
   expandedTreeIds.value = next
 }
 
+function expandPendingTreeBranches(): void {
+  const pendingMap = treePendingById.value
+  const next = new Set(expandedTreeIds.value)
+  const walk = (nodes: JudgeTreeNode[], ancestors: number[]): void => {
+    for (const node of nodes) {
+      const path = [...ancestors, node.id]
+      if ((pendingMap[node.id] || 0) > 0) {
+        for (const id of ancestors) next.add(id)
+        if (node.hijos?.length) next.add(node.id)
+      }
+      if (node.hijos?.length) walk(node.hijos, path)
+    }
+  }
+  walk(judgeTree.value, [])
+  expandedTreeIds.value = next
+}
+
+function scrollToFirstPendingEvent(): void {
+  const row = treeBodyEl.value?.querySelector('.judge-tree__row.is-pendiente')
+  if (!(row instanceof HTMLElement)) return
+  row.scrollIntoView({ block: 'center', behavior: 'smooth' })
+}
+
 function findSelectableFor(eventoId: number) {
   const all = board.value?.subeventos ?? []
   const candidates = all.filter(
@@ -623,9 +735,44 @@ const criteriaShared = computed(() => actividad.value?.criterios_compartidos !==
 const splitCriteria = computed(() => actividad.value?.criterios_compartidos === false)
 
 const resultadoEsperado = computed(() => actividad.value?.resultado_esperado ?? null)
-const scoreByParticipation = computed(
-  () => Boolean(actividad.value?.puntaje_por_participar) && criteriaShared.value,
+const awardsParticipation = computed(() => Boolean(actividad.value?.puntaje_por_participar))
+const scoreByParticipation = computed(() => awardsParticipation.value)
+const participationBase = computed(() => {
+  if (!actividad.value?.puntaje_por_participar) return 0
+  return Number(actividad.value.puntaje_maximo ?? 0)
+})
+const configuredPenalty = computed(() => {
+  const activity = actividad.value
+  if (!activity?.permite_editar_despues_fin || !activity.maneja_penalizaciones) return 0
+  return Math.max(0, Number(activity.puntos_penalizacion ?? 0))
+})
+const latePenaltyConfigured = computed(() => configuredPenalty.value > 0)
+const latestEvidenceAtMs = computed(() => {
+  const stamps = visibleEvidencias.value
+    .map((ev) => (ev.created_at ? Date.parse(ev.created_at) : NaN))
+    .filter((ms) => Number.isFinite(ms))
+  return stamps.length ? Math.max(...stamps) : null
+})
+const evidenceIsLate = computed(() => {
+  if (!latePenaltyConfigured.value) return false
+  const deadline = parseDeadlineMs(actividad.value?.ends_at)
+  const submitted = latestEvidenceAtMs.value
+  return deadline != null && submitted != null && submitted > deadline
+})
+const participationPenalty = computed(() => {
+  if (!scoreByParticipation.value || !evidenceIsLate.value) return 0
+  return Math.min(configuredPenalty.value, participationBase.value)
+})
+const participationNet = computed(() =>
+  Math.max(0, Math.round((participationBase.value - participationPenalty.value) * 100) / 100),
 )
+const rejectingReceipt = ref(false)
+const selectedReceiptId = ref<number | null>(null)
+
+function formatPts(value: number): string {
+  const n = Math.round(Number(value || 0) * 100) / 100
+  return Number.isInteger(n) ? String(n) : String(n)
+}
 const usesChrono = computed(() => actividad.value?.modo_captura_tiempo === 'cronometro')
 
 function formatDuration(min: number, sec: number, cs: number): string {
@@ -706,8 +853,7 @@ const criteriaBonusTotal = computed(() => {
 const scoredTotal = computed(() => {
   if (!actividad.value) return 0
   if (scoreByParticipation.value) {
-    const base = Number(actividad.value.puntaje_maximo ?? 0)
-    return Math.round((base + criteriaBonusTotal.value) * 100) / 100
+    return Math.round((participationNet.value + criteriaBonusTotal.value) * 100) / 100
   }
   if (hasCriteria.value) {
     return criteriaBonusTotal.value
@@ -727,7 +873,7 @@ const judgeCriteriaMax = computed(() =>
 )
 
 const scorePct = computed(() => {
-  const cap = splitCriteria.value ? judgeCriteriaMax.value : maxScore.value
+  const cap = Number(displayMaxScore.value) || 0
   if (!cap) return 0
   return Math.min(100, Math.round((scoredTotal.value / cap) * 100))
 })
@@ -739,18 +885,46 @@ const scoreOverflow = computed(() => {
   return scoredTotal.value > cap + 0.001
 })
 
-const visibleEvidencias = computed<EventoEvidenciaItem[]>(() => {
-  return selectedActivityClub.value?.evidencias ?? []
-})
+function isJudgeObservationPhoto(item: EventoEvidenciaItem): boolean {
+  return item.tipo === 'imagen' && (item.titulo || '').trim() === 'Foto del juez'
+}
+
+const uploadedJudgePhotos = computed<EventoEvidenciaItem[]>(() =>
+  (selectedActivityClub.value?.evidencias ?? []).filter(isJudgeObservationPhoto),
+)
+
+const hasJudgePhotos = computed(
+  () => uploadedJudgePhotos.value.length > 0 || localPhotos.value.length > 0,
+)
+
+const visibleEvidencias = computed<EventoEvidenciaItem[]>(() =>
+  (selectedActivityClub.value?.evidencias ?? []).filter((item) => !isJudgeObservationPhoto(item)),
+)
+
+function judgePhotoSrc(item: EventoEvidenciaItem): string {
+  return resolveAssetUrl(item.url) || item.url || ''
+}
 
 const requiresEvidence = computed(() => Boolean(actividad.value?.requiere_evidencia))
+
+const missingRequiredEvidence = computed(
+  () =>
+    requiresEvidence.value &&
+    visibleEvidencias.value.filter((item) => item.estado !== 'borrador').length === 0,
+)
+
+const canPersistJudgeScore = computed(
+  () =>
+    Boolean(selectedOrgId.value && actividad.value && canScoreActivity.value) &&
+    !missingRequiredEvidence.value,
+)
 
 const showEvidenceUnlock = computed(
   () => requiresEvidence.value && Boolean(selectedActivityClub.value?.calificacion),
 )
 
 const showScoreHintRow = computed(
-  () => scoreByParticipation.value || splitCriteria.value || showEvidenceUnlock.value,
+  () => (!scoreByParticipation.value && splitCriteria.value) || showEvidenceUnlock.value,
 )
 
 const showEvidencePanel = computed(
@@ -775,6 +949,89 @@ const evidencePreview = computed(() => {
     title: ev?.titulo,
   })
 })
+
+const clubReceipts = computed<EventoValorComprobante[]>(
+  () => selectedActivityClub.value?.comprobantes ?? [],
+)
+const selectedReceipt = computed<EventoValorComprobante | null>(() => {
+  const list = clubReceipts.value
+  if (!list.length) return null
+  if (selectedReceiptId.value) {
+    return list.find((item) => item.id === selectedReceiptId.value) ?? list[0]
+  }
+  return list[0]
+})
+const receiptPreview = computed(() => {
+  const receipt = selectedReceipt.value
+  const src = resolveAssetUrl(receipt?.archivo_url) || receipt?.archivo_url
+  if (!src) return null
+  const mime = (receipt.mime_type || '').toLowerCase()
+  const name = (receipt.archivo_nombre || '').toLowerCase()
+  const preferredTipo = mime.includes('pdf') || name.endsWith('.pdf') ? 'pdf' : 'imagen'
+  return previewFromEvidenceUrl(src, {
+    preferredTipo,
+    title: receipt.archivo_nombre || t('events.judgeReceiptsTitle'),
+  })
+})
+
+function money(value: number): string {
+  return Number(value || 0).toLocaleString('es-CO', {
+    style: 'currency',
+    currency: 'COP',
+    maximumFractionDigits: 0,
+  })
+}
+
+function receiptStatusLabel(estado: string): string {
+  if (estado === 'pendiente') return t('events.statusReview')
+  return t(`events.comprobanteEstado.${estado}`, estado)
+}
+
+function receiptChipClass(estado: string): string {
+  if (estado === 'pendiente') return 'is-review'
+  return `is-${estado}`
+}
+
+async function rejectSelectedReceipt(): Promise<void> {
+  const receipt = selectedReceipt.value
+  if (!actividad.value || !receipt || receipt.estado === 'aprobado') return
+  rejectingReceipt.value = true
+  try {
+    const saved = await eventsService.rejectValorComprobante(actividad.value.id, receipt.id)
+    if (board.value && selectedOrgId.value) {
+      const orgId = selectedOrgId.value
+      board.value = {
+        ...board.value,
+        clubes: board.value.clubes.map((club) =>
+          club.organizacion_id === orgId
+            ? {
+                ...club,
+                comprobantes: (club.comprobantes ?? []).map((item) =>
+                  item.id === saved.id ? saved : item,
+                ),
+              }
+            : club,
+        ),
+      }
+    }
+    toast.add({
+      severity: 'success',
+      summary: t('common.success'),
+      detail: t('events.judgeReceiptRejected'),
+      life: 3500,
+    })
+    await load(true)
+  } catch (error) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: getApiErrorMessage(error),
+      life: 4000,
+    })
+  } finally {
+    rejectingReceipt.value = false
+  }
+}
 
 function revokeLocalPhotoUrls(): void {
   for (const url of Object.values(localPhotoUrls.value)) {
@@ -889,6 +1146,7 @@ function hydrateForm(club: JudgeClub | null): void {
   resultadoObtenido.value =
     club?.calificacion?.resultado_obtenido != null ? Number(club.calificacion.resultado_obtenido) : null
   selectedEvidenceId.value = club?.evidencias?.[0]?.id ?? null
+  selectedReceiptId.value = club?.comprobantes?.[0]?.id ?? null
 }
 
 function activityClubForOrg(orgId: number | null): JudgeClub | null {
@@ -1056,6 +1314,9 @@ function clubStatusMeta(estado: string): { label: string; css: string } {
   if (estado === 'evaluado') {
     return { label: t('events.statusScored'), css: 'is-scored' }
   }
+  if (estado === 'en_revision') {
+    return { label: t('events.statusReview'), css: 'is-review' }
+  }
   return { label: t('events.statusPending'), css: 'is-pending' }
 }
 
@@ -1120,6 +1381,9 @@ function applyLocalBoardScore(calificacion: JudgeCalificacion): void {
               ...calificacion,
               observaciones_director: club.calificacion?.observaciones_director ?? club.observaciones_director,
             },
+            comprobantes: (club.comprobantes ?? []).map((receipt) =>
+              receipt.estado === 'pendiente' ? { ...receipt, estado: 'aprobado' } : receipt,
+            ),
           }
         : club,
     ),
@@ -1147,7 +1411,7 @@ function evidenceLabel(ev: EventoEvidenciaItem): string {
   return ev.titulo || ev.tipo || t('events.evidenceTitle')
 }
 
-function scorePayload() {
+function scorePayload(notificar = true) {
   const activity = actividad.value
   const orgId = selectedOrgId.value
   if (!activity || !orgId) {
@@ -1167,12 +1431,25 @@ function scorePayload() {
     tiempo_entrega: activity.requiere_tiempo_entrega ? tiempoEntrega.value : null,
     resultado_obtenido:
       resultadoEsperado.value != null ? resultadoObtenido.value : null,
+    notificar,
   }
 }
 
-async function saveAndMaybeNext(goNext: boolean): Promise<void> {
-  pauseChrono()
-  if (!actividad.value || !selectedOrgId.value) return
+function showMissingEvidenceToast(): void {
+  toast.add({
+    severity: 'warn',
+    summary: t('common.error'),
+    detail: t('events.judgeEvidenceRequiredToScore'),
+    life: 4500,
+  })
+}
+
+function validateScore(): boolean {
+  if (!actividad.value || !selectedOrgId.value) return false
+  if (missingRequiredEvidence.value) {
+    showMissingEvidenceToast()
+    return false
+  }
   if (!canScoreActivity.value) {
     toast.add({
       severity: 'warn',
@@ -1182,7 +1459,7 @@ async function saveAndMaybeNext(goNext: boolean): Promise<void> {
         : t('events.judgeReadOnlyParent'),
       life: 4000,
     })
-    return
+    return false
   }
   if (!actividad.value.es_calificable) {
     toast.add({
@@ -1191,7 +1468,7 @@ async function saveAndMaybeNext(goNext: boolean): Promise<void> {
       detail: t('events.judgePickChildActivity'),
       life: 3500,
     })
-    return
+    return false
   }
   if (scoreOverflow.value) {
     toast.add({
@@ -1200,7 +1477,7 @@ async function saveAndMaybeNext(goNext: boolean): Promise<void> {
       detail: t('events.judgeScoreOverflow'),
       life: 3500,
     })
-    return
+    return false
   }
 
   if (hasCriteria.value) {
@@ -1213,35 +1490,107 @@ async function saveAndMaybeNext(goNext: boolean): Promise<void> {
           detail: t('events.judgeCriterionOverflow', { name: c.nombre, max: c.puntos }),
           life: 3500,
         })
-        return
+        return false
       }
     }
   }
 
+  return true
+}
+
+function requestSaveScore(goNext: boolean): void {
+  pauseChrono()
+  if (!validateScore()) return
+  pendingGoNext.value = goNext
+  confirmMode.value = 'score'
+  confirmSendVisible.value = true
+  void loadNoticeRecipients()
+}
+
+function requestNotifyDirector(): void {
+  if (!actividad.value || !selectedOrgId.value || !canScoreActivity.value) return
+  if (missingRequiredEvidence.value) {
+    showMissingEvidenceToast()
+    return
+  }
+  confirmMode.value = 'aviso'
+  pendingGoNext.value = false
+  confirmSendVisible.value = true
+  void loadNoticeRecipients()
+}
+
+async function loadNoticeRecipients(): Promise<void> {
+  noticeRecipients.value = []
+  if (!actividad.value || !selectedOrgId.value || isCampo.value) return
+  loadingNoticeRecipients.value = true
+  try {
+    const result = await eventsService.previewDirectorNotice(
+      actividad.value.id,
+      selectedOrgId.value,
+    )
+    noticeRecipients.value = result.destinos ?? []
+  } catch {
+    noticeRecipients.value = []
+  } finally {
+    loadingNoticeRecipients.value = false
+  }
+}
+
+async function confirmJudgeAction(notificar: boolean): Promise<void> {
+  const ok =
+    confirmMode.value === 'aviso'
+      ? notificar
+        ? await notifyDirector()
+        : await persistScore(false, false)
+      : await persistScore(pendingGoNext.value, notificar)
+  if (ok) confirmSendVisible.value = false
+}
+
+async function persistScore(goNext: boolean, notificar: boolean): Promise<boolean> {
+  if (!actividad.value || !selectedOrgId.value) return false
+  if (missingRequiredEvidence.value) {
+    showMissingEvidenceToast()
+    return false
+  }
   saving.value = true
   try {
     const result = await fieldMode.saveCalificacion(
       eventId.value,
       actividad.value.id,
-      scorePayload(),
+      scorePayload(notificar),
       isCampo.value,
     )
     applyLocalBoardScore(result.calificacion)
+    const savedPoints = awardsParticipation.value
+      ? Math.round(
+          ((Number(result.calificacion.puntos_participacion_neta ?? participationNet.value) || 0) +
+            (Number(result.calificacion.puntos_criterios ?? criteriaBonusTotal.value) || 0)) *
+            100,
+        ) / 100
+      : Number(result.calificacion.puntaje_obtenido ?? scoredTotal.value) || scoredTotal.value
     toast.add({
       severity: 'success',
-      summary: result.queued ? t('common.success') : t('events.judgeSaved'),
+      summary: result.queued
+        ? t('common.success')
+        : notificar
+          ? t('events.judgeSavedWithScore', { points: formatPts(savedPoints) })
+          : t('events.judgeDraftSavedWithScore', { points: formatPts(savedPoints) }),
       detail: result.queued
         ? t('fieldMode.savedOffline')
-        : activityMailNoticeText(result.calificacion.notificaciones),
+        : notificar
+          ? activityMailNoticeText(result.calificacion.notificaciones)
+          : t('events.judgeDraftSavedHint'),
       life: result.queued ? 2500 : 5500,
     })
     await load(true)
     if (goNext) {
       const idx = drawerClubs.value.findIndex((c) => c.organizacion_id === selectedOrgId.value)
       const next =
-        drawerClubs.value[idx + 1] || drawerClubs.value.find((c) => c.estado === 'pendiente')
+        drawerClubs.value[idx + 1]
+        || drawerClubs.value.find((c) => c.estado === 'en_revision' || c.estado === 'pendiente')
       if (next) selectClub(next)
     }
+    return true
   } catch (error) {
     toast.add({
       severity: 'error',
@@ -1249,13 +1598,18 @@ async function saveAndMaybeNext(goNext: boolean): Promise<void> {
       detail: getApiErrorMessage(error),
       life: 4000,
     })
+    return false
   } finally {
     saving.value = false
   }
 }
 
-async function notifyDirector(): Promise<void> {
-  if (!actividad.value || !selectedOrgId.value || !canScoreActivity.value) return
+async function notifyDirector(): Promise<boolean> {
+  if (!actividad.value || !selectedOrgId.value || !canScoreActivity.value) return false
+  if (missingRequiredEvidence.value) {
+    showMissingEvidenceToast()
+    return false
+  }
   notifyingDirector.value = true
   try {
     const result = await eventsService.notifyDirector(actividad.value.id, {
@@ -1268,6 +1622,7 @@ async function notifyDirector(): Promise<void> {
       detail: activityMailNoticeText(result.notificaciones),
       life: 5500,
     })
+    return true
   } catch (error) {
     toast.add({
       severity: 'error',
@@ -1275,6 +1630,7 @@ async function notifyDirector(): Promise<void> {
       detail: getApiErrorMessage(error),
       life: 4000,
     })
+    return false
   } finally {
     notifyingDirector.value = false
   }
@@ -1290,35 +1646,7 @@ async function saveJudgeObservacion(): Promise<void> {
     })
     return
   }
-  if (!actividad.value || !selectedOrgId.value) return
-  saving.value = true
-  try {
-    const result = await fieldMode.saveCalificacion(
-      eventId.value,
-      actividad.value.id,
-      scorePayload(),
-      isCampo.value,
-    )
-    applyLocalBoardScore(result.calificacion)
-    toast.add({
-      severity: 'success',
-      summary: t('events.directorObsSaved'),
-      detail: result.queued
-        ? t('fieldMode.savedOffline')
-        : activityMailNoticeText(result.calificacion.notificaciones),
-      life: result.queued ? 2500 : 5500,
-    })
-    await load(true)
-  } catch (error) {
-    toast.add({
-      severity: 'error',
-      summary: t('common.error'),
-      detail: getApiErrorMessage(error),
-      life: 4000,
-    })
-  } finally {
-    saving.value = false
-  }
+  requestSaveScore(false)
 }
 
 function goPrevClub(): void {
@@ -1331,6 +1659,18 @@ function goNextClub(): void {
   selectClub(drawerClubs.value[clubNavIndex.value + 1])
 }
 
+function togglePendingClubs(event: Event): void {
+  if (!canPickPendingClub.value) return
+  pendingClubMenu.value?.toggle(event)
+}
+
+function pickPendingClub(club: JudgeClubResumen): void {
+  pendingClubMenu.value?.hide()
+  if (club.organizacion_id === selectedOrgId.value) return
+  selectClub(club)
+  void nextTick(() => pendingClubMenu.value?.hide())
+}
+
 function onDrawerClubChange(orgId: number | null): void {
   if (orgId == null) return
   const club = drawerClubs.value.find((c) => c.organizacion_id === orgId)
@@ -1339,8 +1679,12 @@ function onDrawerClubChange(orgId: number | null): void {
 
 watch(
   () => selectedOrgId.value,
-  () => {
-    hydrateForm(activityClubForOrg(selectedOrgId.value))
+  async (orgId) => {
+    hydrateForm(activityClubForOrg(orgId))
+    if (!orgId || isEventFirst.value) return
+    expandPendingTreeBranches()
+    await nextTick()
+    requestAnimationFrame(() => scrollToFirstPendingEvent())
   },
 )
 
@@ -1352,6 +1696,7 @@ watch(isMobile, (mobile) => {
 })
 
 watch(drawerVisible, (open) => {
+  if (!open) pendingClubMenu.value?.hide()
   if (open || !isMobile.value) return
   if (isEventFirst.value) {
     if (hasEventSelection.value) clubSheetVisible.value = true
@@ -1526,6 +1871,17 @@ onBeforeUnmount(() => {
               <span class="phase-chip__step" :class="{ 'is-ready': isEventFirst || clubHasSelection }">
                 {{ isEventFirst ? 1 : 2 }}
               </span>
+              <div
+                v-if="!isEventFirst && selectedClub"
+                class="phase-chip__logo"
+              >
+                <img
+                  v-if="clubLogoSrc(selectedClub.logo_url)"
+                  :src="clubLogoSrc(selectedClub.logo_url) || ''"
+                  :alt="selectedClub.nombre"
+                />
+                <span v-else>{{ clubInitials(selectedClub.nombre) }}</span>
+              </div>
               <div>
                 <strong>{{ isEventFirst ? t('events.judgePhaseEventFirst') : t('events.judgePhaseEvents') }}</strong>
                 <p class="pj-muted">
@@ -1560,7 +1916,7 @@ onBeforeUnmount(() => {
             <p>{{ t('events.judgeSelectClubFirst') }}</p>
           </div>
 
-          <div v-else class="tree-body">
+          <div v-else ref="treeBodyEl" class="tree-body">
             <EventJudgeTreeNodes
               :nodes="judgeTree"
               :expanded="expandedTreeIds"
@@ -1568,6 +1924,7 @@ onBeforeUnmount(() => {
               :pending-by-id="treePendingById"
               :status-by-id="treeStatusById"
               :pending-label="t('events.statusPending')"
+              :review-label="t('events.statusReview')"
               :scored-label="t('events.statusScored')"
               @toggle="toggleTreeNode"
               @select="onTreeNodeSelect"
@@ -1614,18 +1971,8 @@ onBeforeUnmount(() => {
       >
         <template #header>
           <div class="drawer-club-head">
-            <div class="club-item__avatar lg">
-              <img
-                v-if="clubLogoSrc(selectedClub?.logo_url)"
-                :src="clubLogoSrc(selectedClub?.logo_url) || ''"
-                :alt="selectedClub.nombre"
-              />
-              <i v-else class="pi pi-building" />
-            </div>
-            <div class="drawer-club-head__text">
-              <strong>{{ selectedClub?.nombre || t('events.judgeSelectClub') }}</strong>
-              <small v-if="actividad" class="drawer-event-line">{{ actividad.name }}</small>
-            </div>
+            <strong>{{ drawerTitle }}</strong>
+            <small>{{ drawerSubtitle }}</small>
           </div>
         </template>
 
@@ -1635,99 +1982,142 @@ onBeforeUnmount(() => {
         </div>
 
         <template v-else-if="actividad">
-          <section
-            class="club-switcher"
-            :class="{ 'club-switcher--photo': activityCoverUrl }"
-            :style="clubSwitcherStyle"
-          >
-            <div v-if="selectedClub" class="club-switcher__tags">
-              <span class="status-badge" :class="clubStatusMeta(selectedClub.estado).css">
-                {{ clubStatusMeta(selectedClub.estado).label }}
+          <section class="grade-head">
+            <div class="grade-head__activity">
+              <span
+                v-if="actividad.image_url"
+                class="grade-head__thumb"
+              >
+                <img :src="actividad.image_url" :alt="actividad.name" />
               </span>
-              <span class="club-switcher__score">
-                {{
-                  selectedActivityClub?.puntaje_obtenido != null
-                    ? selectedActivityClub.puntaje_obtenido
-                    : '—'
-                }}
-                /
-                {{
-                  selectedActivityClub?.puntaje_maximo ??
-                  actividad.puntaje_maximo ??
-                  '—'
-                }}
-                pts
+              <span
+                v-else
+                class="grade-head__thumb"
+                :style="iconBoxStyle(resolveEventIconColor(actividad))"
+              >
+                <i :class="activityIconClass" />
               </span>
+              <div class="grade-head__titles">
+                <strong>{{ actividad.name }}</strong>
+                <small v-if="parentEventName">{{ parentEventName }}</small>
+                <span
+                  v-if="selectedClub"
+                  class="status-badge"
+                  :class="clubStatusMeta(selectedClub.estado).css"
+                >
+                  {{ clubStatusMeta(selectedClub.estado).label }}
+                </span>
+              </div>
             </div>
 
-            <div class="club-switcher__nav">
-              <div class="club-switcher__activity">
-                <span
-                  v-if="actividad.image_url"
-                  class="club-switcher__thumb"
-                >
-                  <img :src="actividad.image_url" :alt="actividad.name" />
-                </span>
-                <span
-                  v-else
-                  class="club-switcher__thumb"
-                  :style="iconBoxStyle(resolveEventIconColor(actividad))"
-                >
-                  <i :class="activityIconClass" />
-                </span>
-                <div class="club-switcher__activity-text">
-                  <strong>{{ actividad.name }}</strong>
-                  <span
-                    v-if="actividad.categoria_subevento"
-                    class="club-switcher__cat"
-                    :style="{
-                      color: cssColor(actividad.categoria_subevento.color),
-                      borderColor: cssColor(actividad.categoria_subevento.color),
-                    }"
-                  >
-                    {{ actividad.categoria_subevento.nombre }}
-                  </span>
-                  <small v-if="parentEventName">{{ parentEventName }}</small>
-                </div>
-                <span v-if="clubNavLabel" class="club-switcher__index">{{ clubNavLabel }}</span>
-              </div>
-              <Select
-                :model-value="selectedOrgId"
-                :options="drawerClubs"
-                option-label="nombre"
-                option-value="organizacion_id"
-                class="club-switcher__select"
-                :placeholder="t('events.judgeClubPicker')"
-                :disabled="!drawerClubs.length"
-                @update:model-value="onDrawerClubChange"
+            <div class="grade-head__nav-wrap">
+            <div class="grade-head__nav">
+              <Button
+                type="button"
+                outlined
+                size="small"
+                icon="pi pi-chevron-left"
+                :label="t('events.judgePrevClub')"
+                :disabled="!canGoPrevClub"
+                @click="goPrevClub"
               />
-              <div class="club-switcher__arrows">
-                <Button
-                  type="button"
-                  outlined
-                  icon="pi pi-chevron-left"
-                  :label="t('events.judgePrevClub')"
-                  :disabled="!canGoPrevClub"
-                  @click="goPrevClub"
-                />
-                <Button
-                  type="button"
-                  outlined
-                  icon-pos="right"
-                  icon="pi pi-chevron-right"
-                  :label="t('events.judgeNextClub')"
-                  :disabled="!canGoNextClub"
-                  @click="goNextClub"
-                />
+              <button
+                v-if="canPickPendingClub"
+                type="button"
+                class="grade-head__club grade-head__club--picker"
+                @click="togglePendingClubs"
+              >
+                <span>
+                  <i class="pi pi-users" />
+                  {{ t('events.judgeClubLabel') }}
+                </span>
+                <strong>{{ selectedClub?.nombre || t('events.judgeSelectClub') }}</strong>
+                <small>
+                  {{
+                    pendingClubNavIndex >= 0
+                      ? t('events.judgeClubOfPending', {
+                          current: pendingClubNavIndex + 1,
+                          total: pendingClubsForActivity.length,
+                        })
+                      : t('events.judgePendingClubsCount', {
+                          count: pendingClubsForActivity.length,
+                        })
+                  }}
+                  <i class="pi pi-chevron-down" />
+                </small>
+              </button>
+              <div v-else class="grade-head__club">
+                <span>
+                  <i class="pi pi-users" />
+                  {{ t('events.judgeClubLabel') }}
+                </span>
+                <strong>{{ selectedClub?.nombre || t('events.judgeSelectClub') }}</strong>
               </div>
+              <Button
+                type="button"
+                size="small"
+                :label="t('events.judgeNextClub')"
+                icon="pi pi-chevron-right"
+                icon-pos="right"
+                :disabled="!canGoNextClub"
+                @click="goNextClub"
+              />
+            </div>
+            <Popover
+              ref="pendingClubMenu"
+              class="pending-clubs-popover"
+              append-to="body"
+              :base-z-index="1400"
+            >
+              <p class="pending-clubs-popover__title">{{ t('events.judgePendingClubsTitle') }}</p>
+              <div class="pending-clubs-list">
+                <button
+                  v-for="club in pendingClubsForActivity"
+                  :key="club.organizacion_id"
+                  type="button"
+                  class="pending-clubs-list__item"
+                  :class="{ active: selectedOrgId === club.organizacion_id }"
+                    @click.stop="pickPendingClub(club)"
+                >
+                  <span class="pending-clubs-list__avatar">
+                    <img
+                      v-if="clubLogoSrc(club.logo_url)"
+                      :src="clubLogoSrc(club.logo_url) || ''"
+                      :alt="club.nombre"
+                    />
+                    <i v-else class="pi pi-building" />
+                  </span>
+                  <strong>{{ club.nombre }}</strong>
+                </button>
+              </div>
+            </Popover>
+            </div>
+
+            <div class="grade-head__progress">
+              <div class="grade-head__progress-top">
+                <span>{{ t('events.judgeProgressTitle') }}</span>
+                <strong>
+                  {{
+                    t('events.judgeProgressClubs', {
+                      done: gradingProgress.done,
+                      total: gradingProgress.total,
+                      pct: gradingProgress.pct,
+                    })
+                  }}
+                </strong>
+              </div>
+              <div class="grade-head__bar" :style="{ '--pct': `${gradingProgress.pct}%` }" />
             </div>
           </section>
 
           <EventJudgeActivityCard
             :actividad="actividad"
             :default-tab="activityDefaultTab"
+            :hidden-tabs="judgeHiddenTabs"
+            compact-judge
+            :show-evidencia-tab="true"
             :show-calificacion="canScoreActivity"
-            :show-observaciones="true"
+            :show-observaciones="false"
             observaciones-mode="judge"
             :resultado="obsResultado"
             :judge-observacion="observaciones"
@@ -1749,38 +2139,6 @@ onBeforeUnmount(() => {
             @update:judge-observacion="observaciones = $event"
             @save-judge-obs="saveJudgeObservacion"
           >
-            <template #observacionesAdjuntos>
-              <input
-                ref="photoInput"
-                type="file"
-                accept="image/*"
-                capture="environment"
-                class="sr-only"
-                @change="onPhotoPicked"
-              />
-              <p class="obs-photos__label">{{ t('fieldMode.judgePhotos') }}</p>
-              <div class="evidence-actions">
-                <Button
-                  type="button"
-                  size="small"
-                  icon="pi pi-camera"
-                  :label="t('fieldMode.photoAttach')"
-                  :loading="attachingPhoto"
-                  :disabled="!selectedOrgId"
-                  @click="photoInput?.click()"
-                />
-              </div>
-              <p v-if="!localPhotos.length" class="pj-muted">{{ t('fieldMode.judgePhotosEmpty') }}</p>
-              <ul v-else class="obs-photos">
-                <li v-for="item in localPhotos" :key="item.id">
-                  <img
-                    :src="localPhotoUrls[item.id]"
-                    :alt="item.titulo || t('fieldMode.photoLocal')"
-                  />
-                  <small>{{ t('fieldMode.photoLocal') }}</small>
-                </li>
-              </ul>
-            </template>
             <template #participantes>
               <p v-if="!selectedActivityClub?.participantes?.length" class="pj-muted">
                 {{ t('events.activityRosterJudgeEmpty') }}
@@ -1793,53 +2151,54 @@ onBeforeUnmount(() => {
                 </li>
               </ul>
             </template>
-            <template #calificacion>
+            <template #sticky>
               <template v-if="selectedActivityClub">
-                <div class="workspace" :class="{ 'workspace--solo': !showEvidencePanel }">
-                  <section class="score-panel">
-                    <h3>{{ t('events.criteriaTitle') }}</h3>
+                <div class="grade-board">
+                  <section class="grade-criteria">
+                    <header class="grade-criteria__head">
+                      <h3>
+                        <i class="pi pi-star" />
+                        {{ t('events.criteriaTitle') }}
+                      </h3>
+                      <span class="grade-criteria__badge">
+                        {{
+                          t('events.judgeCriteriaTotalBadge', {
+                            points: formatPts(displayMaxScore),
+                          })
+                        }}
+                      </span>
+                    </header>
+                    <p v-if="missingRequiredEvidence" class="grade-board__evidence-block">
+                      {{ t('events.judgeEvidenceRequiredToScore') }}
+                    </p>
 
-                    <div
-                      v-if="
-                        selectedActivityClub.participantes?.length ||
-                        actividad.participantes_min != null ||
-                        actividad.participantes_max != null ||
-                        Boolean(actividad.permite_inscribir_no_participantes)
-                      "
-                      class="score-roster"
-                    >
-                      <h4>
-                        {{ t('events.revisionMembersTitle') }}
-                        <small v-if="selectedActivityClub.participantes?.length">
-                          ({{ selectedActivityClub.participantes.length }})
-                        </small>
-                      </h4>
-                      <p v-if="!selectedActivityClub.participantes?.length" class="pj-muted">
-                        {{ t('events.activityRosterJudgeEmpty') }}
-                      </p>
-                      <ul v-else class="judge-roster judge-roster--score">
-                        <li v-for="row in selectedActivityClub.participantes" :key="row.id">
-                          <strong>{{ row.nombre }}</strong>
-                          <small v-if="row.sexo === 'M'">{{ t('events.activityRosterMale') }}</small>
-                          <small v-else-if="row.sexo === 'F'">{{ t('events.activityRosterFemale') }}</small>
-                        </li>
-                      </ul>
-                    </div>
+                    <article v-if="scoreByParticipation" class="crit-card crit-card--grant">
+                      <span class="crit-card__icon is-grant"><i class="pi pi-verified" /></span>
+                      <div class="crit-card__text">
+                        <strong>{{ t('events.wizard.subOptScoreByParticipation') }}</strong>
+                        <p v-if="participationPenalty > 0">
+                          {{ t('events.judgeLatePenaltyLabel') }}
+                          −{{ formatPts(participationPenalty) }} pts
+                        </p>
+                        <p v-else-if="latePenaltyConfigured">
+                          {{
+                            t('events.judgeLatePenaltyConfiguredHint', {
+                              points: formatPts(configuredPenalty),
+                            })
+                          }}
+                        </p>
+                      </div>
+                      <div class="crit-card__score">
+                        <strong>{{ formatPts(participationNet) }}</strong>
+                        <small>/ {{ formatPts(participationBase) }} pts</small>
+                      </div>
+                    </article>
 
-                    <div
-                      v-if="showScoreHintRow"
-                      class="score-hint-row"
-                    >
-                      <p v-if="scoreByParticipation" class="pj-muted">
-                        {{ t('events.judgeParticipationScoreHint') }}
-                      </p>
-                      <p v-else-if="splitCriteria" class="pj-muted">
+                    <div v-if="showScoreHintRow" class="score-hint-row">
+                      <p v-if="splitCriteria && !scoreByParticipation" class="pj-muted">
                         {{ t('events.judgeSplitCriteriaHint') }}
                       </p>
-                      <div
-                        v-if="showEvidenceUnlock"
-                        class="score-hint-row__action"
-                      >
+                      <div v-if="showEvidenceUnlock" class="score-hint-row__action">
                         <p
                           v-if="selectedActivityClub.calificacion.permite_editar_evidencia"
                           class="pj-muted"
@@ -1986,36 +2345,39 @@ onBeforeUnmount(() => {
                       </section>
                     </div>
 
-                    <p v-if="splitCriteria && !hasCriteria" class="pj-muted">
+                    <p v-if="splitCriteria && !hasCriteria && !awardsParticipation" class="pj-muted">
                       {{ t('events.judgeCriteriaNotAssigned') }}
                     </p>
                     <template v-else-if="hasCriteria">
-                      <div class="criteria-table">
-                        <div class="criteria-row criteria-row--head">
-                          <span>{{ t('events.criteriaTitle') }}</span>
-                          <span>{{ t('events.maxScoreLabel') }}</span>
-                          <span>{{ t('events.judgeScoreObtained') }}</span>
-                        </div>
-                        <div
-                          v-for="c in actividad.criterios"
-                          :key="c.id"
-                          class="criteria-row"
-                        >
-                          <div>
-                            <strong>{{ c.nombre }}</strong>
-                            <p v-if="c.descripcion" class="pj-muted">{{ c.descripcion }}</p>
-                          </div>
-                          <span class="max-pts">{{ c.puntos }}</span>
-                          <InputNumber
-                            :model-value="criterioScores[c.id] ?? 0"
-                            :min="0"
-                            :max="Number(c.puntos)"
-                            :max-fraction-digits="2"
-                            input-class="w-full"
-                            @update:model-value="(v) => clampCriterion(c.id, v)"
-                          />
-                        </div>
+                    <article
+                      v-for="(c, index) in actividad.criterios"
+                      :key="c.id"
+                      class="crit-card"
+                    >
+                      <span
+                        class="crit-card__icon"
+                        :style="c.color ? { color: cssColor(c.color) } : undefined"
+                      >
+                        <i :class="criterionIcon(c.icono, index)" />
+                      </span>
+                      <div class="crit-card__text">
+                        <strong>{{ c.nombre }}</strong>
+                        <p v-if="c.descripcion">{{ c.descripcion }}</p>
                       </div>
+                      <div class="crit-card__score">
+                        <InputNumber
+                          :model-value="criterioScores[c.id] ?? 0"
+                          :min="0"
+                          :max="Number(c.puntos)"
+                          :max-fraction-digits="2"
+                          show-buttons
+                          button-layout="vertical"
+                          input-class="crit-card__input"
+                          @update:model-value="(v) => clampCriterion(c.id, v)"
+                        />
+                        <small>/ {{ c.puntos }} pts</small>
+                      </div>
+                    </article>
                     </template>
 
                     <div
@@ -2033,31 +2395,207 @@ onBeforeUnmount(() => {
                       />
                     </div>
 
-                    <div class="total-row" :class="{ 'total-row--bad': scoreOverflow }">
-                      <span>{{ t('events.judgeTotal') }}</span>
-                      <strong v-if="scoreByParticipation">
-                        {{ scoredTotal }} pts
-                        <small v-if="hasCriteria">
-                          ({{
-                            t('events.judgeParticipationTotalHint', {
-                              base: maxScore ?? 0,
-                              extra: criteriaBonusTotal,
-                            })
-                          }})
-                        </small>
-                      </strong>
-                      <strong v-else>
-                        {{ scoredTotal }} /
-                        {{ (splitCriteria ? judgeCriteriaMax : maxScore) ?? '—' }} pts
-                        <small>({{ scorePct }}%)</small>
+                    <div class="club-score-bar" :class="{ 'is-bad': scoreOverflow }">
+                      <span>
+                        <i class="pi pi-trophy" />
+                        {{ t('events.judgeClubScoreBar') }}
+                      </span>
+                      <strong>
+                        {{ formatPts(scoredTotal) }} / {{ formatPts(displayMaxScore) }} pts
                       </strong>
                     </div>
                   </section>
 
-                  <section v-if="showEvidencePanel" class="evidence-panel">
-                    <h3>{{ t('events.clubEvidenceTitle') }}</h3>
+                  <aside class="grade-side">
+                    <div class="club-mini">
+                      <div class="club-mini__avatar">
+                        <img
+                          v-if="clubLogoSrc(selectedClub?.logo_url)"
+                          :src="clubLogoSrc(selectedClub?.logo_url) || ''"
+                          :alt="selectedClub?.nombre"
+                        />
+                        <span v-else>{{ clubInitials(selectedClub?.nombre) }}</span>
+                      </div>
+                      <div class="club-mini__text">
+                        <strong>{{ selectedClub?.nombre }}</strong>
+                        <small>
+                          <i class="pi pi-users" />
+                          {{ t('events.judgeClubLabel') }}
+                        </small>
+                      </div>
+                      <span
+                        v-if="selectedClub"
+                        class="status-badge"
+                        :class="clubStatusMeta(selectedClub.estado).css"
+                      >
+                        {{ clubStatusMeta(selectedClub.estado).label }}
+                      </span>
+                    </div>
+
+                    <div class="score-summary">
+                      <h4>
+                        <i class="pi pi-chart-bar" />
+                        {{ t('events.judgeSummaryTitle') }}
+                      </h4>
+                      <div class="score-summary__body">
+                        <div
+                          class="score-ring"
+                          :style="{ '--pct': `${scorePct}%` }"
+                        >
+                          <strong>{{ scorePct }}%</strong>
+                        </div>
+                        <dl>
+                          <div>
+                            <dt>{{ t('events.judgeSummaryObtained') }}</dt>
+                            <dd>{{ formatPts(scoredTotal) }} pts</dd>
+                          </div>
+                          <div>
+                            <dt>{{ t('events.judgeSummaryMax') }}</dt>
+                            <dd>{{ formatPts(displayMaxScore) }} pts</dd>
+                          </div>
+                          <div>
+                            <dt>{{ t('events.judgeSummaryStatus') }}</dt>
+                            <dd>
+                              <span
+                                v-if="selectedClub"
+                                class="status-badge"
+                                :class="clubStatusMeta(selectedClub.estado).css"
+                              >
+                                {{ clubStatusMeta(selectedClub.estado).label }}
+                              </span>
+                            </dd>
+                          </div>
+                        </dl>
+                      </div>
+                    </div>
+
+                    <div class="obs-box">
+                      <label>
+                        <i class="pi pi-comment" />
+                        {{ t('events.judgeObsOptional') }}
+                      </label>
+                      <Textarea
+                        v-model="observaciones"
+                        rows="4"
+                        auto-resize
+                        class="w-full"
+                        :maxlength="500"
+                        :placeholder="t('events.judgeObsPlaceholder')"
+                        :disabled="!canScoreActivity"
+                      />
+                      <input
+                        ref="photoInput"
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        class="sr-only"
+                        @change="onPhotoPicked"
+                      />
+                      <div class="obs-box__toolbar">
+                        <Button
+                          type="button"
+                          size="small"
+                          icon="pi pi-camera"
+                          :label="t('fieldMode.photoAttach')"
+                          :loading="attachingPhoto"
+                          :disabled="!selectedOrgId"
+                          @click="photoInput?.click()"
+                        />
+                        <small>{{ (observaciones || '').length }}/500</small>
+                      </div>
+                      <ul v-if="hasJudgePhotos" class="obs-photos">
+                        <li v-for="item in uploadedJudgePhotos" :key="`up-${item.id}`">
+                          <img
+                            :src="judgePhotoSrc(item)"
+                            :alt="item.titulo || t('fieldMode.judgePhotos')"
+                          />
+                        </li>
+                        <li v-for="item in localPhotos" :key="item.id">
+                          <img
+                            :src="localPhotoUrls[item.id]"
+                            :alt="item.titulo || t('fieldMode.photoLocal')"
+                          />
+                          <small>{{ t('fieldMode.photoLocal') }}</small>
+                        </li>
+                      </ul>
+                    </div>
+                  </aside>
+                </div>
+              </template>
+              <p v-else class="pj-muted empty">{{ t('events.judgeSelectClub') }}</p>
+            </template>
+            <template #evidencia>
+              <section class="evidence-panel">
+                    <header v-if="clubReceipts.length || actividad.requiere_pago || actividad.precio != null" class="score-panel__head">
+                      <h3>{{ t('events.judgeReceiptsTitle') }}</h3>
+                    </header>
+                    <p
+                      v-if="(actividad.requiere_pago || actividad.precio != null) && !clubReceipts.length"
+                      class="pj-muted"
+                    >
+                      {{ t('events.judgeReceiptEmpty') }}
+                    </p>
+                    <template v-if="clubReceipts.length">
+                      <div class="evidence-tabs">
+                        <button
+                          v-for="receipt in clubReceipts"
+                          :key="receipt.id"
+                          type="button"
+                          class="evidence-tab"
+                          :class="{ active: selectedReceipt?.id === receipt.id }"
+                          @click="selectedReceiptId = receipt.id"
+                        >
+                          <i class="pi pi-wallet" />
+                          {{ money(receipt.valor) }}
+                        </button>
+                      </div>
+                      <div v-if="selectedReceipt" class="evidence-card">
+                        <div class="evidence-card__tags">
+                          <span class="tipo-chip" :class="receiptChipClass(selectedReceipt.estado)">
+                            {{ receiptStatusLabel(selectedReceipt.estado) }}
+                          </span>
+                          <strong>{{ money(selectedReceipt.valor) }}</strong>
+                        </div>
+                        <p v-if="selectedReceipt.cuenta_bancaria" class="pj-muted">
+                          {{ selectedReceipt.cuenta_bancaria.banco || selectedReceipt.cuenta_bancaria.nombre }}
+                          · {{ selectedReceipt.cuenta_bancaria.numero_cuenta }}
+                        </p>
+                        <EvidenceMediaPreview :preview="receiptPreview" />
+                        <div
+                          v-if="canScoreActivity && selectedReceipt.estado === 'pendiente'"
+                          class="receipt-review-actions"
+                        >
+                          <Button
+                            type="button"
+                            icon="pi pi-check"
+                            :label="t('events.judgeReceiptApprove')"
+                            :disabled="!canPersistJudgeScore"
+                            @click="requestSaveScore(false)"
+                          />
+                          <Button
+                            type="button"
+                            outlined
+                            severity="danger"
+                            icon="pi pi-times"
+                            :label="t('events.judgeReceiptReject')"
+                            :loading="rejectingReceipt"
+                            @click="rejectSelectedReceipt"
+                          />
+                        </div>
+                      </div>
+                    </template>
+                    <header class="score-panel__head">
+                      <h3>{{ t('events.clubEvidenceTitle') }}</h3>
+                      <span v-if="evidenceIsLate" class="evidence-late-chip">
+                        {{ t('events.judgeEvidenceLateBadge') }}
+                      </span>
+                    </header>
                     <p v-if="!visibleEvidencias.length" class="pj-muted">
-                      {{ t('events.evidenceEmpty') }}
+                      {{
+                        requiresEvidence
+                          ? t('events.judgeEvidenceRequiredToScore')
+                          : t('events.evidenceEmpty')
+                      }}
                     </p>
                     <template v-else>
                       <div class="evidence-tabs">
@@ -2084,79 +2622,23 @@ onBeforeUnmount(() => {
                       </div>
 
                       <div v-if="selectedEvidence" class="evidence-card">
-                        <span class="tipo-chip">{{ selectedEvidence.tipo }}</span>
-                        <strong>{{ evidenceLabel(selectedEvidence) }}</strong>
+                        <div class="evidence-card__tags">
+                          <span class="tipo-chip">{{ selectedEvidence.tipo }}</span>
+                          <span v-if="selectedEvidence.estado === 'borrador'" class="tipo-chip is-draft">
+                            {{ t('events.evidenceDraftBadge') }}
+                          </span>
+                          <span v-else class="tipo-chip is-review">
+                            {{ t('events.statusReview') }}
+                          </span>
+                          <strong>{{ evidenceLabel(selectedEvidence) }}</strong>
+                        </div>
                         <p v-if="selectedEvidence.descripcion" class="pj-muted">
                           {{ selectedEvidence.descripcion }}
                         </p>
-                        <a
-                          v-if="evidencePreview?.src || selectedEvidence.url"
-                          :href="evidencePreview?.src || selectedEvidence.url || undefined"
-                          target="_blank"
-                          rel="noopener"
-                          class="evidence-link"
-                        >
-                          {{ evidencePreview?.src || selectedEvidence.url }}
-                          <i class="pi pi-external-link" />
-                        </a>
-
-                        <div v-if="evidencePreview" class="media-box">
-                          <div
-                            v-if="evidencePreview.kind === 'youtube' || evidencePreview.kind === 'vimeo'"
-                            class="media-box__embed"
-                          >
-                            <iframe
-                              :src="evidencePreview.embedSrc"
-                              title="video"
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                              allowfullscreen
-                            />
-                          </div>
-                          <img
-                            v-else-if="evidencePreview.kind === 'image'"
-                            :src="evidencePreview.src"
-                            :alt="evidenceLabel(selectedEvidence)"
-                          />
-                          <video
-                            v-else-if="evidencePreview.kind === 'video'"
-                            :src="evidencePreview.src"
-                            controls
-                            preload="metadata"
-                          />
-                          <audio
-                            v-else-if="evidencePreview.kind === 'audio'"
-                            :src="evidencePreview.src"
-                            controls
-                            preload="metadata"
-                          />
-                          <iframe
-                            v-else-if="evidencePreview.kind === 'pdf'"
-                            :src="evidencePreview.embedSrc || evidencePreview.src"
-                            title="pdf"
-                          />
-                          <div v-else class="link-fallback">
-                            <i class="pi pi-link" />
-                            <div>
-                              <strong>{{ evidencePreview.title || evidencePreview.host }}</strong>
-                              <p class="pj-muted truncate">{{ evidencePreview.src }}</p>
-                            </div>
-                            <a
-                              :href="evidencePreview.src"
-                              target="_blank"
-                              rel="noopener"
-                              class="open-link"
-                            >
-                              {{ t('events.judgeOpenEvidence') }}
-                              <i class="pi pi-external-link" />
-                            </a>
-                          </div>
-                        </div>
+                        <EvidenceMediaPreview :preview="evidencePreview" />
                       </div>
                     </template>
-                  </section>
-                </div>
-              </template>
-              <p v-else class="pj-muted empty">{{ t('events.judgeSelectClub') }}</p>
+              </section>
             </template>
           </EventJudgeActivityCard>
         </template>
@@ -2164,41 +2646,138 @@ onBeforeUnmount(() => {
         <p v-else class="pj-muted empty">{{ t('events.judgeSelectEvent') }}</p>
 
         <template #footer>
-          <Button
-            type="button"
-            text
-            :label="t('common.cancel')"
-            @click="drawerVisible = false"
-          />
-          <Button
-            type="button"
-            outlined
-            icon="pi pi-envelope"
-            :label="t('events.judgeNotifyDirector')"
-            :loading="notifyingDirector"
-            :disabled="!selectedOrgId || !actividad || !canScoreActivity"
-            @click="notifyDirector"
-          />
-          <Button
-            type="button"
-            outlined
-            icon="pi pi-save"
-            :label="t('common.save')"
-            :loading="saving"
-            :disabled="!selectedOrgId || !actividad || !canScoreActivity"
-            @click="saveAndMaybeNext(false)"
-          />
-          <Button
-            type="button"
-            icon="pi pi-arrow-right"
-            :label="t('events.judgeSaveNext')"
-            :loading="saving"
-            :disabled="!selectedOrgId || !actividad || !canScoreActivity"
-            @click="saveAndMaybeNext(true)"
-          />
+          <div class="grade-footer">
+            <Button
+              type="button"
+              text
+              class="grade-footer__list"
+              icon="pi pi-list"
+              :label="t('events.judgeListClubs')"
+              @click="closeGradingDrawer"
+            />
+            <div class="grade-footer__actions">
+              <Button
+                v-if="!isMobile"
+                type="button"
+                text
+                :label="t('common.cancel')"
+                @click="closeGradingDrawer"
+              />
+              <Button
+                type="button"
+                outlined
+                class="grade-footer__notify"
+                icon="pi pi-envelope"
+                :label="isMobile ? t('events.judgeNotifyShort') : t('events.judgeNotifyDirector')"
+                :loading="notifyingDirector"
+                :disabled="!canPersistJudgeScore"
+                @click="requestNotifyDirector"
+              />
+              <Button
+                type="button"
+                outlined
+                class="grade-footer__save"
+                icon="pi pi-save"
+                :label="t('common.save')"
+                :loading="saving"
+                :disabled="!canPersistJudgeScore"
+                @click="requestSaveScore(false)"
+              />
+              <Button
+                type="button"
+                class="grade-footer__next"
+                icon="pi pi-arrow-right"
+                icon-pos="right"
+                :label="t('events.judgeSaveNext')"
+                :loading="saving"
+                :disabled="!canPersistJudgeScore"
+                @click="requestSaveScore(true)"
+              />
+            </div>
+          </div>
         </template>
       </AppStackDrawer>
     </template>
+
+    <Dialog
+      v-model:visible="confirmSendVisible"
+      modal
+      class="judge-confirm-dialog"
+      :header="
+        confirmMode === 'aviso'
+          ? t('events.judgeNotifyConfirmTitle')
+          : t('events.judgeSendConfirmTitle')
+      "
+      :style="{ width: 'min(28rem, 94vw)' }"
+    >
+      <p class="confirm-send__text">
+        {{
+          confirmMode === 'aviso'
+            ? t('events.judgeNotifyConfirm')
+            : t('events.judgeSendConfirm')
+        }}
+      </p>
+      <div class="confirm-send__destinos">
+        <p class="confirm-send__destinos-label">{{ t('events.judgeNotifyRecipients') }}</p>
+        <p v-if="loadingNoticeRecipients" class="confirm-send__destinos-empty">
+          {{ t('events.judgeNotifyRecipientsLoading') }}
+        </p>
+        <ul v-else-if="noticeRecipients.length" class="confirm-send__destinos-list">
+          <li v-for="dest in noticeRecipients" :key="dest.email">
+            <strong>{{ dest.name || dest.email }}</strong>
+            <span>{{ dest.email }}</span>
+          </li>
+        </ul>
+        <p v-else class="confirm-send__destinos-empty">
+          {{ t('events.judgeNotifyNoRecipients') }}
+        </p>
+      </div>
+      <ul v-if="confirmMode === 'score'" class="confirm-send__score">
+        <template v-if="scoreByParticipation">
+          <li>
+            <span>{{ t('events.wizard.subOptScoreByParticipation') }}</span>
+            <strong>{{ formatPts(participationBase) }} pts</strong>
+          </li>
+          <li v-if="participationPenalty > 0" class="is-penalty">
+            <span>{{ t('events.judgeLatePenaltyLabel') }}</span>
+            <strong>−{{ formatPts(participationPenalty) }} pts</strong>
+          </li>
+          <li v-if="hasCriteria">
+            <span>{{ t('events.judgeCriteriaBonusLabel') }}</span>
+            <strong>+{{ formatPts(criteriaBonusTotal) }} pts</strong>
+          </li>
+        </template>
+        <li class="is-total">
+          <span>{{ t('events.judgeTotal') }}</span>
+          <strong>{{ formatPts(scoredTotal) }} pts</strong>
+        </li>
+      </ul>
+      <template #footer>
+        <Button
+          :label="t('common.cancel')"
+          text
+          :disabled="saving || notifyingDirector"
+          @click="confirmSendVisible = false"
+        />
+        <Button
+          :label="t('events.evidenceSaveDraft')"
+          outlined
+          :loading="saving"
+          :disabled="notifyingDirector || missingRequiredEvidence"
+          @click="confirmJudgeAction(false)"
+        />
+        <Button
+          :label="
+            confirmMode === 'aviso'
+              ? t('events.judgeNotifyConfirmAccept')
+              : t('events.judgeSendConfirmAccept')
+          "
+          :loading="saving || notifyingDirector"
+          :disabled="missingRequiredEvidence"
+          @click="confirmJudgeAction(true)"
+        />
+      </template>
+    </Dialog>
   </div>
 </template>
 
@@ -2442,9 +3021,24 @@ onBeforeUnmount(() => {
 
 .drawer-club-head {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.12rem;
   min-width: 0;
+}
+
+.drawer-club-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.drawer-club-head small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .drawer-club-head .club-item__avatar {
@@ -2473,11 +3067,476 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+.grade-head {
+  display: grid;
+  grid-template-columns: minmax(13rem, 1fr) minmax(20rem, 1.25fr) minmax(15rem, 0.9fr);
+  gap: 1rem;
+  align-items: center;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: #fff;
+}
+
+.grade-head__activity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.7rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.grade-head__thumb {
+  width: 3.4rem;
+  height: 3.4rem;
+  border-radius: 12px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: #eef2ff;
+  color: #1d4ed8;
+  flex-shrink: 0;
+}
+
+.grade-head__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.grade-head__titles {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.grade-head__titles strong {
+  font-size: 1rem;
+  color: #071e48;
+  line-height: 1.2;
+}
+
+.grade-head__titles small {
+  color: #5b6b82;
+  font-size: 0.78rem;
+}
+
+.grade-head__nav-wrap {
+  min-width: 0;
+}
+
+.grade-head__nav {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.grade-head__club {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  min-width: 0;
+  color: #071e48;
+}
+
+.grade-head__club--picker {
+  width: 100%;
+  margin: 0;
+  padding: 0.2rem 0.45rem;
+  border: none;
+  border-radius: 10px;
+  background: #f8fafc;
+  cursor: pointer;
+}
+
+.grade-head__club--picker:hover,
+.grade-head__club--picker:focus-visible {
+  background: #eef4fb;
+}
+
+.grade-head__club span {
+  font-size: 0.72rem;
+  color: #5b6b82;
+}
+
+.grade-head__club strong {
+  font-size: 0.95rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.grade-head__club small {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  color: #5b6b82;
+}
+
+.grade-head__progress {
+  display: grid;
+  gap: 0.35rem;
+  padding-left: 0.75rem;
+  border-left: 1px solid #e2e8f0;
+}
+
+.grade-head__progress-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: #5b6b82;
+}
+
+.grade-head__progress-top strong {
+  color: #071e48;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.grade-head__bar {
+  height: 0.45rem;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.grade-head__bar::after {
+  content: '';
+  display: block;
+  width: var(--pct, 0%);
+  height: 100%;
+  border-radius: inherit;
+  background: #16a34a;
+}
+
+.grade-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(16rem, 0.85fr);
+  gap: 0.85rem;
+  align-items: start;
+}
+
+.grade-criteria,
+.grade-side,
+.obs-box {
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: #fff;
+}
+
+.grade-criteria {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.75rem;
+}
+
+.grade-criteria__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.grade-criteria__head h3 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.95rem;
+  color: #071e48;
+}
+
+.grade-criteria__head h3 i {
+  color: #2563eb;
+}
+
+.grade-criteria__badge {
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #1e3a8a;
+  font-size: 0.72rem;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.crit-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.65rem;
+  align-items: center;
+  padding: 0.55rem 0.35rem;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.crit-card:last-of-type {
+  border-bottom: 0;
+}
+
+.crit-card__icon {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: #eef2ff;
+  color: #2563eb;
+  font-size: 0.9rem;
+}
+
+.crit-card__icon.is-grant {
+  background: #ecfdf5;
+  color: #15803d;
+}
+
+.crit-card__text {
+  min-width: 0;
+}
+
+.crit-card__text strong {
+  display: block;
+  color: #071e48;
+  font-size: 0.88rem;
+}
+
+.crit-card__text p {
+  margin: 0.1rem 0 0;
+  color: #5b6b82;
+  font-size: 0.75rem;
+}
+
+.crit-card__score {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: #071e48;
+}
+
+.crit-card__score small {
+  color: #5b6b82;
+  white-space: nowrap;
+}
+
+.crit-card__score :deep(.p-inputnumber-input),
+.crit-card__input {
+  width: 3.4rem;
+  text-align: center;
+  color: #071e48;
+}
+
+.crit-card--grant .crit-card__score strong {
+  font-size: 1.05rem;
+}
+
+.club-score-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 12px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  white-space: nowrap;
+}
+
+.club-score-bar span {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-weight: 700;
+}
+
+.club-score-bar.is-bad {
+  background: #fff1f2;
+  border-color: #fecdd3;
+  color: #be123c;
+}
+
+.grade-side {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem;
+}
+
+.club-mini {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.club-mini__avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 12px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: #1e3a8a;
+  color: #fff;
+  font-weight: 800;
+  font-size: 0.78rem;
+}
+
+.club-mini__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.club-mini__text {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.club-mini__text strong {
+  color: #071e48;
+  font-size: 0.92rem;
+}
+
+.club-mini__text small {
+  display: flex;
+  align-items: center;
+  gap: 0.28rem;
+  color: #5b6b82;
+  font-size: 0.72rem;
+}
+
+.score-summary {
+  padding: 0.15rem 0 0.25rem;
+}
+
+.score-summary h4 {
+  margin: 0 0 0.55rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.88rem;
+  color: #071e48;
+}
+
+.score-summary__body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.score-ring {
+  width: 5.4rem;
+  height: 5.4rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(circle closest-side, #fff 68%, transparent 69%),
+    conic-gradient(#2563eb var(--pct, 0%), #e2e8f0 0);
+  color: #1e3a8a;
+  font-size: 0.95rem;
+}
+
+.score-summary dl {
+  margin: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.score-summary dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+}
+
+.score-summary dt {
+  color: #5b6b82;
+}
+
+.score-summary dd {
+  margin: 0;
+  color: #071e48;
+  font-weight: 750;
+}
+
+.obs-box {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.75rem;
+}
+
+.obs-box label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #071e48;
+}
+
+.obs-box :deep(textarea) {
+  color: #071e48;
+}
+
+.obs-box small {
+  justify-self: end;
+  color: #5b6b82;
+  font-size: 0.72rem;
+}
+
+.obs-box__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.obs-box__toolbar small {
+  justify-self: unset;
+}
+
+.grade-board__evidence-block {
+  margin: 0 0 0.75rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+  background: #fff4e5;
+  color: #071e48;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.grade-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+}
+
+.grade-footer__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.grade-side .obs-box {
+  border: 0;
+  padding: 0;
+}
+
 .club-switcher {
   display: grid;
-  gap: 0.65rem;
-  padding: 0.85rem;
-  margin-bottom: 0.35rem;
+  gap: 0.4rem;
+  padding: 0.5rem 0.65rem;
+  margin-bottom: 0.15rem;
   border-radius: 14px;
   border: 1px solid color-mix(in srgb, #2563eb 22%, transparent);
   background: color-mix(in srgb, #2563eb 12%, var(--pj-surface));
@@ -2633,15 +3692,27 @@ onBeforeUnmount(() => {
   opacity: 0.8;
 }
 
+.club-switcher__pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.4rem;
+  align-items: center;
+}
+
 .club-switcher__select {
   width: 100%;
+  min-width: 0;
 }
 
 .club-switcher__arrows {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  justify-content: flex-end;
+  gap: 0.3rem;
+}
+
+.club-switcher__arrows :deep(.p-button) {
+  width: 2.35rem;
+  height: 2.35rem;
+  padding: 0;
 }
 
 .tree-head {
@@ -2806,7 +3877,7 @@ onBeforeUnmount(() => {
 .phase-chip {
   display: flex;
   gap: 0.65rem;
-  align-items: flex-start;
+  align-items: center;
   margin-bottom: 0.35rem;
 }
 
@@ -2826,6 +3897,26 @@ onBeforeUnmount(() => {
 .phase-chip__step.is-ready {
   background: color-mix(in srgb, #0f766e 20%, transparent);
   color: #0f766e;
+}
+
+.phase-chip__logo {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 10px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: #1e3a8a;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.phase-chip__logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .phase-chip strong {
@@ -2891,6 +3982,11 @@ onBeforeUnmount(() => {
   color: #a16207;
 }
 
+.status-badge.is-review {
+  background: color-mix(in srgb, #ea580c 16%, transparent);
+  color: #c2410c;
+}
+
 .detail-head {
   display: flex;
   justify-content: space-between;
@@ -2925,9 +4021,9 @@ onBeforeUnmount(() => {
 
 .workspace {
   display: grid;
-  grid-template-columns: 1.2fr 0.9fr;
-  gap: 1rem;
-  margin-top: 1rem;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 0.75rem;
+  margin-top: 0.55rem;
 }
 
 .workspace--solo {
@@ -2937,15 +4033,89 @@ onBeforeUnmount(() => {
 .score-panel,
 .evidence-panel {
   display: grid;
-  gap: 0.75rem;
+  gap: 0.45rem;
   align-content: start;
+}
+
+.score-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.score-panel__mode {
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 750;
+  color: #15803d;
+  background: color-mix(in srgb, #16a34a 14%, #fff);
+  border: 1px solid color-mix(in srgb, #16a34a 28%, transparent);
+  white-space: nowrap;
+}
+
+.score-breakdown,
+.confirm-send__score {
+  display: grid;
+  gap: 0.22rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, #16a34a 28%, transparent);
+  background: color-mix(in srgb, #16a34a 9%, #fff);
+}
+
+.score-breakdown__row,
+.confirm-send__score li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: baseline;
+  font-size: 0.84rem;
+  color: #071e48;
+}
+
+.score-breakdown__row strong,
+.confirm-send__score li strong {
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.score-breakdown__row.is-penalty,
+.confirm-send__score li.is-penalty {
+  color: #b45309;
+}
+
+.score-breakdown__row.is-total,
+.confirm-send__score li.is-total {
+  margin-top: 0.2rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid color-mix(in srgb, #16a34a 22%, transparent);
+  font-size: 0.92rem;
+}
+
+.score-breakdown__hint {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #b45309;
+}
+
+.evidence-late-chip {
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 750;
+  color: #b45309;
+  background: #fff7ed;
+  border: 1px solid #fdba74;
+  white-space: nowrap;
 }
 
 .score-panel h3,
 .evidence-panel h3 {
   margin: 0;
   font-family: var(--pj-font-sans);
-  font-size: 1rem;
+  font-size: 0.95rem;
   font-weight: 700;
   letter-spacing: 0;
   color: var(--pj-text);
@@ -3043,15 +4213,15 @@ onBeforeUnmount(() => {
 
 .criteria-table {
   display: grid;
-  gap: 0.45rem;
+  gap: 0.2rem;
 }
 
 .criteria-row {
   display: grid;
-  grid-template-columns: 1.4fr 0.6fr 0.8fr;
-  gap: 0.55rem;
+  grid-template-columns: 1.4fr 0.55fr 0.75fr;
+  gap: 0.4rem;
   align-items: center;
-  padding: 0.55rem 0.35rem;
+  padding: 0.28rem 0.2rem;
   border-bottom: 1px solid color-mix(in srgb, var(--pj-border) 55%, transparent);
 }
 
@@ -3143,8 +4313,19 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--pj-bg) 70%, transparent);
 }
 
+.evidence-card__tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.evidence-card__tags strong {
+  font-size: 0.92rem;
+  color: #071e48;
+}
+
 .tipo-chip {
-  justify-self: start;
   padding: 0.12rem 0.45rem;
   border-radius: 999px;
   font-size: 0.7rem;
@@ -3154,82 +4335,31 @@ onBeforeUnmount(() => {
   color: #1d4ed8;
 }
 
-.evidence-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.84rem;
-  word-break: break-all;
+.tipo-chip.is-draft {
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #b45309;
 }
 
-.media-box {
-  margin-top: 0.35rem;
-  border-radius: 10px;
-  overflow: hidden;
-  background: color-mix(in srgb, #0f172a 6%, transparent);
+.tipo-chip.is-review {
+  background: color-mix(in srgb, #ea580c 16%, transparent);
+  color: #c2410c;
 }
 
-.media-box__embed {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  background: #0f172a;
+.tipo-chip.is-aprobado {
+  background: color-mix(in srgb, #16a34a 16%, transparent);
+  color: #166534;
 }
 
-.media-box__embed iframe {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
+.tipo-chip.is-rechazado {
+  background: color-mix(in srgb, #dc2626 16%, transparent);
+  color: #b91c1c;
 }
 
-.media-box img,
-.media-box video {
-  display: block;
-  width: 100%;
-  max-height: 280px;
-  object-fit: contain;
-}
-
-.media-box audio {
-  width: 100%;
-  padding: 0.75rem;
-}
-
-.media-box iframe {
-  width: 100%;
-  height: 240px;
-  border: 0;
-}
-
-.link-fallback {
-  display: grid;
-  gap: 0.55rem;
-  place-items: center;
-  padding: 1.25rem 1rem;
-  text-align: center;
-  color: #2563eb;
-}
-
-.link-fallback > i {
-  font-size: 1.6rem;
-}
-
-.link-fallback .truncate {
-  margin: 0.2rem 0 0;
-  max-width: 18rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.open-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-weight: 650;
-  color: #1d4ed8;
+.receipt-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
 }
 
 .grading-extras {
@@ -3438,8 +4568,84 @@ onBeforeUnmount(() => {
 
 @media (max-width: 900px) {
   .judge-layout,
-  .workspace {
+  .workspace,
+  .grade-head,
+  .grade-board {
     grid-template-columns: 1fr;
+  }
+
+  .grade-head {
+    gap: 0.85rem;
+    padding: 0.8rem;
+  }
+
+  .grade-head__activity {
+    order: 1;
+  }
+
+  .grade-head__progress {
+    order: 2;
+    padding-left: 0;
+    border-left: 0;
+  }
+
+  .grade-head__nav-wrap {
+    order: 3;
+  }
+
+  .grade-head__nav {
+    order: unset;
+  }
+
+  .grade-head__thumb {
+    width: 4.4rem;
+    height: 4.4rem;
+  }
+
+  .grade-head__nav :deep(.p-button) {
+    padding: 0.5rem 0.7rem;
+    font-size: 0.82rem;
+  }
+
+  .grade-side .club-mini,
+  .grade-side .score-summary {
+    display: none;
+  }
+
+  .grade-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .grade-footer__list {
+    display: none;
+  }
+
+  .grade-footer__actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .grade-footer__save {
+    order: 1;
+  }
+
+  .grade-footer__notify {
+    order: 2;
+  }
+
+  .grade-footer__next {
+    order: 3;
+    grid-column: 1 / -1;
+  }
+
+  .crit-card {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .crit-card__score {
+    grid-column: 2;
+    justify-self: start;
   }
 
   .judge-layout--event-first .panel--tree {
@@ -3536,5 +4742,169 @@ onBeforeUnmount(() => {
     font-weight: 700;
     box-shadow: 0 8px 22px rgb(30 58 138 / 0.28);
   }
+}
+
+:deep(.judge-activity__tabs) {
+  justify-content: center;
+  gap: 0.15rem;
+  padding: 0.18rem;
+  margin-bottom: 0.15rem;
+}
+
+:deep(.judge-activity__tabs > button) {
+  padding: 0.38rem 0.55rem;
+  font-size: 0.78rem;
+  gap: 0.28rem;
+}
+
+.confirm-send__text {
+  margin: 0;
+  color: #071e48;
+  line-height: 1.55;
+}
+
+.confirm-send__destinos {
+  margin: 0.85rem 0 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.confirm-send__destinos-label {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #071e48;
+}
+
+.confirm-send__destinos-empty {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #5b6b82;
+}
+
+.confirm-send__destinos-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.confirm-send__destinos-list li {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+}
+
+.confirm-send__destinos-list strong {
+  color: #071e48;
+  font-size: 0.84rem;
+}
+
+.confirm-send__destinos-list span {
+  color: #5b6b82;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
+.confirm-send__score {
+  margin: 0.75rem 0 0;
+  list-style: none;
+}
+</style>
+
+<style>
+.judge-confirm-dialog.p-dialog,
+.judge-confirm-dialog .p-dialog-header,
+.judge-confirm-dialog .p-dialog-content,
+.judge-confirm-dialog .p-dialog-footer {
+  background: #ffffff;
+  color: #071e48;
+  border-color: #d5deeb;
+}
+
+.judge-confirm-dialog .p-dialog-title,
+.judge-confirm-dialog .p-dialog-header-icon {
+  color: #071e48;
+}
+
+.judge-confirm-dialog .p-button-text,
+.judge-confirm-dialog .p-button-outlined {
+  color: #071e48;
+}
+
+.pending-clubs-popover.p-popover {
+  z-index: 1400 !important;
+}
+
+.pending-clubs-popover .p-popover-content {
+  padding: 0.55rem;
+  min-width: 16rem;
+  max-width: min(22rem, 92vw);
+  background: #fff;
+  color: #071e48;
+}
+
+.pending-clubs-popover__title {
+  margin: 0 0 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #5b6b82;
+}
+
+.pending-clubs-list {
+  display: grid;
+  gap: 0.25rem;
+  max-height: min(50vh, 20rem);
+  overflow: auto;
+}
+
+.pending-clubs-list__item {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.45rem 0.5rem;
+  border: none;
+  border-radius: 10px;
+  background: #fff;
+  color: #071e48;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pending-clubs-list__item:hover,
+.pending-clubs-list__item.active {
+  background: #eef4fb;
+}
+
+.pending-clubs-list__item strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.88rem;
+}
+
+.pending-clubs-list__avatar {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #e8eef6;
+  color: #5b6b82;
+  flex-shrink: 0;
+}
+
+.pending-clubs-list__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 </style>

@@ -371,6 +371,11 @@ const stepHint = computed(() => {
   color: #a16207;
 }
 
+.status-badge.is-review {
+  background: color-mix(in srgb, #ea580c 16%, transparent);
+  color: #c2410c;
+}
+
 .empty {
   margin: 1rem 0;
 }

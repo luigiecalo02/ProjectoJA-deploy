@@ -10,7 +10,6 @@ export type DirectorInfoVisibility = Record<DirectorInfoVisibilityKey, boolean>
 
 export const DIRECTOR_INFO_VISIBILITY_KEYS: DirectorInfoVisibilityKey[] = [
   'puntaje',
-  'tipo_evento',
   'categoria',
   'fecha_fin',
   'jueces',

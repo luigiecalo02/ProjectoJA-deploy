@@ -208,8 +208,13 @@ function canEditEvent(event: ClubEvent): boolean {
   return can('events.create_organization') && event.created_by === auth.user?.id
 }
 
-function canReviewInscripciones(_event: ClubEvent): boolean {
-  return can('events.update')
+function canReviewInscripciones(event: ClubEvent): boolean {
+  if (can('events.update')) return true
+  if (!can('events.review_enrollments')) return false
+  const userId = auth.user?.id
+  if (!userId) return false
+  const ids = event.coordinador_ids ?? event.coordinadores?.map((item) => item.id) ?? []
+  return ids.includes(userId)
 }
 
 function canOrganizeDistribucion(): boolean {

@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
 import DatePicker from 'primevue/datepicker'
+import Dialog from 'primevue/dialog'
 import Textarea from 'primevue/textarea'
 import Select from 'primevue/select'
 import PageLoader from '@/components/PageLoader.vue'
@@ -13,6 +14,7 @@ import AppSearchField from '@/components/AppSearchField.vue'
 import AppStackDrawer from '@/components/drawers/AppStackDrawer.vue'
 import MovementReviewPanel from '@/components/events/MovementReviewPanel.vue'
 import { dateTimeOnly, formatDateTimeOnly, toApiDateTime } from '@/modules/events/dateUtils'
+import { activityMailNoticeText } from '@/modules/events/activityMailNotice'
 import { eventsService } from '@/services/eventsService'
 import { getApiErrorMessage } from '@/services/api'
 import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
@@ -44,12 +46,14 @@ const movementDrawerVisible = computed({
 
 const loading = ref(true)
 const saving = ref(false)
+const confirmApproveVisible = ref(false)
 const revisionEvent = ref<RevisionEvento | null>(null)
 const inscripciones = ref<EventoInscripcion[]>([])
 const selectedId = ref<number | null>(null)
 const detail = ref<EventoInscripcion | null>(null)
 const revisionObservacion = ref('')
 const fechaAprobacion = ref<Date | null>(null)
+const approvalPickerOpen = ref(false)
 const clubSearch = ref('')
 const listTab = ref<'review' | 'approved'>('review')
 const activeTab = ref<'participants' | 'history' | 'decision'>('history')
@@ -137,6 +141,8 @@ const inscripcionEstadoOptions = computed(() => [
   { label: t('events.revisionEstado.no_aprobada'), value: 'no_aprobada' },
 ])
 
+const approvalRecipients = computed(() => detail.value?.aviso_destinos ?? [])
+
 function estadoLabel(estado: string): string {
   return t(`events.revisionEstado.${estado}`, estado)
 }
@@ -187,6 +193,10 @@ function participantTotal(participant: NonNullable<EventoInscripcion['personas']
     participantServicesTotal(participant)
   )
 }
+
+const participantsGrandTotal = computed(() =>
+  (detail.value?.personas ?? []).reduce((sum, participant) => sum + participantTotal(participant), 0),
+)
 
 function hasParticipantExtras(
   participant: NonNullable<EventoInscripcion['personas']>[number],
@@ -317,11 +327,32 @@ function onReceiptCommentAdded(
   }
 }
 
-async function updateInscripcionEstado(estado: EventoInscripcionEstado): Promise<void> {
-  if (!detail.value) return
+function requestEstadoChange(estado: EventoInscripcionEstado): void {
+  if (estado === 'aprobada' && detail.value?.estado !== 'aprobada') {
+    confirmApproveVisible.value = true
+    return
+  }
+  void updateInscripcionEstado(estado)
+}
+
+function requestApprove(): void {
+  if (detail.value?.estado === 'aprobada') {
+    void updateInscripcionEstado('aprobada')
+    return
+  }
+  confirmApproveVisible.value = true
+}
+
+async function confirmApproveAndNotify(): Promise<void> {
+  const ok = await updateInscripcionEstado('aprobada')
+  if (ok) confirmApproveVisible.value = false
+}
+
+async function updateInscripcionEstado(estado: EventoInscripcionEstado): Promise<boolean> {
+  if (!detail.value) return false
   saving.value = true
   try {
-    await eventsService.reviewInscripcion(detail.value.id, {
+    const updated = await eventsService.reviewInscripcion(detail.value.id, {
       estado,
       observacion_revision: revisionObservacion.value.trim() || null,
       fecha_aprobacion: estado === 'aprobada'
@@ -331,12 +362,16 @@ async function updateInscripcionEstado(estado: EventoInscripcionEstado): Promise
     await loadList()
     listTab.value = estado === 'aprobada' ? 'approved' : 'review'
     if (selectedId.value) await selectInscripcion(selectedId.value)
+    const mailText = estado === 'aprobada'
+      ? activityMailNoticeText(updated.notificaciones)
+      : ''
     toast.add({
       severity: 'success',
       summary: t('common.success'),
-      detail: t('events.revisionUpdateSuccess'),
-      life: 2200,
+      detail: mailText || t('events.revisionUpdateSuccess'),
+      life: mailText ? 5500 : 2200,
     })
+    return true
   } catch (error) {
     toast.add({
       severity: 'error',
@@ -344,6 +379,7 @@ async function updateInscripcionEstado(estado: EventoInscripcionEstado): Promise
       detail: getApiErrorMessage(error),
       life: 4000,
     })
+    return false
   } finally {
     saving.value = false
   }
@@ -489,6 +525,7 @@ onMounted(() => {
         :class="{
           'is-sheet': isMobile,
           'is-sheet-open': isMobile && detailSheetVisible,
+          'is-datepicker-open': approvalPickerOpen,
         }"
       >
         <div v-if="isMobile" class="revision-sheet__handle" aria-hidden="true" />
@@ -672,6 +709,13 @@ onMounted(() => {
                   </tr>
                 </template>
               </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="5">{{ t('events.enrollTotal') }}</td>
+                  <td class="participant-total">{{ money(participantsGrandTotal) }}</td>
+                  <td></td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </section>
@@ -753,18 +797,25 @@ onMounted(() => {
           <div class="approval-date">
             <label for="fecha_aprobacion">{{ t('events.revisionApprovalDate') }}</label>
             <DatePicker
-              id="fecha_aprobacion"
+              input-id="fecha_aprobacion"
               v-model="fechaAprobacion"
               date-format="dd/mm/yy"
               show-time
               hour-format="12"
               show-icon
+              append-to="body"
+              :base-z-index="1400"
+              :manual-input="false"
+              fluid
               class="w-full"
+              panel-class="approval-datepicker-panel"
+              @show="approvalPickerOpen = true"
+              @hide="approvalPickerOpen = false"
             />
             <small>{{ t('events.revisionApprovalDateHint') }}</small>
           </div>
           <div class="revision-actions">
-            <Button type="button" severity="success" icon="pi pi-check" :label="t('events.revisionApprove')" :loading="saving" @click="updateInscripcionEstado('aprobada')" />
+            <Button type="button" severity="success" icon="pi pi-check" :label="t('events.revisionApprove')" :loading="saving" @click="requestApprove" />
             <Button type="button" severity="danger" outlined icon="pi pi-times" :label="t('events.revisionReject')" :loading="saving" @click="updateInscripcionEstado('no_aprobada')" />
             <Button
               v-if="detail.estado === 'aprobada'"
@@ -780,8 +831,10 @@ onMounted(() => {
               :options="inscripcionEstadoOptions"
               option-label="label"
               option-value="value"
+              append-to="body"
+              :base-z-index="1400"
               class="revision-estado-select"
-              @update:model-value="(v) => updateInscripcionEstado(v as EventoInscripcionEstado)"
+              @update:model-value="(v) => requestEstadoChange(v as EventoInscripcionEstado)"
             />
           </div>
         </section>
@@ -807,12 +860,106 @@ onMounted(() => {
         @comment-added="onReceiptCommentAdded"
       />
     </AppStackDrawer>
+
+    <Dialog
+      v-model:visible="confirmApproveVisible"
+      modal
+      append-to="body"
+      :base-z-index="1500"
+      class="revision-confirm-dialog"
+      :header="t('events.revisionApproveConfirmTitle')"
+      :style="{ width: 'min(28rem, 94vw)' }"
+    >
+      <p class="confirm-send__text">{{ t('events.revisionApproveConfirm') }}</p>
+      <div class="confirm-send__destinos">
+        <p class="confirm-send__destinos-label">{{ t('events.judgeNotifyRecipients') }}</p>
+        <ul v-if="approvalRecipients.length" class="confirm-send__destinos-list">
+          <li v-for="dest in approvalRecipients" :key="dest.email">
+            <strong>{{ dest.name || dest.email }}</strong>
+            <span>{{ dest.email }}</span>
+          </li>
+        </ul>
+        <p v-else class="confirm-send__destinos-empty">
+          {{ t('events.enrollNotifyNoRecipients') }}
+        </p>
+      </div>
+      <template #footer>
+        <Button
+          :label="t('common.cancel')"
+          text
+          :disabled="saving"
+          @click="confirmApproveVisible = false"
+        />
+        <Button
+          :label="t('events.revisionApproveConfirmAccept')"
+          :loading="saving"
+          @click="confirmApproveAndNotify"
+        />
+      </template>
+    </Dialog>
   </section>
 </template>
 
 <style scoped>
 .revision-page {
   --revision-sheet-gap: calc(4.75rem + env(safe-area-inset-top, 0px));
+}
+
+.confirm-send__text {
+  margin: 0;
+  color: #071e48;
+  line-height: 1.45;
+}
+
+.confirm-send__destinos {
+  margin: 0.85rem 0 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.confirm-send__destinos-label {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #071e48;
+}
+
+.confirm-send__destinos-empty {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #5b6b82;
+}
+
+.confirm-send__destinos-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.confirm-send__destinos-list li {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+}
+
+.confirm-send__destinos-list strong {
+  color: #071e48;
+  font-size: 0.84rem;
+}
+
+.confirm-send__destinos-list span {
+  color: #5b6b82;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
+:global(html.dark) .confirm-send__text {
+  color: var(--pj-text);
 }
 
 .revision-page .pj-page__header > div {
@@ -1205,6 +1352,18 @@ onMounted(() => {
   font-weight: 750;
 }
 
+.participants-table tfoot td {
+  background: #eef3f9;
+  color: #5b6b82;
+  font-weight: 700;
+}
+
+.participants-table tfoot .participant-total {
+  color: #0b2f6b;
+  font-size: 0.95rem;
+  white-space: nowrap;
+}
+
 .participant-extras__toggle {
   display: inline-flex;
   align-items: center;
@@ -1501,6 +1660,12 @@ onMounted(() => {
   color: #5b6b82;
 }
 
+.approval-date :deep(.p-datepicker) {
+  width: 100%;
+  position: relative;
+  z-index: 2;
+}
+
 .approval-date :deep(.p-datepicker-input) {
   color: #071e48 !important;
   background: #fff;
@@ -1508,6 +1673,10 @@ onMounted(() => {
 
 .approval-date :deep(.p-datepicker-input::placeholder) {
   color: var(--p-form-field-placeholder-color, #5b6b82);
+}
+
+.approval-date :deep(.p-datepicker-dropdown) {
+  color: #071e48;
 }
 
 .revision-actions {
@@ -1688,6 +1857,10 @@ onMounted(() => {
     -webkit-overflow-scrolling: touch;
   }
 
+  .revision-detail.is-sheet.is-datepicker-open .revision-sheet__body {
+    overflow: hidden;
+  }
+
   .revision-sheet__handle {
     width: 2.6rem;
     height: 0.28rem;
@@ -1775,6 +1948,44 @@ onMounted(() => {
 @media (max-width: 540px) {
   .comprobante-review__info {
     flex-wrap: wrap;
+  }
+}
+</style>
+
+<style>
+.revision-confirm-dialog.p-dialog,
+.revision-confirm-dialog .p-dialog-header,
+.revision-confirm-dialog .p-dialog-content,
+.revision-confirm-dialog .p-dialog-footer {
+  background: #ffffff;
+  color: #071e48;
+  border-color: #d5deeb;
+}
+
+.revision-confirm-dialog .p-dialog-title,
+.revision-confirm-dialog .p-dialog-header-icon {
+  color: #071e48;
+}
+
+.approval-datepicker-panel {
+  z-index: 1400;
+}
+
+@media (max-width: 900px) {
+  .approval-datepicker-panel.p-datepicker-panel {
+    position: fixed !important;
+    top: auto !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    max-height: min(72dvh, 34rem);
+    overflow: auto;
+    margin: 0;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -12px 32px rgb(15 23 42 / 0.28);
   }
 }
 </style>

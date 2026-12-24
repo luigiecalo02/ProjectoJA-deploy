@@ -6,9 +6,12 @@ use App\Models\User;
 use App\Modules\Clubs\Models\Club;
 use App\Modules\Clubs\Models\Persona;
 use App\Modules\Events\Models\Event;
+use App\Modules\Events\Models\EventoEvidencia;
 use App\Modules\Events\Models\EventoInscripcion;
 use App\Modules\Events\Models\EventoInscripcionMovimiento;
+use App\Modules\Events\Models\EventoValorComprobante;
 use App\Modules\Events\Models\TipoEvento;
+use App\Modules\Settings\Models\CuentaBancaria;
 use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
 use App\Modules\Organizations\Models\PersonaOrganizacionRol;
@@ -1483,6 +1486,354 @@ class EventsApiTest extends TestCase
         ])->assertCreated();
     }
 
+    public function test_participation_score_awards_base_points_and_applies_late_penalty(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('ParticiparPenaliza');
+        $orgId = (int) $admin->active_organizacion_id;
+        Sanctum::actingAs($admin);
+
+        $onTime = Event::query()->create([
+            'name' => 'Participar a tiempo',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addDay(),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_PUBLICADO,
+            'es_calificable' => true,
+            'puntaje_maximo' => 100,
+            'puntaje_por_participar' => true,
+            'criterios_compartidos' => false,
+            'requiere_evidencia' => true,
+            'tipos_evidencia' => ['link'],
+            'maneja_fecha_fin' => true,
+            'permite_editar_despues_fin' => true,
+            'maneja_penalizaciones' => true,
+            'puntos_penalizacion' => 15,
+        ]);
+
+        $late = Event::query()->create([
+            'name' => 'Participar tarde',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subDays(3),
+            'ends_at' => now()->subDay(),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_PUBLICADO,
+            'es_calificable' => true,
+            'puntaje_maximo' => 100,
+            'puntaje_por_participar' => true,
+            'criterios_compartidos' => false,
+            'requiere_evidencia' => true,
+            'tipos_evidencia' => ['link'],
+            'maneja_fecha_fin' => true,
+            'permite_editar_despues_fin' => true,
+            'maneja_penalizaciones' => true,
+            'puntos_penalizacion' => 15,
+        ]);
+
+        $this->postJson("/api/v1/events/{$onTime->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/a-tiempo',
+        ])->assertCreated();
+        $this->postJson("/api/v1/events/{$late->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/tarde',
+        ])->assertCreated();
+
+        $this->actAsPlatformJudge($admin);
+
+        $this->postJson("/api/v1/events/{$onTime->id}/calificaciones", [
+            'organizacion_id' => $orgId,
+            'notificar' => false,
+        ])->assertCreated()
+            ->assertJsonPath('data.puntaje_obtenido', 100)
+            ->assertJsonPath('data.puntos_participacion', 100)
+            ->assertJsonPath('data.puntos_penalizacion_aplicada', 0)
+            ->assertJsonPath('data.entrega_tardia', false);
+
+        $this->postJson("/api/v1/events/{$late->id}/calificaciones", [
+            'organizacion_id' => $orgId,
+            'notificar' => false,
+        ])->assertCreated()
+            ->assertJsonPath('data.puntaje_obtenido', 85)
+            ->assertJsonPath('data.puntos_participacion', 100)
+            ->assertJsonPath('data.puntos_penalizacion_aplicada', 15)
+            ->assertJsonPath('data.entrega_tardia', true);
+    }
+
+    public function test_judge_board_pending_count_only_live_scoreable_activities(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('PendientesActivas');
+        $orgId = (int) $admin->active_organizacion_id;
+        Sanctum::actingAs($admin);
+
+        $parent = Event::query()->create([
+            'name' => 'Padre no calificable',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addDay(),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_PUBLICADO,
+            'es_calificable' => false,
+            'puntaje_desde_hijos' => true,
+            'puntaje_maximo' => 3000,
+        ]);
+
+        $live = $this->makeScoreableChild($root, $admin, 'Activa asignable', Event::ESTADO_PUBLICADO, $parent->id);
+        $draft = $this->makeScoreableChild($root, $admin, 'Borrador', Event::ESTADO_BORRADOR, $parent->id);
+        $closed = $this->makeScoreableChild($root, $admin, 'Cerrada', Event::ESTADO_CERRADO, $parent->id);
+
+        $this->attachSentEvidence($parent->id, $orgId, $admin->id);
+        $this->attachSentEvidence($live->id, $orgId, $admin->id);
+        $this->attachSentEvidence($draft->id, $orgId, $admin->id);
+        $this->attachSentEvidence($closed->id, $orgId, $admin->id);
+
+        $this->actAsPlatformJudge($admin);
+
+        $payload = $this->getJson('/api/v1/events/'.$root->id.'/judge')
+            ->assertOk()
+            ->json('data');
+
+        $resumen = collect($payload['clubes_resumen'])->firstWhere('organizacion_id', $orgId);
+        $this->assertNotNull($resumen);
+        $this->assertSame(1, (int) $resumen['eventos_pendientes']);
+        $this->assertSame(
+            [(int) $live->id],
+            array_map('intval', array_keys($payload['pendientes'][(string) $orgId] ?? [])),
+        );
+    }
+
+    public function test_judge_board_pending_count_only_assigned_activities(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('PendientesAsignadas');
+        $orgId = (int) $admin->active_organizacion_id;
+        $asociacionId = (int) $root->organizacion_id;
+        Sanctum::actingAs($admin);
+
+        $assigned = $this->makeScoreableChild($root, $admin, 'Asignada al juez', Event::ESTADO_PUBLICADO);
+        $other = $this->makeScoreableChild($root, $admin, 'Otra actividad', Event::ESTADO_PUBLICADO);
+
+        $this->attachSentEvidence($assigned->id, $orgId, $admin->id);
+        $this->attachSentEvidence($other->id, $orgId, $admin->id);
+
+        $judge = $this->associationAdmin(
+            Organizacion::query()->findOrFail($asociacionId),
+            'juez-pendientes@test.local',
+        );
+        \Illuminate\Support\Facades\DB::table('evento_juez')->insert([
+            'evento_id' => $assigned->id,
+            'user_id' => $judge->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        Sanctum::actingAs($judge);
+
+        $payload = $this->getJson('/api/v1/events/'.$root->id.'/judge')
+            ->assertOk()
+            ->json('data');
+
+        $resumen = collect($payload['clubes_resumen'])->firstWhere('organizacion_id', $orgId);
+        $this->assertNotNull($resumen);
+        $this->assertSame(1, (int) $resumen['eventos_pendientes']);
+        $this->assertSame(
+            [(int) $assigned->id],
+            array_map('intval', array_keys($payload['pendientes'][(string) $orgId] ?? [])),
+        );
+    }
+
+    public function test_judge_tree_follows_configured_subevent_orden(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('OrdenArbolJuez');
+        Sanctum::actingAs($admin);
+
+        $secondByOrder = $this->makeScoreableChild($root, $admin, 'Debe ir segundo', Event::ESTADO_PUBLICADO);
+        $firstByOrder = $this->makeScoreableChild($root, $admin, 'Debe ir primero', Event::ESTADO_PUBLICADO);
+        $secondByOrder->update(['orden' => 20]);
+        $firstByOrder->update(['orden' => 10]);
+
+        $this->actAsPlatformJudge($admin);
+
+        $arbol = $this->getJson('/api/v1/events/'.$root->id.'/judge')
+            ->assertOk()
+            ->json('data.arbol');
+
+        $this->assertSame(
+            ['Debe ir primero', 'Debe ir segundo'],
+            array_column($arbol, 'name'),
+        );
+        $this->assertSame([10, 20], array_column($arbol, 'orden'));
+    }
+
+    public function test_judge_subevento_includes_director_visibility(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('VisibilidadJuez');
+        Sanctum::actingAs($admin);
+
+        $activity = $this->makeScoreableChild($root, $admin, 'Con visibilidad', Event::ESTADO_PUBLICADO);
+        $activity->update([
+            'visibilidad_director' => [
+                'puntaje' => false,
+                'tipo_evento' => false,
+                'categoria' => false,
+                'fecha_fin' => true,
+                'jueces' => true,
+                'supervisores' => false,
+            ],
+        ]);
+
+        $this->actAsPlatformJudge($admin);
+
+        $payload = $this->getJson('/api/v1/events/'.$root->id.'/judge?subevento_id='.$activity->id)
+            ->assertOk()
+            ->json('data');
+
+        $vis = $payload['actividad']['visibilidad_director'] ?? $payload['subevento']['visibilidad_director'] ?? [];
+        $this->assertFalse($vis['puntaje']);
+        $this->assertFalse($vis['categoria']);
+        $this->assertFalse($vis['supervisores']);
+        $this->assertTrue($vis['fecha_fin']);
+        $this->assertTrue($vis['jueces']);
+    }
+
+    public function test_sent_evidence_stays_enviada_and_appears_pending_for_judge(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('EvidenciaEnviada');
+        $orgId = (int) $admin->active_organizacion_id;
+        Sanctum::actingAs($admin);
+
+        $activity = $this->makeScoreableChild($root, $admin, 'Actividad evidencia', Event::ESTADO_PUBLICADO);
+
+        $draft = $this->postJson("/api/v1/events/{$activity->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/borrador',
+            'estado' => EventoEvidencia::ESTADO_BORRADOR,
+        ])->assertCreated()->json('data');
+        $this->assertSame(EventoEvidencia::ESTADO_BORRADOR, $draft['estado']);
+
+        $this->actAsPlatformJudge($admin);
+        $before = $this->getJson('/api/v1/events/'.$root->id.'/judge')->assertOk()->json('data');
+        $this->assertArrayNotHasKey((string) $activity->id, $before['pendientes'][(string) $orgId] ?? []);
+
+        $this->actAsClubDirector($admin, $orgId);
+        $sent = $this->postJson("/api/v1/events/{$activity->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/enviada',
+            'estado' => EventoEvidencia::ESTADO_ENVIADA,
+        ])->assertCreated()->json('data');
+        $this->assertSame(EventoEvidencia::ESTADO_ENVIADA, $sent['estado']);
+
+        $participation = $this->getJson('/api/v1/events/'.$root->id.'/participation')->assertOk()->json('data');
+        $node = collect($participation['evento']['hijos'])->firstWhere('id', $activity->id);
+        $this->assertSame(EventoEvidencia::ESTADO_ENVIADA, $node['evidencias'][0]['estado'] ?? null);
+
+        $this->actAsPlatformJudge($admin);
+        $after = $this->getJson('/api/v1/events/'.$root->id.'/judge')->assertOk()->json('data');
+        $this->assertSame(
+            1,
+            (int) (($after['pendientes'][(string) $orgId][(string) $activity->id]) ?? 0),
+        );
+        $resumen = collect($after['clubes_resumen'])->firstWhere('organizacion_id', $orgId);
+        $this->assertGreaterThan(0, (int) ($resumen['eventos_pendientes'] ?? 0));
+    }
+
+    public function test_director_can_submit_evidence_while_event_is_in_process_if_deadline_open(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('EnProcesoPlazo');
+        Sanctum::actingAs($admin);
+
+        $root->update(['estado' => Event::ESTADO_EN_PROCESO]);
+
+        $activity = Event::query()->create([
+            'name' => 'Evidencia en proceso',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subHour(),
+            'ends_at' => now()->addMinutes(5),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_EN_PROCESO,
+            'requiere_evidencia' => true,
+            'tipos_evidencia' => ['link'],
+            'maneja_fecha_fin' => true,
+            'permite_editar_despues_fin' => false,
+        ]);
+
+        $payload = $this->getJson('/api/v1/events/'.$root->id.'/participation')
+            ->assertOk()
+            ->json('data');
+
+        $this->assertTrue($payload['modificacion_bloqueada']);
+        $node = collect($payload['evento']['hijos'])->firstWhere('id', $activity->id);
+        $this->assertTrue($node['modificacion_bloqueada']);
+        $this->assertFalse($node['evidencia_bloqueada']);
+
+        $this->postJson("/api/v1/events/{$activity->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/en-proceso',
+        ])->assertCreated();
+    }
+
+    public function test_director_can_submit_evidence_when_root_is_closed_if_deadline_open(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('CerradoPlazo');
+        Sanctum::actingAs($admin);
+
+        $root->update(['estado' => Event::ESTADO_CERRADO]);
+
+        $activity = Event::query()->create([
+            'name' => 'Evidencia cerrada',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subHour(),
+            'ends_at' => now()->addMinutes(5),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_EN_PROCESO,
+            'requiere_evidencia' => true,
+            'tipos_evidencia' => ['link'],
+            'maneja_fecha_fin' => true,
+            'permite_editar_despues_fin' => false,
+        ]);
+
+        $payload = $this->getJson('/api/v1/events/'.$root->id.'/participation')
+            ->assertOk()
+            ->json('data');
+        $node = collect($payload['evento']['hijos'])->firstWhere('id', $activity->id);
+        $this->assertFalse($node['evidencia_bloqueada']);
+
+        $this->postJson("/api/v1/events/{$activity->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/cerrado',
+        ])->assertCreated();
+    }
+
+    public function test_director_cannot_submit_evidence_when_event_is_cancelled(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('CanceladoPlazo');
+        Sanctum::actingAs($admin);
+
+        $root->update(['estado' => Event::ESTADO_CANCELADO]);
+
+        $activity = Event::query()->create([
+            'name' => 'Evidencia cancelada',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subHour(),
+            'ends_at' => now()->addMinutes(5),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_PUBLICADO,
+            'requiere_evidencia' => true,
+            'tipos_evidencia' => ['link'],
+            'maneja_fecha_fin' => true,
+            'permite_editar_despues_fin' => false,
+        ]);
+
+        $this->postJson("/api/v1/events/{$activity->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/cancelado',
+        ])->assertStatus(422)->assertJsonValidationErrors(['evento']);
+    }
+
     public function test_director_cannot_change_evidence_after_judge_score_until_unlocked(): void
     {
         [$admin, $root] = $this->clubEnrollmentContext('EvidenciaCalif');
@@ -1553,9 +1904,354 @@ class EventsApiTest extends TestCase
         ])->assertCreated();
     }
 
-    /**
-     * @return array{0: User, 1: Event, 2: Persona}
-     */
+    public function test_judge_cannot_save_or_notify_without_required_club_evidence(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('SinEvidencia');
+        $orgId = (int) $admin->active_organizacion_id;
+        Sanctum::actingAs($admin);
+
+        $required = $this->makeScoreableChild($root, $admin, 'Requiere evidencia', Event::ESTADO_PUBLICADO);
+        $optional = Event::query()->create([
+            'name' => 'No requiere evidencia',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addDay(),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_PUBLICADO,
+            'es_calificable' => true,
+            'puntaje_maximo' => 50,
+            'requiere_evidencia' => false,
+        ]);
+
+        $this->actAsPlatformJudge($admin);
+
+        $blocked = $this->postJson("/api/v1/events/{$required->id}/calificaciones", [
+            'organizacion_id' => $orgId,
+            'puntaje_obtenido' => 40,
+            'notificar' => false,
+        ]);
+        $blocked->assertStatus(422)->assertJsonValidationErrors(['evidencia']);
+
+        $this->postJson("/api/v1/events/{$required->id}/calificaciones/aviso-director", [
+            'organizacion_id' => $orgId,
+        ])->assertStatus(422)->assertJsonValidationErrors(['evidencia']);
+
+        EventoEvidencia::query()->create([
+            'evento_id' => $required->id,
+            'organizacion_id' => $orgId,
+            'tipo' => 'imagen',
+            'titulo' => EventoEvidencia::TITULO_FOTO_JUEZ,
+            'url' => 'https://example.com/foto-juez',
+            'subido_por' => $admin->id,
+            'estado' => EventoEvidencia::ESTADO_ENVIADA,
+        ]);
+        EventoEvidencia::query()->create([
+            'evento_id' => $required->id,
+            'organizacion_id' => $orgId,
+            'tipo' => 'link',
+            'titulo' => 'Borrador del club',
+            'url' => 'https://example.com/borrador',
+            'subido_por' => $admin->id,
+            'estado' => EventoEvidencia::ESTADO_BORRADOR,
+        ]);
+
+        $this->postJson("/api/v1/events/{$required->id}/calificaciones", [
+            'organizacion_id' => $orgId,
+            'puntaje_obtenido' => 40,
+            'notificar' => false,
+        ])->assertStatus(422)->assertJsonValidationErrors(['evidencia']);
+
+        $this->attachSentEvidence($required->id, $orgId, $admin->id);
+
+        $this->postJson("/api/v1/events/{$required->id}/calificaciones", [
+            'organizacion_id' => $orgId,
+            'puntaje_obtenido' => 40,
+            'notificar' => false,
+        ])->assertCreated();
+
+        $this->postJson("/api/v1/events/{$optional->id}/calificaciones", [
+            'organizacion_id' => $orgId,
+            'puntaje_obtenido' => 20,
+            'notificar' => false,
+        ])->assertCreated();
+    }
+
+    public function test_director_sees_subevent_bank_accounts_and_can_upload_receipt(): void
+    {
+        Storage::fake('public');
+        [$admin, $root] = $this->clubEnrollmentContext('ValorComp');
+        Sanctum::actingAs($admin);
+
+        $cuenta = CuentaBancaria::query()->create([
+            'nombre' => 'Cuenta Asociación',
+            'banco' => 'Bancolombia',
+            'tipo_cuenta' => CuentaBancaria::TIPO_AHORROS,
+            'numero_cuenta' => '0011223344',
+            'titular' => 'Asociación JA',
+            'identificacion_titular' => '900123456',
+            'activo' => true,
+            'orden' => 0,
+        ]);
+
+        $activity = Event::query()->create([
+            'name' => 'AMOR AL CAMPAMENTO',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subHour(),
+            'ends_at' => now()->addMonths(3),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_PUBLICADO,
+            'requiere_pago' => true,
+            'precio' => 50000,
+        ]);
+        $activity->cuentasBancarias()->sync([$cuenta->id]);
+
+        $node = collect(
+            $this->getJson('/api/v1/events/'.$root->id.'/participation')
+                ->assertOk()
+                ->json('data.evento.hijos'),
+        )->firstWhere('id', $activity->id);
+
+        $this->assertTrue($node['requiere_pago']);
+        $this->assertSame(50000.0, (float) $node['precio']);
+        $this->assertSame([$cuenta->id], $node['cuenta_bancaria_ids']);
+        $this->assertSame('0011223344', $node['cuentas_bancarias'][0]['numero_cuenta']);
+        $this->assertSame([], $node['comprobantes']);
+
+        $this->post("/api/v1/events/{$activity->id}/valor-comprobantes", [
+            'valor' => 50000,
+            'cuenta_bancaria_id' => $cuenta->id,
+            'archivo' => UploadedFile::fake()->image('comprobante.jpg', 400, 400),
+        ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->assertJsonPath('data.valor', 50000)
+            ->assertJsonPath('data.cuenta_bancaria_id', $cuenta->id)
+            ->assertJsonPath('data.estado', 'pendiente');
+
+        $after = collect(
+            $this->getJson('/api/v1/events/'.$root->id.'/participation')
+                ->assertOk()
+                ->json('data.evento.hijos'),
+        )->firstWhere('id', $activity->id);
+
+        $this->assertCount(1, $after['comprobantes']);
+        $this->assertSame('comprobante.jpg', $after['comprobantes'][0]['archivo_nombre']);
+    }
+
+    public function test_judge_reviews_valor_comprobante_and_can_set_participation_points(): void
+    {
+        Storage::fake('public');
+        [$admin, $root] = $this->clubEnrollmentContext('PagoJuez');
+        $orgId = (int) $admin->active_organizacion_id;
+        Sanctum::actingAs($admin);
+
+        $cuenta = CuentaBancaria::query()->create([
+            'nombre' => 'Cuenta Asociación',
+            'banco' => 'Bancolombia',
+            'tipo_cuenta' => CuentaBancaria::TIPO_AHORROS,
+            'numero_cuenta' => '0099887766',
+            'titular' => 'Asociación JA',
+            'identificacion_titular' => '900123456',
+            'activo' => true,
+            'orden' => 0,
+        ]);
+
+        $activity = Event::query()->create([
+            'name' => 'Actividad de pago',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subHour(),
+            'ends_at' => now()->addMonths(3),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_PUBLICADO,
+            'es_calificable' => true,
+            'puntaje_maximo' => 100,
+            'puntaje_por_participar' => true,
+            'criterios_compartidos' => true,
+            'requiere_pago' => true,
+            'precio' => 50000,
+        ]);
+        $activity->cuentasBancarias()->sync([$cuenta->id]);
+
+        $this->post("/api/v1/events/{$activity->id}/valor-comprobantes", [
+            'valor' => 50000,
+            'cuenta_bancaria_id' => $cuenta->id,
+            'archivo' => UploadedFile::fake()->image('pago.jpg', 400, 400),
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        $this->actAsPlatformJudge($admin);
+
+        $board = $this->getJson('/api/v1/events/'.$root->id.'/judge?actividad_id='.$activity->id)
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame(
+            1,
+            (int) (($board['pendientes'][(string) $orgId][(string) $activity->id]) ?? 0),
+        );
+        $club = collect($board['clubes'])->firstWhere('organizacion_id', $orgId);
+        $this->assertNotNull($club);
+        $this->assertSame('en_revision', $club['estado']);
+        $this->assertCount(1, $club['comprobantes'] ?? []);
+        $this->assertSame('pendiente', $club['comprobantes'][0]['estado']);
+        $receiptId = (int) $club['comprobantes'][0]['id'];
+
+        $this->postJson("/api/v1/events/{$activity->id}/calificaciones", [
+            'organizacion_id' => $orgId,
+            'puntos_participacion' => 80,
+            'notificar' => false,
+        ])->assertCreated()
+            ->assertJsonPath('data.puntaje_obtenido', 80)
+            ->assertJsonPath('data.puntos_participacion_neta', 80);
+
+        $this->assertSame(
+            EventoValorComprobante::ESTADO_APROBADO,
+            EventoValorComprobante::query()->findOrFail($receiptId)->estado,
+        );
+
+        $other = Event::query()->create([
+            'name' => 'Actividad de pago rechazada',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subHour(),
+            'ends_at' => now()->addMonths(3),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_PUBLICADO,
+            'es_calificable' => true,
+            'puntaje_maximo' => 100,
+            'puntaje_por_participar' => true,
+            'requiere_pago' => true,
+            'precio' => 20000,
+        ]);
+        $other->cuentasBancarias()->sync([$cuenta->id]);
+
+        $this->actAsClubDirector($admin, $orgId);
+        $rejected = $this->post("/api/v1/events/{$other->id}/valor-comprobantes", [
+            'valor' => 20000,
+            'cuenta_bancaria_id' => $cuenta->id,
+            'archivo' => UploadedFile::fake()->image('pago-2.jpg', 400, 400),
+        ], ['Accept' => 'application/json'])->assertCreated()->json('data');
+
+        $this->actAsPlatformJudge($admin);
+        $this->postJson("/api/v1/events/{$other->id}/valor-comprobantes/{$rejected['id']}/rechazo", [
+            'observacion' => 'El valor no coincide',
+        ])->assertOk()->assertJsonPath('data.estado', 'rechazado');
+    }
+
+    public function test_coordinator_can_review_assigned_event_enrollments(): void
+    {
+        $admin = $this->admin();
+        $union = $this->createOrg('Unión Coordinador');
+        $coordinator = $this->coordinatorUser($union, 'coord-evento@test.local');
+        Sanctum::actingAs($admin);
+
+        $created = $this->postJson('/api/v1/events', [
+            'name' => 'Evento con coordinador',
+            'starts_at' => now()->addMonth()->toDateTimeString(),
+            'ends_at' => now()->addMonths(2)->toDateTimeString(),
+            'organizacion_id' => $union->id,
+            'organizacion_ids' => [$union->id],
+            'estado' => Event::ESTADO_PUBLICADO,
+            'permite_inscripcion_club' => true,
+            'coordinador_ids' => [$coordinator->id],
+        ])->assertCreated();
+
+        $created
+            ->assertJsonPath('data.coordinador_ids.0', $coordinator->id)
+            ->assertJsonPath('data.coordinadores.0.email', 'coord-evento@test.local');
+
+        $eventId = (int) $created->json('data.id');
+        $this->assertDatabaseHas('evento_coordinador', [
+            'evento_id' => $eventId,
+            'user_id' => $coordinator->id,
+        ]);
+
+        $this->getJson('/api/v1/events/coordinadores')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $coordinator->id);
+
+        Sanctum::actingAs($coordinator);
+        $this->getJson("/api/v1/events/{$eventId}/inscripciones-revision")
+            ->assertOk()
+            ->assertJsonPath('meta.evento.id', $eventId);
+
+        $outsider = $this->clubDirector($union, 'dir-no-coord@test.local');
+        Sanctum::actingAs($outsider);
+        $this->getJson("/api/v1/events/{$eventId}/inscripciones-revision")
+            ->assertForbidden();
+    }
+
+    private function coordinatorUser(Organizacion $org, string $email): User
+    {
+        $persona = Persona::query()->create([
+            'tipo_identificacion' => 'CC',
+            'identificacion' => 'ID'.random_int(100000, 999999).uniqid(),
+            'nombre1' => 'Coord',
+            'apellido1' => 'Evento',
+            'correo' => $email,
+        ]);
+        $membership = PersonaOrganizacion::query()->create([
+            'persona_id' => $persona->id,
+            'organizacion_id' => $org->id,
+            'fecha_inicio' => now()->toDateString(),
+            'estado' => true,
+        ]);
+        $roleId = (int) Role::query()->where('name', 'coordinador')->value('id');
+        PersonaOrganizacionRol::query()->create([
+            'persona_organizacion_id' => $membership->id,
+            'rol_id' => $roleId,
+        ]);
+
+        $user = User::factory()->create([
+            'email' => $email,
+            'persona_id' => $persona->id,
+            'name' => 'Coord Evento',
+        ]);
+        $user->forceFill([
+            'active_organizacion_id' => $org->id,
+            'active_rol_id' => $roleId,
+        ])->save();
+        $user->clearPermissionCache();
+
+        return $user->fresh();
+    }
+
+    private function makeScoreableChild(
+        Event $root,
+        User $admin,
+        string $name,
+        string $estado,
+        ?int $parentId = null,
+    ): Event {
+        return Event::query()->create([
+            'name' => $name,
+            'evento_padre_id' => $parentId ?? $root->id,
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addDay(),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => $estado,
+            'es_calificable' => true,
+            'puntaje_maximo' => 1000,
+            'requiere_evidencia' => true,
+            'tipos_evidencia' => ['link'],
+        ]);
+    }
+
+    private function attachSentEvidence(int $eventoId, int $organizacionId, int $userId): void
+    {
+        EventoEvidencia::query()->create([
+            'evento_id' => $eventoId,
+            'organizacion_id' => $organizacionId,
+            'tipo' => 'link',
+            'titulo' => 'Evidencia',
+            'url' => 'https://example.com/evidencia-'.$eventoId,
+            'subido_por' => $userId,
+            'estado' => EventoEvidencia::ESTADO_ENVIADA,
+        ]);
+    }
+
     private function clubEnrollmentContext(string $suffix): array
     {
         $admin = $this->admin();

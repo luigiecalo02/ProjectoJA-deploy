@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -21,6 +21,7 @@ import PageLoader from '@/components/PageLoader.vue'
 import AppStackDrawer from '@/components/drawers/AppStackDrawer.vue'
 import MediaDocumentsUpload from '@/components/media/MediaDocumentsUpload.vue'
 import ComprobanteComments from '@/components/events/ComprobanteComments.vue'
+import BankAccountLogos from '@/components/settings/BankAccountLogos.vue'
 import {
   documentKindFromName,
   formatFileSize,
@@ -32,6 +33,7 @@ import { buildMovementResumen } from '@/modules/events/movementResumen'
 import { eventsService } from '@/services/eventsService'
 import { personasService } from '@/services/clubsService'
 import { getApiErrorMessage, resolveFileUrl } from '@/services/api'
+import { activityMailNoticeText } from '@/modules/events/activityMailNotice'
 import { useAuthStore } from '@/stores/auth'
 import type {
   EventoDescuentoDirectiva,
@@ -140,6 +142,9 @@ const rosterTemplateError = ref<string | null>(null)
 const rosterDropActive = ref(false)
 const downloadingRoster = ref(false)
 const importingRoster = ref(false)
+const confirmSendVisible = ref(false)
+const loadingNoticeRecipients = ref(false)
+const noticeRecipients = ref<Array<{ rol: string; email: string; name: string }>>([])
 
 const clubMemberForm = reactive({
   tipoIdentificacion: 'CC',
@@ -174,6 +179,7 @@ const companionForm = reactive({
 const comprobanteForm = reactive({
   valor: null as number | null,
   archivo: null as File | null,
+  cuenta_bancaria_id: null as number | null,
 })
 
 const eventId = computed(() => Number(route.params.id))
@@ -187,16 +193,32 @@ const bankAccounts = computed(() => {
   return roster.value?.evento.cuenta_bancaria ? [roster.value.evento.cuenta_bancaria] : []
 })
 
-function bankAccountQrUrl(account: { qr_url?: string | null }): string | null {
-  return resolveFileUrl(account.qr_url) || account.qr_url || null
+watch(
+  bankAccounts,
+  (accounts) => {
+    if (!accounts.length) {
+      comprobanteForm.cuenta_bancaria_id = null
+      return
+    }
+    if (accounts.length === 1) {
+      comprobanteForm.cuenta_bancaria_id = accounts[0].id
+      return
+    }
+    if (
+      comprobanteForm.cuenta_bancaria_id &&
+      accounts.some((account) => account.id === comprobanteForm.cuenta_bancaria_id)
+    ) {
+      return
+    }
+    comprobanteForm.cuenta_bancaria_id = null
+  },
+  { immediate: true },
+)
+
+function needsPaymentAccount(): boolean {
+  return bankAccounts.value.length > 0
 }
 
-function bankAccountTipoLabel(tipo?: string | null): string {
-  if (!tipo) return '—'
-  const key = `settings.bankAccounts.tipos.${tipo}`
-  const label = t(key)
-  return label === key ? tipo : label
-}
 const receiptAccept = 'image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf'
 const receiptMaxBytes = 10 * 1024 * 1024
 const receiptDocumentItems = computed<MediaDocumentItem[]>(() => {
@@ -212,6 +234,16 @@ const receiptDocumentItems = computed<MediaDocumentItem[]>(() => {
 const isEnrollmentModification = computed(() =>
   Boolean(inscripcion.value?.id && inscripcion.value.estado !== 'borrador'),
 )
+const pendingMovementNotice = computed(() => {
+  const current = inscripcion.value
+  if (!current?.id) return null
+  if (current.estado !== 'pendiente_revision' && current.estado !== 'en_revision') return null
+  const count = current.movimientos?.length ?? 0
+  return t('events.enrollPendingMovement', {
+    total: money(current.total_declarado),
+    count,
+  })
+})
 const activeOffers = computed(() => offers.value.filter((offer) => offer.activo && offer.id))
 const tableOffers = computed(() =>
   activeOffers.value.filter((offer) => offer.producto?.tipo !== 'PASADIA'),
@@ -688,6 +720,10 @@ function suggestedPayment(): number | null {
 
 function receiptsForMovement(movementId: number): EventoInscripcionComprobante[] {
   return comprobantes.value.filter((receipt) => receipt.movimiento_id === movementId)
+}
+
+function receiptEstadoLabel(estado: string): string {
+  return t(`events.comprobanteEstado.${estado}`, estado)
 }
 
 function movementResumen(movement: EventoInscripcionMovimiento): EventoInscripcionMovimientoResumen {
@@ -1381,7 +1417,7 @@ async function loadData(): Promise<void> {
     offers.value = offersData
     members.value = rosterData.miembros.map((member) => memberFromRoster(member))
 
-    const existingId = Number(route.query.inscripcion_id)
+    const existingId = Number(route.query.inscripcion_id || rosterData.inscripcion?.id)
     if (Number.isFinite(existingId) && existingId > 0) {
       inscripcion.value = await eventsService.getInscripcion(existingId)
       comprobantes.value = inscripcion.value.comprobantes ?? []
@@ -1393,6 +1429,11 @@ async function loadData(): Promise<void> {
         hydrateDraftPayload(inscripcion.value.borrador)
       }
       currentStep.value = 'participantes'
+      if (route.query.inscripcion_id !== String(existingId)) {
+        await router.replace({
+          query: { ...route.query, inscripcion_id: String(existingId) },
+        })
+      }
     }
   } catch (error) {
     toast.add({
@@ -1500,7 +1541,7 @@ async function saveDraft(): Promise<void> {
   }
 }
 
-async function submitEnroll(): Promise<void> {
+function enrollDocumentReady(): boolean {
   const amount = summaryAmountToPay.value
   const requiresDocument = isEnrollmentModification.value || amount > 0
   if (requiresDocument && !comprobanteForm.archivo) {
@@ -1510,15 +1551,52 @@ async function submitEnroll(): Promise<void> {
       detail: t('events.comprobantesRequired'),
       life: 3000,
     })
-    return
+    return false
   }
+  if (requiresDocument && needsPaymentAccount() && !comprobanteForm.cuenta_bancaria_id) {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.warning'),
+      detail: t('events.enrollSelectAccountRequired'),
+      life: 3000,
+    })
+    return false
+  }
+  return true
+}
+
+function requestSubmitEnroll(): void {
+  if (!enrollDocumentReady()) return
+  confirmSendVisible.value = true
+  void loadEnrollNoticeRecipients()
+}
+
+async function loadEnrollNoticeRecipients(): Promise<void> {
+  noticeRecipients.value = []
+  loadingNoticeRecipients.value = true
+  try {
+    const result = await eventsService.previewEnrollNotice(eventId.value)
+    noticeRecipients.value = result.destinos ?? []
+  } catch {
+    noticeRecipients.value = []
+  } finally {
+    loadingNoticeRecipients.value = false
+  }
+}
+
+async function submitEnroll(): Promise<void> {
+  if (!enrollDocumentReady()) return
   saving.value = true
   try {
     const created = await eventsService.enroll(
       eventId.value,
       buildPayload(),
       comprobanteForm.archivo
-        ? { valor: comprobanteForm.valor ?? 0, archivo: comprobanteForm.archivo }
+        ? {
+            valor: comprobanteForm.valor ?? 0,
+            archivo: comprobanteForm.archivo,
+            cuenta_bancaria_id: comprobanteForm.cuenta_bancaria_id,
+          }
         : null,
     )
     inscripcion.value = created
@@ -1528,11 +1606,14 @@ async function submitEnroll(): Promise<void> {
     comprobanteForm.valor = suggestedPayment()
     paymentTab.value = 'abono'
     currentStep.value = 'pago'
+    confirmSendVisible.value = false
     toast.add({
       severity: 'success',
       summary: t('common.success'),
-      detail: t('events.enrollSuccess'),
-      life: 2500,
+      detail: created.notificaciones?.length
+        ? activityMailNoticeText(created.notificaciones)
+        : t('events.enrollSuccess'),
+      life: created.notificaciones?.length ? 5500 : 2500,
     })
   } catch (error) {
     toast.add({
@@ -1564,17 +1645,28 @@ async function uploadComprobante(): Promise<void> {
     })
     return
   }
+  if (needsPaymentAccount() && !comprobanteForm.cuenta_bancaria_id) {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.warning'),
+      detail: t('events.enrollSelectAccountRequired'),
+      life: 3000,
+    })
+    return
+  }
   uploading.value = true
   try {
     const saved = editingReceiptId.value
       ? await eventsService.replaceComprobante(editingReceiptId.value, {
           valor: comprobanteForm.valor,
           archivo: comprobanteForm.archivo,
+          cuenta_bancaria_id: comprobanteForm.cuenta_bancaria_id,
         })
       : await eventsService.uploadComprobante(inscripcion.value.id, {
           valor: comprobanteForm.valor,
           archivo: comprobanteForm.archivo,
           movimiento_id: paymentMovement.value?.id,
+          cuenta_bancaria_id: comprobanteForm.cuenta_bancaria_id,
         })
     if (editingReceiptId.value) {
       comprobantes.value = comprobantes.value.map((receipt) =>
@@ -1599,10 +1691,12 @@ async function uploadComprobante(): Promise<void> {
     toast.add({
       severity: 'success',
       summary: t('common.success'),
-      detail: wasReplacing
-        ? t('events.comprobantesReplaceSuccess')
-        : t('events.comprobantesUploadSuccess'),
-      life: 2500,
+      detail: saved.notificaciones?.length
+        ? activityMailNoticeText(saved.notificaciones)
+        : wasReplacing
+          ? t('events.comprobantesReplaceSuccess')
+          : t('events.comprobantesUploadSuccess'),
+      life: saved.notificaciones?.length ? 5500 : 2500,
     })
   } catch (error) {
     toast.add({
@@ -1630,11 +1724,18 @@ function receiptPreviewIsPdf(receipt: EventoInscripcionComprobante): boolean {
   return mime.includes('pdf') || name.endsWith('.pdf')
 }
 
+function receiptAccountLabel(receipt: EventoInscripcionComprobante | null | undefined): string {
+  const cuenta = receipt?.cuenta_bancaria
+  if (!cuenta) return ''
+  return [cuenta.nombre, cuenta.banco, cuenta.numero_cuenta].filter(Boolean).join(' · ')
+}
+
 function startReplacingComprobante(receipt: EventoInscripcionComprobante): void {
   if (receipt.estado === 'aprobado') return
   editingReceiptId.value = receipt.id
   comprobanteForm.valor = Number(receipt.valor)
   comprobanteForm.archivo = null
+  comprobanteForm.cuenta_bancaria_id = receipt.cuenta_bancaria_id ?? comprobanteForm.cuenta_bancaria_id
 }
 
 function cancelReplacingComprobante(): void {
@@ -1708,6 +1809,14 @@ onMounted(() => void loadData())
     <PageLoader v-if="loading" :label="t('common.loading')" />
 
     <template v-else>
+      <Message
+        v-if="pendingMovementNotice"
+        severity="info"
+        :closable="false"
+        class="late-price-message"
+      >
+        {{ pendingMovementNotice }}
+      </Message>
       <Message
         v-if="roster?.evento.inscripcion_fuera_tiempo"
         severity="warn"
@@ -2160,49 +2269,11 @@ onMounted(() => void loadData())
           <TabPanels>
             <TabPanel value="abono">
         <aside v-if="roster?.evento.requiere_pago" class="bank-account-card">
-          <h3>{{ t('events.enrollBankAccountTitle') }}</h3>
           <p v-if="roster.evento.metodo_pago" class="pj-muted">{{ roster.evento.metodo_pago }}</p>
-          <div v-if="bankAccounts.length" class="bank-account-card__list">
-            <div
-              v-for="account in bankAccounts"
-              :key="account.id"
-              class="bank-account-card__body"
-            >
-              <dl>
-                <div>
-                  <dt>{{ t('settings.bankAccounts.nombre') }}</dt>
-                  <dd>{{ account.nombre }}</dd>
-                </div>
-                <div v-if="account.banco">
-                  <dt>{{ t('settings.bankAccounts.banco') }}</dt>
-                  <dd>{{ account.banco }}</dd>
-                </div>
-                <div>
-                  <dt>{{ t('settings.bankAccounts.tipo') }}</dt>
-                  <dd>{{ bankAccountTipoLabel(account.tipo_cuenta) }}</dd>
-                </div>
-                <div>
-                  <dt>{{ t('settings.bankAccounts.numero') }}</dt>
-                  <dd>{{ account.numero_cuenta }}</dd>
-                </div>
-                <div v-if="account.titular">
-                  <dt>{{ t('settings.bankAccounts.titular') }}</dt>
-                  <dd>{{ account.titular }}</dd>
-                </div>
-                <div v-if="account.identificacion_titular">
-                  <dt>{{ t('settings.bankAccounts.identificacion') }}</dt>
-                  <dd>{{ account.identificacion_titular }}</dd>
-                </div>
-              </dl>
-              <figure v-if="bankAccountQrUrl(account)" class="bank-account-card__qr">
-                <img :src="bankAccountQrUrl(account)!" :alt="t('settings.bankAccounts.qr')" />
-                <figcaption>{{ t('settings.bankAccounts.qr') }}</figcaption>
-              </figure>
-            </div>
-          </div>
-          <Message v-else severity="warn" :closable="false">
-            {{ t('events.enrollBankAccountEmpty') }}
-          </Message>
+          <BankAccountLogos
+            v-model="comprobanteForm.cuenta_bancaria_id"
+            :accounts="bankAccounts"
+          />
         </aside>
         <Message v-if="pendingEnrollment && isEnrollmentModification" severity="warn" :closable="false">
           {{ t('events.enrollChangeRequiresDocument') }}
@@ -2288,6 +2359,23 @@ onMounted(() => void loadData())
               <div>
                 <strong>{{ t('events.enrollChangeNumber', { number: movement.numero }) }}</strong>
                 <small>{{ t('events.enrollNewValueToPay') }} {{ money(movementResumen(movement).total) }}</small>
+                <div class="movement-row__receipts">
+                  <span
+                    v-for="receipt in receiptsForMovement(movement.id)"
+                    :key="receipt.id"
+                    class="movement-receipt-status"
+                    :data-state="receipt.estado"
+                  >
+                    {{ money(receipt.valor) }} · {{ receiptEstadoLabel(receipt.estado) }}
+                  </span>
+                  <span
+                    v-if="!receiptsForMovement(movement.id).length"
+                    class="movement-receipt-status"
+                    data-state="vacio"
+                  >
+                    {{ t('events.enrollHistoryNoReceipt') }}
+                  </span>
+                </div>
               </div>
               <div class="movement-row__actions">
                 <Button
@@ -2295,11 +2383,6 @@ onMounted(() => void loadData())
                   :label="t('events.enrollHistoryViewDetail')"
                   outlined
                   @click="openMovementDetail(movement)"
-                />
-                <Button
-                  icon="pi pi-file"
-                  :label="t('events.enrollHistoryViewReceipt')"
-                  @click="openMovementReceipt(movement)"
                 />
               </div>
             </div>
@@ -2401,11 +2484,49 @@ onMounted(() => void loadData())
           :label="t('events.enrollWizardSubmit')"
           icon="pi pi-check"
           :loading="saving"
-          @click="submitEnroll"
+          @click="requestSubmitEnroll"
         />
         <Button v-else :label="t('events.enrollWizardFinish')" icon="pi pi-check" @click="router.push(eventListLocation(route.query.from))" />
       </footer>
     </template>
+
+    <Dialog
+      v-model:visible="confirmSendVisible"
+      modal
+      class="enroll-confirm-dialog"
+      :header="t('events.enrollSendConfirmTitle')"
+      :style="{ width: 'min(28rem, 94vw)' }"
+    >
+      <p class="confirm-send__text">{{ t('events.enrollSendConfirm') }}</p>
+      <div class="confirm-send__destinos">
+        <p class="confirm-send__destinos-label">{{ t('events.judgeNotifyRecipients') }}</p>
+        <p v-if="loadingNoticeRecipients" class="confirm-send__destinos-empty">
+          {{ t('events.judgeNotifyRecipientsLoading') }}
+        </p>
+        <ul v-else-if="noticeRecipients.length" class="confirm-send__destinos-list">
+          <li v-for="dest in noticeRecipients" :key="dest.email">
+            <strong>{{ dest.name || dest.email }}</strong>
+            <span>{{ dest.email }}</span>
+          </li>
+        </ul>
+        <p v-else class="confirm-send__destinos-empty">
+          {{ t('events.enrollNotifyNoRecipients') }}
+        </p>
+      </div>
+      <template #footer>
+        <Button
+          :label="t('common.cancel')"
+          text
+          :disabled="saving"
+          @click="confirmSendVisible = false"
+        />
+        <Button
+          :label="t('events.enrollSendConfirmAccept')"
+          :loading="saving"
+          @click="submitEnroll"
+        />
+      </template>
+    </Dialog>
 
     <Dialog
       :visible="Boolean(movementDetail)"
@@ -2452,8 +2573,35 @@ onMounted(() => void loadData())
           </table>
         </div>
         <div class="grand-total summary-total">
-          <span>{{ t('events.enrollNewValueToPay') }}</span>
-          <strong>{{ money(movementResumen(movementDetail).total) }}</strong>
+          <div class="summary-total__copy">
+            <span>{{ t('events.enrollNewValueToPay') }}</span>
+            <div class="movement-row__receipts">
+              <span
+                v-for="receipt in receiptsForMovement(movementDetail.id)"
+                :key="`detail-receipt-${receipt.id}`"
+                class="movement-receipt-status"
+                :data-state="receipt.estado"
+              >
+                {{ money(receipt.valor) }} · {{ receiptEstadoLabel(receipt.estado) }}
+              </span>
+              <span
+                v-if="!receiptsForMovement(movementDetail.id).length"
+                class="movement-receipt-status"
+                data-state="vacio"
+              >
+                {{ t('events.enrollHistoryNoReceipt') }}
+              </span>
+            </div>
+          </div>
+          <div class="summary-total__side">
+            <Button
+              v-if="receiptsForMovement(movementDetail.id).length"
+              icon="pi pi-file"
+              :label="t('events.enrollHistoryViewReceipt')"
+              @click="openMovementReceipt(movementDetail)"
+            />
+            <strong>{{ money(movementResumen(movementDetail).total) }}</strong>
+          </div>
         </div>
       </div>
     </Dialog>
@@ -2481,6 +2629,9 @@ onMounted(() => void loadData())
         <p v-if="movementReceiptCurrent" class="movement-receipt-status" :data-state="movementReceiptCurrent.estado">
           {{ t(`events.comprobanteEstado.${movementReceiptCurrent.estado}`, movementReceiptCurrent.estado) }}
           · {{ money(movementReceiptCurrent.valor) }}
+          <template v-if="receiptAccountLabel(movementReceiptCurrent)">
+            · {{ t('events.comprobantesAccount') }}: {{ receiptAccountLabel(movementReceiptCurrent) }}
+          </template>
         </p>
         <div v-if="movementReceiptUrl" class="receipt-preview">
           <iframe
@@ -3171,6 +3322,7 @@ onMounted(() => void loadData())
 .summary-row-total { color: var(--p-primary-color); font-weight: 800; white-space: nowrap; }
 .negative-value { color: var(--p-red-600); }
 .summary-total { max-width: 24rem; margin-left: auto; }
+.summary-total:has(.summary-total__side) { max-width: min(100%, 38rem); }
 .payment-tabs :deep(.p-tablist-tab-list) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -3209,6 +3361,12 @@ onMounted(() => void loadData())
 .movement-row__main > div:first-child { display: grid; gap: .15rem; min-width: 0; }
 .movement-row strong { color: #071e48; }
 .movement-row small { color: #5b6b82; }
+.movement-row__receipts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+}
 .movement-row__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .45rem; }
 .movement-row :deep(.p-textarea),
 .movement-row :deep(.receipt-comment p),
@@ -3230,6 +3388,23 @@ onMounted(() => void loadData())
   cursor: pointer;
 }
 .movement-detail__picker button.is-active { border-color: #1d4ed8; color: #1d4ed8; }
+.summary-total__copy {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.summary-total__copy > span {
+  color: #5b6b82;
+  font-weight: 700;
+}
+.summary-total__side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  flex: 0 0 auto;
+}
 .movement-receipt-status {
   width: fit-content;
   margin: 0;
@@ -3237,10 +3412,67 @@ onMounted(() => void loadData())
   border-radius: 999px;
   background: #eef5ff;
   color: #071e48;
+  font-size: 0.75rem;
   font-weight: 700;
 }
+.movement-receipt-status[data-state='pendiente'] { background: #fff7e8; color: #b45309; }
 .movement-receipt-status[data-state='aprobado'] { background: #e8f8ef; color: #166534; }
 .movement-receipt-status[data-state='rechazado'] { background: #fee2e2; color: #991b1b; }
+.movement-receipt-status[data-state='vacio'] { background: #eef2f7; color: #5b6b82; }
+
+.confirm-send__text {
+  margin: 0;
+  color: #071e48;
+  line-height: 1.55;
+}
+
+.confirm-send__destinos {
+  margin: 0.85rem 0 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.confirm-send__destinos-label {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #071e48;
+}
+
+.confirm-send__destinos-empty {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #5b6b82;
+}
+
+.confirm-send__destinos-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.confirm-send__destinos-list li {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
+}
+
+.confirm-send__destinos-list strong {
+  color: #071e48;
+  font-size: 0.84rem;
+}
+
+.confirm-send__destinos-list span {
+  color: #5b6b82;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
 @media (max-width: 720px) {
   .movement-row__main { align-items: stretch; flex-direction: column; }
   .movement-row__actions { justify-content: stretch; }
@@ -3270,6 +3502,20 @@ onMounted(() => void loadData())
 .bank-account-card__qr { margin: 0; display: grid; justify-items: center; gap: .35rem; }
 .bank-account-card__qr img { width: 8.5rem; height: 8.5rem; object-fit: contain; border-radius: 10px; background: #fff; border: 1px solid var(--pj-border); }
 .bank-account-card__qr figcaption { font-size: .72rem; color: var(--pj-text-muted); }
+.bank-account-card__pick {
+  width: 100%;
+  cursor: pointer;
+  border: 1px solid var(--pj-border);
+  border-radius: 12px;
+  background: #fff;
+  color: #071e48;
+  padding: .85rem 1rem;
+  text-align: left;
+}
+.bank-account-card__pick.is-selected {
+  border-color: #0b2f6b;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #0b2f6b 22%, transparent);
+}
 @media (max-width: 700px) {
   .bank-account-card__body { grid-template-columns: 1fr; }
   .bank-account-card__qr { justify-self: start; }

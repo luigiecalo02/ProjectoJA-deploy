@@ -78,6 +78,7 @@ final class UserService
 
             $this->syncClubsForUser($user->fresh(), $clubIds, is_array($roleIds) ? $roleIds : null);
             $persona = $this->attachPersonaToUser($user, $personaId, $personaData);
+            $this->syncLinkedPersonaEmail($user->fresh() ?? $user);
 
             if ($organizaciones !== []) {
                 $this->assignPersonaOrganizaciones($persona, $organizaciones);
@@ -187,6 +188,11 @@ final class UserService
                 }
             } elseif (is_array($personaData) && $personaData !== []) {
                 $persona = $this->applyPersonaData($persona, $personaData);
+            }
+
+            if (array_key_exists('email', $data)) {
+                $this->syncLinkedPersonaEmail($user->fresh() ?? $user);
+                $persona = $user->fresh()?->persona ?? $persona;
             }
 
             if ($organizaciones !== null && $persona) {
@@ -329,10 +335,6 @@ final class UserService
                 ]);
             }
 
-            if (! $persona->correo) {
-                $persona->update(['correo' => $user->email]);
-            }
-
             $user->update(['persona_id' => $persona->id]);
 
             return $persona->fresh();
@@ -376,6 +378,30 @@ final class UserService
         $user->update(['persona_id' => $persona->id]);
 
         return $persona;
+    }
+
+    /**
+     * El correo de la cuenta es la fuente de verdad: al crear o actualizar
+     * el usuario, la persona vinculada queda con el mismo correo.
+     */
+    private function syncLinkedPersonaEmail(User $user): void
+    {
+        $user->loadMissing('persona');
+        $persona = $user->persona;
+        if (! $persona) {
+            return;
+        }
+
+        $email = strtolower(trim((string) $user->email));
+        if ($email === '') {
+            return;
+        }
+
+        if (strcasecmp((string) $persona->correo, $email) === 0) {
+            return;
+        }
+
+        $persona->forceFill(['correo' => $email])->save();
     }
 
     /**

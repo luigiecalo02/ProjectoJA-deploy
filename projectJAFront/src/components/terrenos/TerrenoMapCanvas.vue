@@ -90,6 +90,18 @@ const clubLogoOverlays = new Map<string, ClubLogoOverlay>()
 const pathListeners = new Map<string, google.maps.MapsEventListener[]>()
 const polyEditListeners = new Map<string, google.maps.MapsEventListener[]>()
 const loteActionListeners = new Map<string, google.maps.MapsEventListener[]>()
+type LotePressGuard = {
+  fireTimer: number
+  lockTimer: number
+  onMove: (ev: Event) => void
+  onEnd: () => void
+}
+const lotePresses = new Map<string, LotePressGuard>()
+const suppressLoteClick = new Set<string>()
+const LOTE_LONG_PRESS_MS = 480
+const LOTE_PRESS_MOVE_PX = 14
+let mapGestureListener: google.maps.MapsEventListener | null = null
+let mapGestureHandling: string | null = null
 let imageOverlay: HTMLImageElement | null = null
 let hasFittedOnce = false
 let viewportLockedOnce = false
@@ -186,7 +198,123 @@ function featureStyle(f: MapFeature, selected: boolean): Record<string, unknown>
   }
 }
 
+function restoreMapGestures(): void {
+  if (!map || mapGestureHandling === null) return
+  map.setOptions({ gestureHandling: mapGestureHandling })
+  mapGestureHandling = null
+}
+
+function pointerFromEvent(ev: Event): { x: number; y: number } | null {
+  if ('changedTouches' in ev || 'touches' in ev) {
+    const touchEv = ev as TouchEvent
+    const touch = touchEv.touches[0] || touchEv.changedTouches[0]
+    return touch ? { x: touch.clientX, y: touch.clientY } : null
+  }
+  if ('clientX' in ev) {
+    const mouse = ev as MouseEvent
+    return { x: mouse.clientX, y: mouse.clientY }
+  }
+  return null
+}
+
+function clearLotePress(key: string): void {
+  const guard = lotePresses.get(key)
+  if (!guard) {
+    if (lotePresses.size === 0) restoreMapGestures()
+    return
+  }
+  window.clearTimeout(guard.fireTimer)
+  window.clearTimeout(guard.lockTimer)
+  window.removeEventListener('pointermove', guard.onMove, true)
+  window.removeEventListener('pointerup', guard.onEnd, true)
+  window.removeEventListener('pointercancel', guard.onEnd, true)
+  window.removeEventListener('touchmove', guard.onMove, true)
+  window.removeEventListener('touchend', guard.onEnd, true)
+  window.removeEventListener('touchcancel', guard.onEnd, true)
+  lotePresses.delete(key)
+  if (lotePresses.size === 0) restoreMapGestures()
+}
+
+function clearAllLotePresses(): void {
+  for (const key of [...lotePresses.keys()]) clearLotePress(key)
+}
+
+function eventClientPoint(event: google.maps.PolyMouseEvent): { x: number; y: number } {
+  const dom = event.domEvent as MouseEvent | TouchEvent | undefined
+  if (dom) {
+    const point = pointerFromEvent(dom)
+    if (point) return point
+  }
+  return { x: 0, y: 0 }
+}
+
+function emitLoteMenu(feature: MapFeature, event: google.maps.PolyMouseEvent): void {
+  const dom = event.domEvent
+  if (dom) {
+    dom.preventDefault()
+    dom.stopPropagation()
+  }
+  const rect = mapEl.value?.getBoundingClientRect()
+  const point = eventClientPoint(event)
+  emit('loteContextMenu', {
+    feature,
+    x: rect ? point.x - rect.left : point.x,
+    y: rect ? point.y - rect.top : point.y,
+  })
+}
+
+function bindMapGestureCancel(): void {
+  if (!map || mapGestureListener) return
+  mapGestureListener = map.addListener('dragstart', () => {
+    clearAllLotePresses()
+  })
+}
+
+function startLotePress(feature: MapFeature, event: google.maps.PolyMouseEvent): void {
+  clearLotePress(feature.key)
+  const origin = eventClientPoint(event)
+  const onMove = (ev: Event) => {
+    const point = pointerFromEvent(ev)
+    if (!point) return
+    if (Math.hypot(point.x - origin.x, point.y - origin.y) > LOTE_PRESS_MOVE_PX) {
+      clearLotePress(feature.key)
+    }
+  }
+  const onEnd = () => clearLotePress(feature.key)
+  const lockTimer = window.setTimeout(() => {
+    if (!map || !lotePresses.has(feature.key)) return
+    const current = map.get('gestureHandling')
+    mapGestureHandling = typeof current === 'string' ? current : 'greedy'
+    map.setOptions({ gestureHandling: 'none' })
+  }, 140)
+  const fireTimer = window.setTimeout(() => {
+    window.clearTimeout(lockTimer)
+    lotePresses.delete(feature.key)
+    window.removeEventListener('pointermove', onMove, true)
+    window.removeEventListener('pointerup', onEnd, true)
+    window.removeEventListener('pointercancel', onEnd, true)
+    window.removeEventListener('touchmove', onMove, true)
+    window.removeEventListener('touchend', onEnd, true)
+    window.removeEventListener('touchcancel', onEnd, true)
+    restoreMapGestures()
+    suppressLoteClick.add(feature.key)
+    window.setTimeout(() => suppressLoteClick.delete(feature.key), 700)
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(18)
+    }
+    emitLoteMenu(feature, event)
+  }, LOTE_LONG_PRESS_MS)
+  window.addEventListener('pointermove', onMove, true)
+  window.addEventListener('pointerup', onEnd, true)
+  window.addEventListener('pointercancel', onEnd, true)
+  window.addEventListener('touchmove', onMove, { capture: true, passive: true })
+  window.addEventListener('touchend', onEnd, true)
+  window.addEventListener('touchcancel', onEnd, true)
+  lotePresses.set(feature.key, { fireTimer, lockTimer, onMove, onEnd })
+}
+
 function clearLoteActionListeners(key: string): void {
+  clearLotePress(key)
   const list = loteActionListeners.get(key)
   if (!list) return
   for (const l of list) google.maps.event.removeListener(l)
@@ -353,8 +481,6 @@ function applyEditableState(): void {
   }
   if (editableKey && !drawingActive) {
     drawHint.value = t('terrenos.editTerrenoHint')
-  } else if (props.lockViewport && props.enableLoteActionsMenu && !drawingActive) {
-    drawHint.value = t('terrenos.distribucionMapHint')
   } else if (!drawingActive) {
     drawHint.value = ''
   }
@@ -562,6 +688,10 @@ function syncPolygons(): void {
         ...featureStyle(f, f.key === props.selectedKey),
       })
       poly.addListener('click', () => {
+        if (suppressLoteClick.has(f.key)) {
+          suppressLoteClick.delete(f.key)
+          return
+        }
         if (!drawingActive) emit('select', f)
       })
       polygons.set(f.key, poly)
@@ -679,28 +809,24 @@ function lockAndFit(): void {
 function syncLoteActionMenus(): void {
   for (const key of [...loteActionListeners.keys()]) clearLoteActionListeners(key)
   if (!props.enableLoteActionsMenu || drawingActive) return
+  bindMapGestureCancel()
 
   for (const f of props.features) {
     if (f.kind !== 'lote') continue
     const poly = polygons.get(f.key)
     if (!poly) continue
-    const listener = poly.addListener('contextmenu', (e: google.maps.PolyMouseEvent) => {
-      const dom = e.domEvent
-      if (dom) {
-        dom.preventDefault()
-        dom.stopPropagation()
-      }
-      const rect = mapEl.value?.getBoundingClientRect()
-      const clientX = dom && 'clientX' in dom ? Number((dom as MouseEvent).clientX) : 0
-      const clientY = dom && 'clientY' in dom ? Number((dom as MouseEvent).clientY) : 0
-      emit('loteContextMenu', {
-        feature: f,
-        x: rect ? clientX - rect.left : clientX,
-        y: rect ? clientY - rect.top : clientY,
-      })
-      emit('select', f)
-    })
-    loteActionListeners.set(f.key, [listener])
+    const listeners = [
+      poly.addListener('contextmenu', (e: google.maps.PolyMouseEvent) => {
+        clearLotePress(f.key)
+        suppressLoteClick.add(f.key)
+        window.setTimeout(() => suppressLoteClick.delete(f.key), 700)
+        emitLoteMenu(f, e)
+      }),
+      poly.addListener('mousedown', (e: google.maps.PolyMouseEvent) => {
+        startLotePress(f, e)
+      }),
+    ]
+    loteActionListeners.set(f.key, listeners)
   }
 }
 
@@ -968,6 +1094,11 @@ watch(() => props.drawColor, () => {
 onMounted(() => void init())
 onBeforeUnmount(() => {
   if (editEmitTimer) clearTimeout(editEmitTimer)
+  if (mapGestureListener) {
+    google.maps.event.removeListener(mapGestureListener)
+    mapGestureListener = null
+  }
+  clearAllLotePresses()
   closeEditMenu()
   stopDrawing()
   for (const key of [...pathListeners.keys()]) clearPathListeners(key)
@@ -1028,6 +1159,9 @@ defineExpose({ fitAll, lockAndFit })
   border-radius: 12px;
   overflow: hidden;
   background: #e8eef2;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .terreno-map-canvas__map {

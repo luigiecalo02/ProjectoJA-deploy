@@ -49,15 +49,24 @@
                             </tr>
                             <tr>
                                 <td align="center" style="padding-bottom:22px;font-family:Arial,Helvetica,sans-serif;">
-                                    <p style="margin:0 0 4px;color:#0b2f6b;font-size:13px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700;">{{ $line1 }}</p>
-                                    <h2 style="margin:0 0 8px;color:#0b2f6b;font-size:26px;line-height:1.2;">{{ $line2 }}</h2>
-                                    <p style="margin:0;color:#4b5b76;font-size:14px;line-height:1.5;max-width:460px;">{{ $subtitle }}</p>
+                                    @if (! empty($line1))
+                                        <p style="margin:0 0 4px;color:#0b2f6b;font-size:13px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700;">{{ $line1 }}</p>
+                                    @endif
+                                    @if (! empty($line2))
+                                        <h2 style="margin:0 0 8px;color:#0b2f6b;font-size:26px;line-height:1.2;">{{ $line2 }}</h2>
+                                    @endif
+                                    @if (! empty($subtitle))
+                                        <p style="margin:0;color:#4b5b76;font-size:14px;line-height:1.5;max-width:460px;">{{ $subtitle }}</p>
+                                    @endif
                                 </td>
                             </tr>
                             <tr>
                                 <td style="background:#ffffff;border:1px solid #eadfc4;border-radius:14px;padding:26px 24px;font-family:Arial,Helvetica,sans-serif;color:#1f2a3d;">
                                     <p style="margin:0 0 14px;font-size:20px;color:#0b2f6b;font-weight:700;">¡Hola{{ ! empty($userName) ? ', '.$userName : '' }}!</p>
                                     <p style="margin:0 0 22px;font-size:15px;line-height:1.65;">{!! $intro !!}</p>
+                                    @if (! empty($extraHtml))
+                                        {!! $extraHtml !!}
+                                    @endif
                                     <table role="presentation" cellpadding="0" cellspacing="0" align="center" style="margin:0 auto 22px;">
                                         <tr>
                                             <td align="center" bgcolor="#0b2f6b" style="border-radius:999px;background:#0b2f6b;">

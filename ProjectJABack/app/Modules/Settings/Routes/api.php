@@ -114,6 +114,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('settings/cuentas-bancarias/{cuentaBancaria}', [CuentaBancariaController::class, 'destroy']);
     Route::post('settings/cuentas-bancarias/{cuentaBancaria}/qr', [CuentaBancariaController::class, 'uploadQr']);
     Route::delete('settings/cuentas-bancarias/{cuentaBancaria}/qr', [CuentaBancariaController::class, 'deleteQr']);
+    Route::post('settings/cuentas-bancarias/{cuentaBancaria}/logo', [CuentaBancariaController::class, 'uploadLogo']);
+    Route::delete('settings/cuentas-bancarias/{cuentaBancaria}/logo', [CuentaBancariaController::class, 'deleteLogo']);
     Route::put('settings/brand/hero-fit', [BrandSettingsController::class, 'updateHeroFit']);
     Route::put('settings/brand/hero-copy', [BrandSettingsController::class, 'updateHeroCopy']);
     Route::put('settings/brand/loaders/{key}', [BrandSettingsController::class, 'updateLoader']);

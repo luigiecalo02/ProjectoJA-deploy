@@ -17,7 +17,7 @@ final class MailSettingsController
     {
         $this->assertCanView($request);
 
-        return ApiResponse::success($this->mailSettings->publicConfig($this->isClubesClient($request)));
+        return ApiResponse::success($this->mailSettings->publicConfig(true));
     }
 
     public function update(Request $request): JsonResponse
@@ -44,9 +44,10 @@ final class MailSettingsController
 
         $data = $request->validate([
             'to' => ['required', 'email', 'max:255'],
+            'password' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $this->mailSettings->sendTest($data['to']);
+        $this->mailSettings->sendTest($data['to'], $data['password'] ?? null);
 
         return ApiResponse::success(null, 'Correo de prueba enviado');
     }

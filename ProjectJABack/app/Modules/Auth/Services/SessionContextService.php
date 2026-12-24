@@ -187,11 +187,6 @@ final class SessionContextService
      */
     public function ensureContext(User $user, ?int $preferredOrganizacionId = null): User
     {
-        $pinned = $this->pinSuperAdminToClubesRoot($user);
-        if ($pinned instanceof User) {
-            return $pinned;
-        }
-
         if ($this->current($user) !== null) {
             return $user;
         }
@@ -229,7 +224,9 @@ final class SessionContextService
         $match = null;
         foreach ($this->options($user) as $option) {
             $optionOrg = $option['organizacion_id'] ?? null;
-            if ($optionOrg === $organizacionId && (int) $option['rol_id'] === $rolId) {
+            $sameOrg = ($optionOrg === null && $organizacionId === null)
+                || ($optionOrg !== null && $organizacionId !== null && (int) $optionOrg === (int) $organizacionId);
+            if ($sameOrg && (int) $option['rol_id'] === $rolId) {
                 $match = $option;
                 break;
             }
@@ -311,54 +308,11 @@ final class SessionContextService
             ))
             : $options;
 
-        if ($scoped === []) {
-            $scoped = $options;
-        }
-
         if (count($scoped) === 1) {
             return $scoped[0];
         }
 
-        $orgIds = array_unique(array_map(
-            static fn (array $option): int => (int) ($option['organizacion_id'] ?? 0),
-            $scoped,
-        ));
-        if (count($orgIds) === 1) {
-            return $this->bestOption($scoped);
-        }
-
         return null;
-    }
-
-    /**
-     * @param  list<array<string, mixed>>  $options
-     * @return array<string, mixed>|null
-     */
-    private function bestOption(array $options): ?array
-    {
-        $rank = [
-            'director' => 100,
-            'subdirector' => 90,
-            'secretario' => 80,
-            'tesorero' => 70,
-            'miembro' => 50,
-            'invitado' => 10,
-        ];
-
-        $best = null;
-        $bestScore = -1;
-        foreach ($options as $option) {
-            $score = $rank[$option['rol_name'] ?? ''] ?? 40;
-            if (! empty($option['is_club'])) {
-                $score += 5;
-            }
-            if ($score > $bestScore) {
-                $best = $option;
-                $bestScore = $score;
-            }
-        }
-
-        return $best;
     }
 
     private function preferredOrganizacionIdFromRequest(): ?int
@@ -376,51 +330,6 @@ final class SessionContextService
     private function isClubesRequest(): bool
     {
         return $this->clubesTenant->isClubesRequest();
-    }
-
-    /**
-     * En este front, el superadministrador actúa como director del club del .env
-     * aunque no tenga membresía en esa organización.
-     */
-    private function pinSuperAdminToClubesRoot(User $user): ?User
-    {
-        if (! $user->isSuperAdmin() || ! $this->isClubesRequest()) {
-            return null;
-        }
-
-        $rootId = $this->clubesTenant->rootId();
-        if (! $rootId) {
-            return null;
-        }
-
-        $option = null;
-        foreach ($this->options($user) as $candidate) {
-            if ((int) ($candidate['organizacion_id'] ?? 0) === $rootId && ($candidate['rol_name'] ?? '') === 'director') {
-                $option = $candidate;
-                break;
-            }
-        }
-
-        if ($option === null) {
-            if ((int) ($user->active_organizacion_id ?? 0) === $rootId) {
-                return $user;
-            }
-
-            $user->forceFill(['active_organizacion_id' => $rootId])->save();
-
-            return $this->freshWithToken($user);
-        }
-
-        $current = $this->current($user);
-        if (
-            $current
-            && (int) ($current['organizacion_id'] ?? 0) === $rootId
-            && ($current['rol_name'] ?? '') === 'director'
-        ) {
-            return $user;
-        }
-
-        return $this->setContext($user, $rootId, (int) $option['rol_id']);
     }
 
     /**

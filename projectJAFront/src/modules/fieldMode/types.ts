@@ -52,6 +52,8 @@ export interface FieldScorePayload {
   puesto_entrega?: string | null
   tiempo_entrega?: string | null
   resultado_obtenido?: number | null
+  puntos_participacion?: number | null
+  notificar?: boolean
 }
 
 export interface FieldOutboxItem {

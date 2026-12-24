@@ -127,9 +127,29 @@ export function addOneDay(from: Date): Date {
   return d
 }
 
+export function endOfCalendarDay(value: Date): Date {
+  return new Date(value.getFullYear(), value.getMonth(), value.getDate(), 23, 59, 0, 0)
+}
+
+/** Si solo hay fecha (00:00), el cierre queda a las 23:59 de ese día. */
+export function defaultEndDateTime(value: string | Date | null | undefined): Date | null {
+  const dt = dateTimeOnly(value)
+  if (!dt) return null
+  if (dt.getHours() === 0 && dt.getMinutes() === 0) return endOfCalendarDay(dt)
+  return dt
+}
+
 export function ensureEndAfterStart(start: Date, end: Date): Date {
   const startDay = dateOnly(start) || start
   const endDay = dateOnly(end) || end
   if (endDay.getTime() >= startDay.getTime()) return endDay
   return addOneDay(startDay)
+}
+
+export function ensureEndDateTimeAfterStart(start: Date, end: Date): Date {
+  const current = dateTimeOnly(end) || end
+  if (current.getTime() >= start.getTime()) return current
+  const next = addOneDay(start)
+  next.setHours(current.getHours(), current.getMinutes(), 0, 0)
+  return next
 }

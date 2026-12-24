@@ -22,7 +22,7 @@ final class CuentaBancariaService
     public function list(bool $soloActivas = false): Collection
     {
         return CuentaBancaria::query()
-            ->with('qrFile')
+            ->with(['qrFile', 'logoFile'])
             ->when($soloActivas, fn ($query) => $query->where('activo', true))
             ->orderBy('orden')
             ->orderBy('nombre')
@@ -34,7 +34,7 @@ final class CuentaBancariaService
     {
         $cuenta = CuentaBancaria::query()->create($this->normalized($data));
 
-        return $cuenta->load('qrFile');
+        return $cuenta->load(['qrFile', 'logoFile']);
     }
 
     /** @param array<string, mixed> $data */
@@ -42,7 +42,7 @@ final class CuentaBancariaService
     {
         $cuenta->update($this->normalized($data, $cuenta));
 
-        return $cuenta->fresh('qrFile');
+        return $cuenta->fresh(['qrFile', 'logoFile']);
     }
 
     public function delete(CuentaBancaria $cuenta): void
@@ -56,6 +56,7 @@ final class CuentaBancariaService
             ]);
         }
         $this->deleteQrFile($cuenta);
+        $this->deleteLogoFile($cuenta);
         $cuenta->delete();
     }
 
@@ -73,7 +74,7 @@ final class CuentaBancariaService
         ]);
         $cuenta->update(['qr_file_id' => $record->id]);
 
-        return $cuenta->fresh('qrFile');
+        return $cuenta->fresh(['qrFile', 'logoFile']);
     }
 
     public function deleteQr(CuentaBancaria $cuenta): CuentaBancaria
@@ -81,7 +82,32 @@ final class CuentaBancariaService
         $this->deleteQrFile($cuenta);
         $cuenta->update(['qr_file_id' => null]);
 
-        return $cuenta->fresh('qrFile');
+        return $cuenta->fresh(['qrFile', 'logoFile']);
+    }
+
+    public function storeLogo(CuentaBancaria $cuenta, UploadedFile $file, User $actor): CuentaBancaria
+    {
+        $stored = $this->imageOptimizer->store($file, 'cuentas-bancarias/'.$cuenta->id, 'logo');
+        $this->deleteLogoFile($cuenta);
+        $record = StoredFile::query()->create([
+            'name' => $file->getClientOriginalName(),
+            'path' => $stored->path,
+            'size' => $stored->size,
+            'mime_type' => $stored->mime,
+            'hash' => $stored->hash,
+            'uploaded_by' => $actor->id,
+        ]);
+        $cuenta->update(['logo_file_id' => $record->id]);
+
+        return $cuenta->fresh(['qrFile', 'logoFile']);
+    }
+
+    public function deleteLogo(CuentaBancaria $cuenta): CuentaBancaria
+    {
+        $this->deleteLogoFile($cuenta);
+        $cuenta->update(['logo_file_id' => null]);
+
+        return $cuenta->fresh(['qrFile', 'logoFile']);
     }
 
     /** @return array<string, mixed> */
@@ -90,7 +116,7 @@ final class CuentaBancariaService
         if (! $cuenta) {
             return null;
         }
-        $cuenta->loadMissing('qrFile');
+        $cuenta->loadMissing(['qrFile', 'logoFile']);
 
         return [
             'id' => $cuenta->id,
@@ -102,9 +128,9 @@ final class CuentaBancariaService
             'identificacion_titular' => $cuenta->identificacion_titular,
             'activo' => (bool) $cuenta->activo,
             'orden' => (int) $cuenta->orden,
-            'qr_url' => $cuenta->qrFile?->path
-                ? Storage::disk('public')->url($cuenta->qrFile->path)
-                : null,
+            'qr_url' => $this->publicUrl($cuenta->qrFile?->path),
+            'logo_url' => $this->publicUrl($cuenta->logoFile?->path),
+            'logo_forma' => $this->normalizedForma($cuenta->logo_forma),
         ];
     }
 
@@ -149,6 +175,31 @@ final class CuentaBancariaService
         ];
     }
 
+    public function assertAccountForEvent(Event $event, ?int $cuentaId): ?int
+    {
+        $cuentas = $event->resolvedCuentasBancarias();
+        if ($cuentaId === null || $cuentaId <= 0) {
+            if ($cuentas->count() === 1) {
+                return (int) $cuentas->first()->id;
+            }
+            if ($cuentas->isNotEmpty()) {
+                throw ValidationException::withMessages([
+                    'cuenta_bancaria_id' => ['Selecciona la cuenta a la que consignaste.'],
+                ]);
+            }
+
+            return null;
+        }
+
+        if ($cuentas->isNotEmpty() && ! $cuentas->contains(fn (CuentaBancaria $cuenta) => (int) $cuenta->id === $cuentaId)) {
+            throw ValidationException::withMessages([
+                'cuenta_bancaria_id' => ['Esa cuenta no está habilitada para este evento.'],
+            ]);
+        }
+
+        return $cuentaId;
+    }
+
     /** @param array<string, mixed> $data */
     private function normalized(array $data, ?CuentaBancaria $cuenta = null): array
     {
@@ -163,12 +214,36 @@ final class CuentaBancariaService
                 : $cuenta?->identificacion_titular,
             'activo' => array_key_exists('activo', $data) ? (bool) $data['activo'] : ($cuenta?->activo ?? true),
             'orden' => isset($data['orden']) ? (int) $data['orden'] : ($cuenta?->orden ?? 0),
+            'logo_forma' => $this->normalizedForma($data['logo_forma'] ?? $cuenta?->logo_forma),
         ];
+    }
+
+    private function normalizedForma(mixed $value): string
+    {
+        return $value === CuentaBancaria::LOGO_FORMA_RECTANGULAR
+            ? CuentaBancaria::LOGO_FORMA_RECTANGULAR
+            : CuentaBancaria::LOGO_FORMA_CUADRADO;
+    }
+
+    private function publicUrl(?string $path): ?string
+    {
+        return $path ? Storage::disk('public')->url($path) : null;
     }
 
     private function deleteQrFile(CuentaBancaria $cuenta): void
     {
-        $file = $cuenta->qrFile;
+        $cuenta->loadMissing('qrFile');
+        $this->deleteStoredFile($cuenta->qrFile);
+    }
+
+    private function deleteLogoFile(CuentaBancaria $cuenta): void
+    {
+        $cuenta->loadMissing('logoFile');
+        $this->deleteStoredFile($cuenta->logoFile);
+    }
+
+    private function deleteStoredFile(?StoredFile $file): void
+    {
         if (! $file) {
             return;
         }

@@ -44,6 +44,8 @@ class Event extends Model
 
     public const PERMISSION_CREATE_ORGANIZATION = 'events.create_organization';
 
+    public const PERMISSION_REVIEW_ENROLLMENTS = 'events.review_enrollments';
+
     /** @var list<string> */
     public const NIVELES_CONJUNTO = ['club', 'iglesia', 'distrito', 'zona', 'asociacion'];
 
@@ -341,6 +343,12 @@ class Event extends Model
             ->withTimestamps();
     }
 
+    public function coordinadores(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'evento_coordinador', 'evento_id', 'user_id')
+            ->withTimestamps();
+    }
+
     /**
      * Jueces propios del nodo (sin herencia).
      *
@@ -363,6 +371,18 @@ class Event extends Model
         return $this->relationLoaded('supervisores')
             ? $this->supervisores
             : $this->supervisores()->get(['users.id', 'users.name', 'users.email']);
+    }
+
+    /**
+     * Coordinadores propios del nodo (sin herencia).
+     *
+     * @return Collection<int, User>
+     */
+    public function ownCoordinadores()
+    {
+        return $this->relationLoaded('coordinadores')
+            ? $this->coordinadores
+            : $this->coordinadores()->get(['users.id', 'users.name', 'users.email']);
     }
 
     /**
@@ -513,7 +533,12 @@ class Event extends Model
      */
     public function resolvedCuentasBancarias(): Collection
     {
-        $this->loadMissing(['cuentasBancarias.qrFile', 'cuentaBancaria.qrFile']);
+        $this->loadMissing([
+            'cuentasBancarias.qrFile',
+            'cuentasBancarias.logoFile',
+            'cuentaBancaria.qrFile',
+            'cuentaBancaria.logoFile',
+        ]);
         if ($this->cuentasBancarias->isNotEmpty()) {
             return $this->cuentasBancarias;
         }
@@ -632,13 +657,45 @@ class Event extends Model
         ], true);
     }
 
+    public function isClosedOrCancelled(): bool
+    {
+        return in_array($this->estado, [self::ESTADO_CERRADO, self::ESTADO_CANCELADO], true);
+    }
+
+    /**
+     * La evidencia se rige por el plazo (y cancelación), no por en_proceso ni cerrado con tiempo restante.
+     */
+    public function locksDirectorEvidence(): bool
+    {
+        return $this->estado === self::ESTADO_CANCELADO || $this->locksDirectorAfterDeadline();
+    }
+
     /**
      * Cierra edición/adjuntos del director al vencer ends_at, salvo que se permita explícitamente.
      */
     public function locksDirectorAfterDeadline(): bool
     {
-        if ($this->permite_editar_despues_fin || ! $this->maneja_fecha_fin || ! $this->ends_at) {
+        if ($this->permite_editar_despues_fin) {
             return false;
+        }
+
+        $end = $this->evidenceDeadlineAt();
+        if ($end === null) {
+            return false;
+        }
+
+        return $this->wallClockNow() > $end->format('Y-m-d H:i:s');
+    }
+
+    private function wallClockNow(): string
+    {
+        return now((string) config('app.display_timezone', 'America/Bogota'))->format('Y-m-d H:i:s');
+    }
+
+    public function evidenceDeadlineAt(): ?\Illuminate\Support\Carbon
+    {
+        if (! $this->maneja_fecha_fin || ! $this->ends_at) {
+            return null;
         }
 
         $end = $this->ends_at->copy();
@@ -646,7 +703,40 @@ class Event extends Model
             $end->setTime(23, 59, 59);
         }
 
-        return now()->greaterThan($end);
+        return $end;
+    }
+
+    public function participationBasePoints(): float
+    {
+        if (! $this->puntaje_por_participar || $this->puntaje_maximo === null) {
+            return 0.0;
+        }
+
+        return (float) $this->puntaje_maximo;
+    }
+
+    public function configuredLatePenaltyPoints(): float
+    {
+        if (! $this->permite_editar_despues_fin || ! $this->maneja_penalizaciones) {
+            return 0.0;
+        }
+
+        return max(0.0, (float) ($this->puntos_penalizacion ?? 0));
+    }
+
+    public function lateSubmissionPenaltyPoints(?\Illuminate\Support\Carbon $submittedAt): float
+    {
+        $base = $this->participationBasePoints();
+        $configured = $this->configuredLatePenaltyPoints();
+        $deadline = $this->evidenceDeadlineAt();
+        if ($base <= 0 || $configured <= 0 || $deadline === null || $submittedAt === null) {
+            return 0.0;
+        }
+        if ($submittedAt->lessThanOrEqualTo($deadline)) {
+            return 0.0;
+        }
+
+        return min($configured, $base);
     }
 
     public function timeRankingMode(): ?string

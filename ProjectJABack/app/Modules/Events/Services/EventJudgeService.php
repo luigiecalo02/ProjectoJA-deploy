@@ -11,6 +11,7 @@ use App\Modules\Events\Models\EventoCalificacionDetalle;
 use App\Modules\Events\Models\EventoCalificacionObsDirector;
 use App\Modules\Events\Models\EventoEvidencia;
 use App\Modules\Events\Models\EventoInscripcion;
+use App\Modules\Events\Models\EventoValorComprobante;
 use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Organizations\Services\OrganizationAccessService;
 use App\Modules\Shared\Models\StoredFile;
@@ -185,14 +186,15 @@ final class EventJudgeService
             ];
         }
 
+        $scoreableIds = $this->collectScoreableActiveIds($root, $scope);
         $scopedIds = $scope['open']
             ? $this->collectSubtreeIds($root)
             : array_values(array_map('intval', array_keys($scope['assigned_ids'])));
 
         $allowedOrgLookup = $this->judgeAllowedOrgLookup($actor);
 
-        $pendientes = $this->filterOrgKeyedMap($this->buildPendientesMap($scopedIds, $actor), $allowedOrgLookup);
-        $evaluados = $this->filterOrgKeyedMap($this->buildEvaluadosMap($scopedIds, $actor), $allowedOrgLookup);
+        $pendientes = $this->filterOrgKeyedMap($this->buildPendientesMap($scoreableIds, $actor), $allowedOrgLookup);
+        $evaluados = $this->filterOrgKeyedMap($this->buildEvaluadosMap($scoreableIds, $actor), $allowedOrgLookup);
         $evidencias = $this->filterOrgKeyedMap($this->buildEvidenciasMap($scopedIds), $allowedOrgLookup);
         $inscripciones = $this->filterOrgKeyedMap($this->buildInscripcionesMap($scopedIds, $root), $allowedOrgLookup);
         $clubesResumen = $this->buildClubesResumen($root, $pendientes, $evaluados, $evidencias, $inscripciones, $allowedOrgLookup);
@@ -251,7 +253,7 @@ final class EventJudgeService
 
         $scope = $this->resolveJudgeScope($root, $actor);
         $allowedOrgLookup = $this->judgeAllowedOrgLookup($actor);
-        $scoreableIds = $this->collectScoreableIds($root, $scope);
+        $scoreableIds = $this->collectScoreableActiveIds($root, $scope);
 
         if ($subeventoId) {
             if (! in_array($subeventoId, $scoreableIds, true) && ! $this->isVisibleInScope($subeventoId, $scope)) {
@@ -267,9 +269,9 @@ final class EventJudgeService
             }
             $scoreableIds = array_values(array_intersect(
                 $scoreableIds,
-                $this->collectScoreableIds($branch, $scope) ?: [(int) $branch->id],
+                $this->collectScoreableActiveIds($branch, $scope) ?: [(int) $branch->id],
             ));
-            if ($this->canScoreInScope($branch, $scope)) {
+            if ($this->canScoreInScope($branch, $scope) && $branch->isLive()) {
                 $scoreableIds[] = (int) $branch->id;
                 $scoreableIds = array_values(array_unique($scoreableIds));
             }
@@ -559,6 +561,7 @@ final class EventJudgeService
             ->keyBy(fn (EventoCalificacion $c) => (int) $c->evento_id);
 
         $evidencias = EventoEvidencia::query()
+            ->enviadas()
             ->whereIn('evento_id', $scoreableIds === [] ? [-1] : $scoreableIds)
             ->where('organizacion_id', $organizacionId)
             ->with('file:id,name,path,mime_type,size')
@@ -646,9 +649,29 @@ final class EventJudgeService
      */
     private function collectScoreableIds(Event $node, array $scope): array
     {
+        return $this->collectScoreableIdsFiltered($node, $scope, false);
+    }
+
+    /**
+     * Actividades que el juez puede calificar y están publicadas o en proceso.
+     *
+     * @param  array{open: bool, assigned_ids: array<int, true>, visible_ids: array<int, true>}  $scope
+     * @return list<int>
+     */
+    private function collectScoreableActiveIds(Event $node, array $scope): array
+    {
+        return $this->collectScoreableIdsFiltered($node, $scope, true);
+    }
+
+    /**
+     * @param  array{open: bool, assigned_ids: array<int, true>, visible_ids: array<int, true>}  $scope
+     * @return list<int>
+     */
+    private function collectScoreableIdsFiltered(Event $node, array $scope, bool $onlyLive): array
+    {
         $ids = [];
-        $walk = function (Event $n) use (&$walk, &$ids, $scope): void {
-            if ($this->canScoreInScope($n, $scope)) {
+        $walk = function (Event $n) use (&$walk, &$ids, $scope, $onlyLive): void {
+            if ($this->canScoreInScope($n, $scope) && (! $onlyLive || $n->isLive())) {
                 $ids[] = (int) $n->id;
             }
             foreach ($n->hijos ?? [] as $hijo) {
@@ -735,6 +758,7 @@ final class EventJudgeService
         }
 
         Organizacion::query()->findOrFail($orgId);
+        $this->assertRequiredClubEvidence($subevento, $orgId);
 
         $puestoEntrega = isset($data['puesto_entrega']) ? trim((string) $data['puesto_entrega']) : null;
         $puestoEntrega = $puestoEntrega !== '' ? $puestoEntrega : null;
@@ -778,14 +802,30 @@ final class EventJudgeService
         $detallesInput = is_array($data['criterios'] ?? null) ? $data['criterios'] : [];
         $total = 0.0;
         $detallesNorm = [];
+        $participation = $this->participationScoreBreakdown($subevento, $orgId);
+        $eventHasCriteria = $subevento->criterios->isNotEmpty();
+        $applyParticipationToTotal = $subevento->puntaje_por_participar && ($shared || ! $eventHasCriteria);
 
-        if ($subevento->puntaje_por_participar && $shared) {
+        if ($applyParticipationToTotal) {
             if ($max === null) {
                 throw ValidationException::withMessages([
                     'puntaje_obtenido' => ['Esta actividad no tiene puntaje por participar configurado.'],
                 ]);
             }
-            $total = $max;
+            $granted = array_key_exists('puntos_participacion', $data) && $data['puntos_participacion'] !== null
+                ? round((float) $data['puntos_participacion'], 2)
+                : null;
+            if ($granted !== null) {
+                if ($granted < 0 || $granted > $max + 0.001) {
+                    throw ValidationException::withMessages([
+                        'puntos_participacion' => ["El puntaje de participación no puede superar {$max}."],
+                    ]);
+                }
+                $participation['neta'] = $granted;
+                $participation['penalizacion'] = round(max(0.0, $participation['base'] - $granted), 2);
+                $participation['tardia'] = $participation['penalizacion'] > 0;
+            }
+            $total = $participation['neta'];
         }
 
         if ($criterios->isNotEmpty()) {
@@ -902,11 +942,57 @@ final class EventJudgeService
                 $detallesNorm,
                 $orgId,
             );
+            $this->approvePendingValorComprobantes($subevento, $orgId);
 
             return $calificacion;
         });
 
-        return $this->calificacionPayload($calificacion);
+        $payload = $this->calificacionPayload($calificacion);
+        $criteriaSum = collect($detallesNorm)->sum(fn (array $row) => (float) $row['puntos']);
+        $payload['puntos_participacion'] = $participation['base'];
+        $payload['puntos_participacion_neta'] = $participation['neta'];
+        $payload['puntos_penalizacion_aplicada'] = $participation['penalizacion'];
+        $payload['entrega_tardia'] = $participation['tardia'];
+        $payload['puntos_criterios'] = round((float) $criteriaSum, 2);
+
+        return $payload;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function rejectValorComprobante(
+        User $actor,
+        Event $actividad,
+        EventoValorComprobante $comprobante,
+        ?string $observacion = null,
+    ): array {
+        $root = $this->assertCanEvaluate($actor, $actividad);
+        $this->assertCanScoreActivity($actor, $root, $actividad);
+        $comprobante->loadMissing('evento');
+        if ((int) $comprobante->evento_id !== (int) $actividad->id) {
+            throw ValidationException::withMessages([
+                'comprobante' => ['Este comprobante no pertenece a la actividad.'],
+            ]);
+        }
+        if (! $this->orgAccess->canAccessOrganization($actor, (int) $comprobante->organizacion_id)) {
+            throw new AccessDeniedHttpException('Ese club está fuera del alcance de tu organización.');
+        }
+        if ($comprobante->estado === EventoValorComprobante::ESTADO_APROBADO) {
+            throw ValidationException::withMessages([
+                'comprobante' => ['Un comprobante aprobado no se puede rechazar.'],
+            ]);
+        }
+
+        $note = $observacion !== null ? (trim($observacion) ?: null) : $comprobante->observacion;
+        $comprobante->update([
+            'estado' => EventoValorComprobante::ESTADO_RECHAZADO,
+            'observacion' => $note,
+        ]);
+
+        return $this->participation->valorComprobantePayload(
+            $comprobante->fresh(['archivo', 'cuentaBancaria']) ?? $comprobante,
+        );
     }
 
     public function assertCanNotifyDirector(User $actor, Event $actividad, int $organizacionId): void
@@ -925,6 +1011,38 @@ final class EventJudgeService
                 'Ese club está fuera del alcance de tu organización.'
             );
         }
+
+        $this->assertRequiredClubEvidence($actividad, $organizacionId);
+    }
+
+    private function assertRequiredClubEvidence(Event $actividad, int $organizacionId): void
+    {
+        if (! $actividad->requiere_evidencia) {
+            return;
+        }
+
+        if ($this->clubHasSubmittedEvidence($actividad, $organizacionId)) {
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'evidencia' => [
+                'Este club no tiene evidencia y la actividad la requiere. No puedes guardar ni notificar.',
+            ],
+        ]);
+    }
+
+    private function clubHasSubmittedEvidence(Event $actividad, int $organizacionId): bool
+    {
+        return EventoEvidencia::query()
+            ->enviadas()
+            ->where('evento_id', $actividad->id)
+            ->where('organizacion_id', $organizacionId)
+            ->where(function ($query) {
+                $query->whereNull('titulo')
+                    ->orWhere('titulo', '!=', EventoEvidencia::TITULO_FOTO_JUEZ);
+            })
+            ->exists();
     }
 
     public function unlockDirectorEvidence(User $actor, Event $actividad, int $organizacionId): void
@@ -1006,7 +1124,7 @@ final class EventJudgeService
             'evento_id' => $actividad->id,
             'organizacion_id' => $orgId,
             'tipo' => 'imagen',
-            'titulo' => $titulo !== '' ? $titulo : 'Foto del juez',
+            'titulo' => $titulo !== '' ? $titulo : EventoEvidencia::TITULO_FOTO_JUEZ,
             'url' => url('storage/'.$stored->path),
             'file_id' => $file->id,
             'subido_por' => $actor->id,
@@ -1170,6 +1288,7 @@ final class EventJudgeService
                     $out[] = [
                         'id' => $node->id,
                         'name' => $node->name,
+                        'orden' => (int) ($node->orden ?? 0),
                         'label' => $labelPath,
                         'depth' => $depth,
                         'puntaje_maximo' => $node->puntaje_maximo !== null ? (float) $node->puntaje_maximo : null,
@@ -1277,6 +1396,7 @@ final class EventJudgeService
             'resultado_esperado' => $sub->resultado_esperado !== null ? (int) $sub->resultado_esperado : null,
             'resultado_esperado_etiqueta' => $sub->resultado_esperado_etiqueta,
             'mostrar_resultados_participantes' => $sub->mostrar_resultados_participantes !== false,
+            'visibilidad_director' => EventDirectorInfoVisibility::normalize($sub->visibilidad_director),
             'participantes_min' => $sub->participantes_min !== null ? (int) $sub->participantes_min : null,
             'participantes_max' => $sub->participantes_max !== null ? (int) $sub->participantes_max : null,
             'permite_inscribir_no_participantes' => (bool) $sub->permite_inscribir_no_participantes,
@@ -1415,6 +1535,7 @@ final class EventJudgeService
         }
 
         $evidenciasScope = EventoEvidencia::query()
+            ->enviadas()
             ->whereIn('evento_id', $scopeIds)
             ->whereNotNull('organizacion_id')
             ->with('file:id,name,path,mime_type,size')
@@ -1427,7 +1548,14 @@ final class EventJudgeService
             ->with('persona:id,nombre1,nombre2,apellido1,apellido2,sexo')
             ->get();
 
-        if ($evidenciasScope->isEmpty() && $rosterScope->isEmpty()) {
+        $comprobantesScope = EventoValorComprobante::query()
+            ->whereIn('evento_id', $scopeIds)
+            ->whereNotNull('organizacion_id')
+            ->with(['archivo:id,name,path,mime_type,size', 'cuentaBancaria'])
+            ->orderByDesc('id')
+            ->get();
+
+        if ($evidenciasScope->isEmpty() && $rosterScope->isEmpty() && $comprobantesScope->isEmpty()) {
             return [];
         }
 
@@ -1435,6 +1563,7 @@ final class EventJudgeService
         $orgIds = $evidenciasScope
             ->pluck('organizacion_id')
             ->merge($rosterScope->pluck('organizacion_id'))
+            ->merge($comprobantesScope->pluck('organizacion_id'))
             ->map(fn ($id) => (int) $id)
             ->unique()
             ->filter(fn (int $id) => $this->orgIdAllowed($id, $allowed))
@@ -1486,6 +1615,11 @@ final class EventJudgeService
             ->where('evento_id', $actividad->id)
             ->groupBy('organizacion_id');
 
+        $compByOrgActividad = $comprobantesScope
+            ->filter(fn (EventoValorComprobante $row) => $this->orgIdAllowed((int) $row->organizacion_id, $allowed))
+            ->where('evento_id', $actividad->id)
+            ->groupBy('organizacion_id');
+
         $max = $actividad->puntaje_maximo !== null ? (float) $actividad->puntaje_maximo : null;
         $out = [];
 
@@ -1498,6 +1632,7 @@ final class EventJudgeService
             $evActividad = $evByOrgActividad->get($orgId) ?? collect();
             $evAll = $evByOrgAll->get($orgId) ?? collect();
             $rosterActividad = $rosterByOrgActividad->get($orgId) ?? collect();
+            $compActividad = $compByOrgActividad->get($orgId) ?? collect();
             $cal = $cals->get($orgId);
             $obs = $obsDirector->get($orgId);
             $score = $cal ? (float) $cal->puntaje_obtenido : null;
@@ -1507,12 +1642,20 @@ final class EventJudgeService
                 $calPayload['observaciones_director'] = $obs?->observaciones;
                 $calPayload['observaciones_director_updated_at'] = $obs?->updated_at?->toIso8601String();
             }
+            $hasPendingReceipt = $compActividad->contains(
+                fn (EventoValorComprobante $row) => $row->estado === EventoValorComprobante::ESTADO_PENDIENTE,
+            );
+            $enRevision = ! $cal && (
+                $evActividad->isNotEmpty()
+                || $rosterActividad->isNotEmpty()
+                || $hasPendingReceipt
+            );
 
             $out[] = [
                 'organizacion_id' => $orgId,
                 'nombre' => $org->nombre,
                 'logo_url' => $this->clubLogoUrl($logos->get($orgId)),
-                'estado' => $cal ? 'evaluado' : 'pendiente',
+                'estado' => $cal ? 'evaluado' : ($enRevision ? 'en_revision' : 'pendiente'),
                 'puntaje_obtenido' => $score,
                 'puntaje_maximo' => $max,
                 'porcentaje' => $pct,
@@ -1520,6 +1663,10 @@ final class EventJudgeService
                 'evidencias_en_actividad' => $evActividad->count(),
                 'evidencias' => $evActividad
                     ->map(fn (EventoEvidencia $e) => $this->participation->evidenciaPayload($e))
+                    ->values()
+                    ->all(),
+                'comprobantes' => $compActividad
+                    ->map(fn (EventoValorComprobante $row) => $this->participation->valorComprobantePayload($row))
                     ->values()
                     ->all(),
                 'participantes' => $rosterActividad
@@ -1546,8 +1693,11 @@ final class EventJudgeService
         }
 
         usort($out, function (array $a, array $b) {
-            if ($a['estado'] !== $b['estado']) {
-                return $a['estado'] === 'pendiente' ? -1 : 1;
+            $order = ['en_revision' => 0, 'pendiente' => 1, 'evaluado' => 2];
+            $rankA = $order[$a['estado']] ?? 9;
+            $rankB = $order[$b['estado']] ?? 9;
+            if ($rankA !== $rankB) {
+                return $rankA <=> $rankB;
             }
 
             return strcasecmp($a['nombre'], $b['nombre']);
@@ -1776,6 +1926,7 @@ final class EventJudgeService
         return [
             'id' => (int) $node->id,
             'name' => $node->name,
+            'orden' => (int) ($node->orden ?? 0),
             'image_url' => $node->image_url,
             'puntaje_maximo' => $node->puntaje_maximo !== null ? (float) $node->puntaje_maximo : null,
             'es_calificable' => (bool) $node->es_calificable,
@@ -1867,6 +2018,7 @@ final class EventJudgeService
         }
 
         $rows = EventoEvidencia::query()
+            ->enviadas()
             ->whereIn('evento_id', $eventIds)
             ->whereNotNull('organizacion_id')
             ->selectRaw('organizacion_id, evento_id, COUNT(*) as total')
@@ -1935,6 +2087,7 @@ final class EventJudgeService
         }
 
         $evidenciaCounts = EventoEvidencia::query()
+            ->enviadas()
             ->whereIn('evento_id', $eventIds)
             ->whereNotNull('organizacion_id')
             ->selectRaw('organizacion_id, evento_id, COUNT(*) as total')
@@ -1948,7 +2101,15 @@ final class EventJudgeService
             ->groupBy('organizacion_id', 'evento_id')
             ->get();
 
-        if ($evidenciaCounts->isEmpty() && $rosterCounts->isEmpty()) {
+        $comprobanteCounts = EventoValorComprobante::query()
+            ->whereIn('evento_id', $eventIds)
+            ->whereNotNull('organizacion_id')
+            ->where('estado', EventoValorComprobante::ESTADO_PENDIENTE)
+            ->selectRaw('organizacion_id, evento_id, COUNT(*) as total')
+            ->groupBy('organizacion_id', 'evento_id')
+            ->get();
+
+        if ($evidenciaCounts->isEmpty() && $rosterCounts->isEmpty() && $comprobanteCounts->isEmpty()) {
             return [];
         }
 
@@ -1998,6 +2159,23 @@ final class EventJudgeService
             if (! isset($out[(string) $orgId][(string) $eventoId])) {
                 $out[(string) $orgId][(string) $eventoId] = 1;
             }
+        }
+
+        foreach ($comprobanteCounts as $row) {
+            $orgId = (int) $row->organizacion_id;
+            $eventoId = (int) $row->evento_id;
+            $key = $orgId.':'.$eventoId;
+            if (isset($calificadoSet[$key])) {
+                continue;
+            }
+            $count = (int) $row->total;
+            if ($count <= 0) {
+                continue;
+            }
+            if (! isset($out[(string) $orgId])) {
+                $out[(string) $orgId] = [];
+            }
+            $out[(string) $orgId][(string) $eventoId] = ($out[(string) $orgId][(string) $eventoId] ?? 0) + $count;
         }
 
         return $out;
@@ -2060,6 +2238,38 @@ final class EventJudgeService
     }
 
     /**
+     * @return array{base: float, penalizacion: float, neta: float, tardia: bool}
+     */
+    private function participationScoreBreakdown(Event $actividad, int $organizacionId): array
+    {
+        $base = $actividad->participationBasePoints();
+        $submittedAt = EventoEvidencia::query()
+            ->enviadas()
+            ->where('evento_id', $actividad->id)
+            ->where('organizacion_id', $organizacionId)
+            ->max('created_at');
+        if (! $submittedAt) {
+            $submittedAt = EventoValorComprobante::query()
+                ->where('evento_id', $actividad->id)
+                ->where('organizacion_id', $organizacionId)
+                ->whereIn('estado', [
+                    EventoValorComprobante::ESTADO_PENDIENTE,
+                    EventoValorComprobante::ESTADO_APROBADO,
+                ])
+                ->max('created_at');
+        }
+        $submitted = $submittedAt ? Carbon::parse($submittedAt) : null;
+        $penalty = $actividad->lateSubmissionPenaltyPoints($submitted);
+
+        return [
+            'base' => round($base, 2),
+            'penalizacion' => round($penalty, 2),
+            'neta' => round(max(0.0, $base - $penalty), 2),
+            'tardia' => $penalty > 0,
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function calificacionPayload(EventoCalificacion $cal): array
@@ -2082,6 +2292,15 @@ final class EventJudgeService
                 ])->values()->all(),
             'updated_at' => $cal->updated_at?->toIso8601String(),
         ];
+    }
+
+    private function approvePendingValorComprobantes(Event $actividad, int $organizacionId): void
+    {
+        EventoValorComprobante::query()
+            ->where('evento_id', $actividad->id)
+            ->where('organizacion_id', $organizacionId)
+            ->where('estado', EventoValorComprobante::ESTADO_PENDIENTE)
+            ->update(['estado' => EventoValorComprobante::ESTADO_APROBADO]);
     }
 
     private function clubLogoUrl(?string $logo): ?string

@@ -69,6 +69,12 @@ function receiptIsPdf(receipt: EventoInscripcionComprobante): boolean {
   return mime.includes('pdf') || name.endsWith('.pdf')
 }
 
+function receiptAccountLabel(receipt: EventoInscripcionComprobante): string {
+  const cuenta = receipt.cuenta_bancaria
+  if (!cuenta) return ''
+  return [cuenta.nombre, cuenta.banco, cuenta.numero_cuenta].filter(Boolean).join(' · ')
+}
+
 function openReceipt(receipt: EventoInscripcionComprobante): void {
   if (!receipt.archivo_url) return
   receiptPreview.value = receipt
@@ -149,6 +155,9 @@ function requestComment(id: number): void {
           <span>
             <strong>{{ money(receipt.valor) }}</strong>
             <small>{{ receipt.archivo_nombre || '—' }}</small>
+            <small v-if="receiptAccountLabel(receipt)">
+              {{ t('events.comprobantesAccount') }}: {{ receiptAccountLabel(receipt) }}
+            </small>
           </span>
           <span class="status-pill" :data-state="receipt.estado">{{ comprobanteEstadoLabel(receipt.estado) }}</span>
         </div>

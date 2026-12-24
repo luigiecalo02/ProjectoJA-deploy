@@ -189,6 +189,7 @@ export interface ParticipationCalificacion {
 export interface ParticipationNode {
   id: number
   name: string
+  orden?: number
   descripcion?: string | null
   reglas?: string | null
   estado?: string | null
@@ -240,6 +241,12 @@ export interface ParticipationNode {
   rol_conjunto?: EventoRolConjunto | string | null
   requiere_pago?: boolean
   precio?: number | null
+  metodo_pago?: string | null
+  cuenta_bancaria_id?: number | null
+  cuenta_bancaria_ids?: number[]
+  cuenta_bancaria?: CuentaBancaria | null
+  cuentas_bancarias?: CuentaBancaria[]
+  comprobantes?: EventoValorComprobante[]
   starts_at?: string | null
   ends_at?: string | null
   tipo_evento?: Pick<TipoEvento, 'id' | 'nombre' | 'slug' | 'color' | 'icono'> | null
@@ -250,6 +257,7 @@ export interface ParticipationNode {
   calificacion?: ParticipationCalificacion | null
   evidencias: EventoEvidenciaItem[]
   modificacion_bloqueada?: boolean
+  evidencia_bloqueada?: boolean
   is_root: boolean
   hijos: ParticipationNode[]
 }
@@ -329,6 +337,11 @@ export interface JudgeCalificacion {
   observaciones_director_updated_at?: string | null
   detalles: JudgeCalificacionDetalle[]
   updated_at?: string | null
+  puntos_participacion?: number
+  puntos_participacion_neta?: number
+  puntos_penalizacion_aplicada?: number
+  entrega_tardia?: boolean
+  puntos_criterios?: number
   notificaciones?: Array<{
     rol: string
     email: string
@@ -348,6 +361,7 @@ export interface JudgeClub {
   evidencias_count: number
   evidencias_en_actividad?: number
   evidencias: EventoEvidenciaItem[]
+  comprobantes?: EventoValorComprobante[]
   participantes?: Array<{ id: number; nombre: string; sexo?: string | null }>
   calificacion?: JudgeCalificacion | null
   observaciones_director?: string | null
@@ -393,6 +407,7 @@ export type JudgeDetailTab =
   | 'observaciones'
   | 'participantes'
   | 'recursos'
+  | 'evidencia'
 
 export interface JudgePersonRef {
   id: number
@@ -465,11 +480,12 @@ export interface JudgeSubevento {
   hijos?: JudgeSubeventoHijo[]
 }
 
-export type JudgeNodeStatus = 'pendiente' | 'evaluado' | 'inscrito' | 'neutral'
+export type JudgeNodeStatus = 'pendiente' | 'en_revision' | 'evaluado' | 'inscrito' | 'neutral'
 
 export interface JudgeTreeNode {
   id: number
   name: string
+  orden?: number
   image_url?: string | null
   puntaje_maximo?: number | null
   puntaje_obtenido?: number | null
@@ -864,6 +880,8 @@ export interface ClubEvent {
   supervisores?: Array<{ id: number; name: string; email?: string | null }>
   supervisores_efectivos?: Array<{ id: number; name: string; email?: string | null }>
   supervisores_heredados?: boolean
+  coordinador_ids?: number[]
+  coordinadores?: Array<{ id: number; name: string; email?: string | null }>
   padre?: { id: number; name: string } | null
   hijos_count?: number
   hijos?: ClubEvent[] | null
@@ -1141,6 +1159,11 @@ export interface RosterCobertura {
     cuenta_bancaria?: CuentaBancaria | null
     cuentas_bancarias?: CuentaBancaria[]
   }
+  inscripcion?: {
+    id: number
+    estado?: string | null
+    total_declarado?: number | null
+  } | null
   miembros: RosterCoberturaMiembro[]
 }
 
@@ -1183,13 +1206,46 @@ export type EventoInscripcionEstado =
 
 export type EventoComprobanteEstado = 'pendiente' | 'aprobado' | 'rechazado' | string
 
+export interface EventoValorComprobante {
+  id: number
+  evento_id: number
+  organizacion_id: number
+  valor: number
+  cuenta_bancaria_id?: number | null
+  cuenta_bancaria?: {
+    id: number
+    nombre: string
+    banco?: string | null
+    tipo_cuenta?: string | null
+    numero_cuenta?: string | null
+    titular?: string | null
+  } | null
+  estado: EventoComprobanteEstado
+  observacion?: string | null
+  archivo_url?: string | null
+  archivo_nombre?: string | null
+  mime_type?: string | null
+  created_at?: string | null
+  notificaciones?: Array<{ rol: string; email: string; enviado: boolean; motivo?: string | null }>
+}
+
 export interface EventoInscripcionComprobante {
   id: number
   inscripcion_id: number
   movimiento_id?: number | null
   movimiento_numero?: number | null
   valor: number
+  cuenta_bancaria_id?: number | null
+  cuenta_bancaria?: {
+    id: number
+    nombre: string
+    banco?: string | null
+    tipo_cuenta?: string | null
+    numero_cuenta?: string | null
+    titular?: string | null
+  } | null
   estado: EventoComprobanteEstado
+  notificaciones?: Array<{ rol: string; email: string; enviado: boolean; motivo?: string | null }>
   observacion?: string | null
   archivo_url?: string | null
   archivo_nombre?: string | null
@@ -1363,6 +1419,9 @@ export interface EventoInscripcion {
     participantes: number
     capacidad_reservada?: number
   } | null
+  notificaciones?: Array<{ rol: string; email: string; enviado: boolean; motivo?: string | null }>
+  directores?: Array<{ email: string; name: string }>
+  aviso_destinos?: Array<{ rol: string; email: string; name: string }>
   created_at?: string | null
 }
 

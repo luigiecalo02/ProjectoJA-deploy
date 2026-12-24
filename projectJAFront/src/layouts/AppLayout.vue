@@ -62,7 +62,21 @@ const overflowActions = computed(() => {
   const forced = menuActions.value.filter((action) => action.overflow)
   return forced.length ? forced : menuActions.value
 })
-const currentRole = computed(() => auth.contexto?.rol_display_name || '')
+const currentRole = computed(() => auth.contexto?.rol_display_name?.trim() || '')
+const currentOrganization = computed(() => auth.contexto?.organizacion_nombre?.trim() || '')
+const currentContextDetail = computed(() => {
+  const ctx = auth.contexto
+  if (!ctx) return ''
+  if (!ctx.is_club) {
+    const tipo = ctx.tipo_nombre?.trim() || ''
+    if (tipo && tipo.toLowerCase() !== currentOrganization.value.toLowerCase()) return tipo
+    return ''
+  }
+  return (ctx.club_tipos ?? [])
+    .map((tipo) => clubMinistryLabel(tipo))
+    .filter((label): label is string => Boolean(label))
+    .join(' · ')
+})
 const avatarFailed = ref(false)
 const brandFailed = ref(false)
 
@@ -164,7 +178,7 @@ function logoutFromMenu(): void {
 }
 
 function inProjectMenu(...candidates: string[]): boolean {
-  if (!menuRouteNames.value) return true
+  if (!menuRouteNames.value) return false
   return candidates.some((name) => menuRouteNames.value!.has(name))
 }
 
@@ -307,18 +321,24 @@ function switchContextFromMenu(): void {
   void changeContext()
 }
 
+let menuLoadId = 0
+
 async function loadProjectMenu(): Promise<void> {
+  const loadId = ++menuLoadId
   if (!auth.isAuthenticated) {
     menuRouteNames.value = null
     return
   }
+  menuRouteNames.value = new Set()
   try {
     const items = await pagesService.menu()
+    if (loadId !== menuLoadId) return
     menuRouteNames.value = new Set(
       items.flatMap((item) => [item.route_name, item.key].filter((name): name is string => Boolean(name))),
     )
   } catch {
-    menuRouteNames.value = null
+    if (loadId !== menuLoadId) return
+    menuRouteNames.value = new Set()
   }
 }
 
@@ -457,6 +477,16 @@ onBeforeUnmount(() => {
             </button>
             <Popover ref="userMenu" class="user-menu" appendTo="body" :base-z-index="2500">
               <div class="user-menu__list">
+                <div
+                  v-if="currentRole || currentOrganization"
+                  class="user-menu__context"
+                >
+                  <span class="user-menu__context-label">{{ t('nav.currentRole') }}</span>
+                  <strong v-if="currentRole" class="user-menu__context-role">{{ currentRole }}</strong>
+                  <span v-if="currentOrganization" class="user-menu__context-org">{{ currentOrganization }}</span>
+                  <span v-if="currentContextDetail" class="user-menu__context-detail">{{ currentContextDetail }}</span>
+                </div>
+                <div v-if="currentRole || currentOrganization" class="user-menu__separator" role="separator" />
                 <button type="button" class="user-menu__item" @click="goProfile">
                   <i class="pi pi-user" aria-hidden="true" />
                   <span>{{ t('nav.profile') }}</span>
@@ -680,6 +710,55 @@ html.dark .user-menu__separator {
   flex-direction: column;
   gap: 0.1rem;
   min-width: 16.5rem;
+}
+
+.user-menu__context {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  margin: 0 0 0.2rem;
+  padding: 0.55rem 0.7rem 0.65rem;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--pj-navy) 6%, white);
+}
+
+.user-menu__context-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #5b6b82;
+}
+
+.user-menu__context-role {
+  font-size: 0.98rem;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #071e48;
+  white-space: normal;
+}
+
+.user-menu__context-org,
+.user-menu__context-detail {
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #5b6b82;
+  white-space: normal;
+}
+
+html.dark .user-menu__context {
+  background: color-mix(in srgb, #fff 8%, transparent);
+}
+
+html.dark .user-menu__context-label,
+html.dark .user-menu__context-org,
+html.dark .user-menu__context-detail {
+  color: var(--pj-text-muted);
+}
+
+html.dark .user-menu__context-role {
+  color: var(--pj-text);
 }
 
 .user-menu__item {

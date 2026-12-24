@@ -11,7 +11,7 @@ import DatePicker from 'primevue/datepicker'
 import ToggleSwitch from 'primevue/toggleswitch'
 import Checkbox from 'primevue/checkbox'
 import EventMaterialsPanel from '@/components/events/EventMaterialsPanel.vue'
-import { dateOnly } from '@/modules/events/dateUtils'
+import { dateOnly, dateTimeOnly } from '@/modules/events/dateUtils'
 import type {
   CriterioEvaluacion,
   EventoArchivoMaterial,
@@ -83,6 +83,7 @@ export type SubeventEditorForm = {
   puntos_puesto_2: number | null
   puntos_puesto_3: number | null
   precio: number | null
+  cuenta_bancaria_ids: number[]
   tipos_evidencia: Array<'link' | 'pdf' | 'imagen' | 'audio' | 'video'>
   juez_ids: number[]
   supervisor_ids: number[]
@@ -101,6 +102,7 @@ const props = withDefaults(
     participantesGeneroOptions: Array<{ label: string; value: string }>
     nivelConjuntoOptions: Array<{ label: string; value: string }>
     rolConjuntoOptions: Array<{ label: string; value: string }>
+    cuentaBancariaOptions?: Array<{ label: string; value: number }>
     materiales: EventoArchivoMaterial[]
     eventId: number | null
     hideChildren?: boolean
@@ -115,6 +117,7 @@ const props = withDefaults(
     showScoreFromChildren: true,
     childrenScoreSum: 0,
     loadingChildrenScore: false,
+    cuentaBancariaOptions: () => [],
   },
 )
 
@@ -747,10 +750,24 @@ const recursosHasConfig = computed(
               v-model="form.precio"
               class="w-full"
               mode="currency"
-              currency="USD"
-              locale="en-US"
+              currency="COP"
+              locale="es-CO"
               :min="0"
             />
+          </div>
+          <div class="field">
+            <label>{{ t('events.wizard.subValueAccounts') }}</label>
+            <MultiSelect
+              v-model="form.cuenta_bancaria_ids"
+              :options="cuentaBancariaOptions"
+              option-label="label"
+              option-value="value"
+              class="w-full"
+              display="chip"
+              filter
+              :placeholder="t('events.wizard.subValueAccountsPlaceholder')"
+            />
+            <small class="pj-muted">{{ t('events.wizard.subValueAccountsHint') }}</small>
           </div>
         </div>
       </div>
@@ -789,11 +806,14 @@ const recursosHasConfig = computed(
             <DatePicker
               :model-value="form.ends_at"
               date-format="dd/mm/yy"
+              show-time
+              hour-format="24"
               class="w-full"
               :min-date="opts.esEnSitio ? minDate : undefined"
               :max-date="opts.esEnSitio ? maxDate : undefined"
-              @update:model-value="(v) => (form.ends_at = dateOnly(Array.isArray(v) ? v[0] : v))"
+              @update:model-value="(v) => (form.ends_at = dateTimeOnly(Array.isArray(v) ? v[0] : v))"
             />
+            <small class="pj-muted">{{ t('events.wizard.subOptEndDateHint') }}</small>
           </div>
           <label class="sub-option__toggle">
             <ToggleSwitch v-model="opts.permiteEditarDespuesFin" />

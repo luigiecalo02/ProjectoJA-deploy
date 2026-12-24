@@ -2,6 +2,9 @@
 .env.backup
 .env.production
 .env.local
+.env.prod
+.env .prod
+.env*.prod
 .DS_Store
 Thumbs.db
 .idea
@@ -12,6 +15,8 @@ vendor
 dist
 dist-ssr
 *.log
+*.sql
+!**/migrations_manual/*.sql
 .phpunit.cache
 .phpunit.result.cache
 ProjectJABack/public/hot

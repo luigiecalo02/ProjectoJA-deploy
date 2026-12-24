@@ -69,6 +69,7 @@ function cardClasses(option: AuthContextOption): string[] {
 }
 
 async function enter(option: AuthContextOption): Promise<void> {
+  if (selectingKey.value) return
   selectingKey.value = option.key
   errorMessage.value = ''
   persistClubLoader(clubLoaderKeyFromContext(option))
@@ -140,6 +141,12 @@ onMounted(async () => {
           class="context-card"
           :class="cardClasses(option)"
           :style="cardStyle(option)"
+          role="button"
+          tabindex="0"
+          :aria-busy="selectingKey === option.key"
+          @click="enter(option)"
+          @keydown.enter.prevent="enter(option)"
+          @keydown.space.prevent="enter(option)"
         >
           <div class="context-card__head">
             <span
@@ -168,7 +175,7 @@ onMounted(async () => {
             class="context-card__btn"
             :loading="selectingKey === option.key"
             :disabled="Boolean(selectingKey) && selectingKey !== option.key"
-            @click="enter(option)"
+            @click.stop="enter(option)"
           />
         </article>
       </div>
@@ -257,6 +264,12 @@ onMounted(async () => {
   border: 1px solid color-mix(in srgb, var(--card-accent, #64748b) 28%, #e2e8f0);
   box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
   min-height: 240px;
+  cursor: pointer;
+}
+
+.context-card:focus-visible {
+  outline: 2px solid var(--card-accent, #0f2f6b);
+  outline-offset: 2px;
 }
 
 .context-card__head {

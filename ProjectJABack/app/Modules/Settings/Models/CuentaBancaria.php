@@ -12,6 +12,10 @@ class CuentaBancaria extends Model
 
     public const TIPO_CORRIENTE = 'corriente';
 
+    public const LOGO_FORMA_CUADRADO = 'cuadrado';
+
+    public const LOGO_FORMA_RECTANGULAR = 'rectangular';
+
     protected $table = 'cuentas_bancarias';
 
     protected $fillable = [
@@ -23,6 +27,8 @@ class CuentaBancaria extends Model
         'titular',
         'identificacion_titular',
         'qr_file_id',
+        'logo_file_id',
+        'logo_forma',
         'activo',
         'orden',
     ];
@@ -38,5 +44,10 @@ class CuentaBancaria extends Model
     public function qrFile(): BelongsTo
     {
         return $this->belongsTo(StoredFile::class, 'qr_file_id');
+    }
+
+    public function logoFile(): BelongsTo
+    {
+        return $this->belongsTo(StoredFile::class, 'logo_file_id');
     }
 }

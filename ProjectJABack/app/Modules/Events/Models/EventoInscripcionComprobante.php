@@ -3,6 +3,7 @@
 namespace App\Modules\Events\Models;
 
 use App\Models\User;
+use App\Modules\Settings\Models\CuentaBancaria;
 use App\Modules\Shared\Models\StoredFile;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -23,6 +24,7 @@ class EventoInscripcionComprobante extends Model
         'movimiento_id',
         'file_id',
         'valor',
+        'cuenta_bancaria_id',
         'estado',
         'observacion',
         'subido_por',
@@ -51,6 +53,11 @@ class EventoInscripcionComprobante extends Model
     public function archivo(): BelongsTo
     {
         return $this->belongsTo(StoredFile::class, 'file_id');
+    }
+
+    public function cuentaBancaria(): BelongsTo
+    {
+        return $this->belongsTo(CuentaBancaria::class, 'cuenta_bancaria_id');
     }
 
     public function subidoPor(): BelongsTo

@@ -147,10 +147,10 @@ async function savePublicForm(): Promise<void> {
 async function sendTest(): Promise<void> {
   testing.value = true
   try {
-    await mailSettingsService.test(testTo.value)
+    await mailSettingsService.test(testTo.value, mail.password)
     toast.add({ severity: 'success', summary: t('common.success'), detail: t('settings.mailTestSent'), life: 2500 })
   } catch (error) {
-    toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 4000 })
+    toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 7000 })
   } finally {
     testing.value = false
   }

@@ -36,6 +36,7 @@ export type PublicEventoCuenta = {
   titular?: string | null
   identificacion_titular?: string | null
   qr_url?: string | null
+  logo_url?: string | null
 }
 
 export type PublicEventoCard = {
@@ -89,6 +90,7 @@ export type PublicEventoEnrollPayload = {
   password_confirmation?: string
   comprobante?: File | null
   comprobante_valor?: number
+  cuenta_bancaria_id?: number | null
 }
 
 export type PublicEventoEnrollResult = {
@@ -132,6 +134,9 @@ export const publicEventosService = {
     if (payload.comprobante) body.append('comprobante', payload.comprobante)
     if (payload.comprobante_valor != null) {
       body.append('comprobante_valor', String(payload.comprobante_valor))
+    }
+    if (payload.cuenta_bancaria_id) {
+      body.append('cuenta_bancaria_id', String(payload.cuenta_bancaria_id))
     }
 
     const { data } = await api.post<ApiEnvelope<PublicEventoEnrollResult>>(

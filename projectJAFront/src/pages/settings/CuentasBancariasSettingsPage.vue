@@ -16,7 +16,7 @@ import MediaProfileUpload from '@/components/media/MediaProfileUpload.vue'
 import { usePermission } from '@/composables/usePermission'
 import { getApiErrorMessage, resolveFileUrl } from '@/services/api'
 import { cuentasBancariasService } from '@/services/cuentasBancariasService'
-import type { CuentaBancaria, CuentaBancariaTipo } from '@/modules/settings/types'
+import type { CuentaBancaria, CuentaBancariaLogoForma, CuentaBancariaTipo } from '@/modules/settings/types'
 
 const { t } = useI18n()
 const toast = useToast()
@@ -26,11 +26,14 @@ const items = ref<CuentaBancaria[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const uploadingQr = ref(false)
+const uploadingLogo = ref(false)
 const dialogVisible = ref(false)
 const editing = ref<CuentaBancaria | null>(null)
 const search = ref('')
 const pendingQr = ref<File | null>(null)
 const pendingQrPreview = ref<string | null>(null)
+const pendingLogo = ref<File | null>(null)
+const pendingLogoPreview = ref<string | null>(null)
 
 const canUpdate = computed(() => can('settings.update'))
 
@@ -42,7 +45,20 @@ const form = reactive({
   titular: '',
   identificacion_titular: '',
   activo: true,
+  logo_forma: 'cuadrado' as CuentaBancariaLogoForma,
 })
+
+const logoShape = computed(() => (form.logo_forma === 'rectangular' ? 'rect' : 'square'))
+const logoMeta = computed(() =>
+  form.logo_forma === 'rectangular'
+    ? t('settings.bankAccounts.logoMetaRect')
+    : t('settings.bankAccounts.logoMetaSquare'),
+)
+const logoHint = computed(() =>
+  form.logo_forma === 'rectangular'
+    ? t('settings.bankAccounts.logoHintRect')
+    : t('settings.bankAccounts.logoHintSquare'),
+)
 
 const tipoOptions = computed(() => [
   { label: t('settings.bankAccounts.tipos.ahorros'), value: 'ahorros' },
@@ -72,6 +88,10 @@ const qrPreview = computed(
   () => pendingQrPreview.value || resolveFileUrl(editing.value?.qr_url) || editing.value?.qr_url || null,
 )
 
+const logoPreview = computed(
+  () => pendingLogoPreview.value || resolveFileUrl(editing.value?.logo_url) || editing.value?.logo_url || null,
+)
+
 function tipoLabel(tipo: string): string {
   const key = `settings.bankAccounts.tipos.${tipo}`
   const label = t(key)
@@ -86,9 +106,13 @@ function resetForm(): void {
   form.titular = ''
   form.identificacion_titular = ''
   form.activo = true
+  form.logo_forma = 'cuadrado'
   pendingQr.value = null
   if (pendingQrPreview.value) URL.revokeObjectURL(pendingQrPreview.value)
   pendingQrPreview.value = null
+  pendingLogo.value = null
+  if (pendingLogoPreview.value) URL.revokeObjectURL(pendingLogoPreview.value)
+  pendingLogoPreview.value = null
 }
 
 function openCreate(): void {
@@ -106,9 +130,13 @@ function openEdit(item: CuentaBancaria): void {
   form.titular = item.titular ?? ''
   form.identificacion_titular = item.identificacion_titular ?? ''
   form.activo = item.activo !== false
+  form.logo_forma = item.logo_forma === 'rectangular' ? 'rectangular' : 'cuadrado'
   pendingQr.value = null
   if (pendingQrPreview.value) URL.revokeObjectURL(pendingQrPreview.value)
   pendingQrPreview.value = null
+  pendingLogo.value = null
+  if (pendingLogoPreview.value) URL.revokeObjectURL(pendingLogoPreview.value)
+  pendingLogoPreview.value = null
   dialogVisible.value = true
 }
 
@@ -116,6 +144,12 @@ function onSelectQr(file: File): void {
   pendingQr.value = file
   if (pendingQrPreview.value) URL.revokeObjectURL(pendingQrPreview.value)
   pendingQrPreview.value = URL.createObjectURL(file)
+}
+
+function onSelectLogo(file: File): void {
+  pendingLogo.value = file
+  if (pendingLogoPreview.value) URL.revokeObjectURL(pendingLogoPreview.value)
+  pendingLogoPreview.value = URL.createObjectURL(file)
 }
 
 async function load(): Promise<void> {
@@ -146,6 +180,7 @@ async function save(): Promise<void> {
       titular: form.titular.trim() || null,
       identificacion_titular: form.identificacion_titular.trim() || null,
       activo: form.activo,
+      logo_forma: form.logo_forma,
     }
     let saved = editing.value
       ? await cuentasBancariasService.update(editing.value.id, payload)
@@ -153,6 +188,10 @@ async function save(): Promise<void> {
     if (pendingQr.value) {
       uploadingQr.value = true
       saved = await cuentasBancariasService.uploadQr(saved.id, pendingQr.value)
+    }
+    if (pendingLogo.value) {
+      uploadingLogo.value = true
+      saved = await cuentasBancariasService.uploadLogo(saved.id, pendingLogo.value)
     }
     await load()
     dialogVisible.value = false
@@ -173,6 +212,7 @@ async function save(): Promise<void> {
   } finally {
     saving.value = false
     uploadingQr.value = false
+    uploadingLogo.value = false
   }
 }
 
@@ -195,6 +235,36 @@ async function toggleActivo(item: CuentaBancaria): Promise<void> {
       detail: getApiErrorMessage(error),
       life: 4000,
     })
+  }
+}
+
+async function removeLogo(): Promise<void> {
+  if (pendingLogo.value) {
+    pendingLogo.value = null
+    if (pendingLogoPreview.value) URL.revokeObjectURL(pendingLogoPreview.value)
+    pendingLogoPreview.value = null
+    return
+  }
+  if (!editing.value?.logo_url) return
+  uploadingLogo.value = true
+  try {
+    editing.value = await cuentasBancariasService.deleteLogo(editing.value.id)
+    await load()
+    toast.add({
+      severity: 'success',
+      summary: t('common.success'),
+      detail: t('settings.bankAccounts.logoRemoved'),
+      life: 2200,
+    })
+  } catch (error) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: getApiErrorMessage(error),
+      life: 4000,
+    })
+  } finally {
+    uploadingLogo.value = false
   }
 }
 
@@ -298,6 +368,18 @@ onMounted(() => {
           {{ data.identificacion_titular || '—' }}
         </template>
       </Column>
+      <Column :header="t('settings.bankAccounts.logo')" style="width: 5rem">
+        <template #body="{ data }">
+          <img
+            v-if="resolveFileUrl(data.logo_url) || data.logo_url"
+            class="qr-thumb"
+            :class="{ 'is-rect': data.logo_forma === 'rectangular' }"
+            :src="resolveFileUrl(data.logo_url) || data.logo_url"
+            alt=""
+          />
+          <span v-else class="pj-muted">—</span>
+        </template>
+      </Column>
       <Column :header="t('settings.bankAccounts.qr')" style="width: 5rem">
         <template #body="{ data }">
           <img
@@ -394,12 +476,58 @@ onMounted(() => {
           <ToggleSwitch input-id="acct-activo" v-model="form.activo" />
         </div>
         <div class="field field--wide">
+          <span class="field-label">{{ t('settings.bankAccounts.logoForma') }}</span>
+          <div class="logo-shape" role="radiogroup" :aria-label="t('settings.bankAccounts.logoForma')">
+            <button
+              type="button"
+              class="logo-shape__opt"
+              :class="{ 'is-on': form.logo_forma === 'cuadrado' }"
+              role="radio"
+              :aria-checked="form.logo_forma === 'cuadrado'"
+              @click="form.logo_forma = 'cuadrado'"
+            >
+              <span class="logo-shape__preview logo-shape__preview--sq" aria-hidden="true" />
+              <strong>{{ t('settings.bankAccounts.logoFormaSquare') }}</strong>
+              <small>{{ t('settings.bankAccounts.logoFormaSquareHint') }}</small>
+            </button>
+            <button
+              type="button"
+              class="logo-shape__opt"
+              :class="{ 'is-on': form.logo_forma === 'rectangular' }"
+              role="radio"
+              :aria-checked="form.logo_forma === 'rectangular'"
+              @click="form.logo_forma = 'rectangular'"
+            >
+              <span class="logo-shape__preview logo-shape__preview--rect" aria-hidden="true" />
+              <strong>{{ t('settings.bankAccounts.logoFormaRect') }}</strong>
+              <small>{{ t('settings.bankAccounts.logoFormaRectHint') }}</small>
+            </button>
+          </div>
+        </div>
+        <div class="field field--wide">
+          <MediaProfileUpload
+            :src="logoPreview"
+            :busy="saving || uploadingLogo"
+            :show-remove="Boolean(logoPreview)"
+            :shape="logoShape"
+            :title="t('settings.bankAccounts.logo')"
+            :subtitle="t('settings.bankAccounts.logoHint')"
+            :meta="logoMeta"
+            :hint="logoHint"
+            @select="onSelectLogo"
+            @remove="removeLogo"
+          />
+        </div>
+        <div class="field field--wide">
           <MediaProfileUpload
             :src="qrPreview"
             :busy="saving || uploadingQr"
             :show-remove="Boolean(qrPreview)"
+            shape="square"
             :title="t('settings.bankAccounts.qr')"
             :subtitle="t('settings.bankAccounts.qrHint')"
+            :meta="t('settings.bankAccounts.logoMetaSquare')"
+            :hint="t('settings.bankAccounts.qrHint')"
             @select="onSelectQr"
             @remove="removeQr"
           />
@@ -407,7 +535,7 @@ onMounted(() => {
       </div>
       <template #footer>
         <Button :label="t('common.cancel')" text @click="dialogVisible = false" />
-        <Button :label="t('common.save')" :loading="saving || uploadingQr" @click="save" />
+        <Button :label="t('common.save')" :loading="saving || uploadingQr || uploadingLogo" @click="save" />
       </template>
     </Dialog>
   </section>
@@ -424,10 +552,56 @@ onMounted(() => {
 .actions { display: flex; gap: 0.1rem; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
 .field { display: flex; flex-direction: column; gap: 0.3rem; }
-.field label { font-weight: 600; font-size: 0.82rem; }
+.field label,
+.field-label { font-weight: 600; font-size: 0.82rem; color: #071e48; }
 .field--row { flex-direction: row; align-items: center; justify-content: space-between; }
 .field--wide { grid-column: 1 / -1; }
+.qr-thumb.is-rect { width: 3.6rem; height: 2rem; }
+.logo-shape {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+}
+.logo-shape__opt {
+  display: grid;
+  justify-items: center;
+  gap: 0.4rem;
+  padding: 0.75rem 0.6rem 0.7rem;
+  border: 1px solid var(--pj-border);
+  border-radius: 14px;
+  background: #fff;
+  cursor: pointer;
+  color: #071e48;
+  text-align: center;
+}
+.logo-shape__opt.is-on {
+  border-color: var(--p-primary-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--p-primary-color) 35%, transparent);
+}
+.logo-shape__opt strong {
+  font-size: 0.86rem;
+}
+.logo-shape__opt small {
+  font-size: 0.72rem;
+  color: #5b6b82;
+  line-height: 1.3;
+}
+.logo-shape__preview {
+  background: #f3f6fb;
+  border: 1px dashed #93c5fd;
+}
+.logo-shape__preview--sq {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 8px;
+}
+.logo-shape__preview--rect {
+  width: 4.4rem;
+  height: 2.45rem;
+  border-radius: 8px;
+}
 @media (max-width: 700px) {
   .form-grid { grid-template-columns: 1fr; }
+  .logo-shape { grid-template-columns: 1fr; }
 }
 </style>

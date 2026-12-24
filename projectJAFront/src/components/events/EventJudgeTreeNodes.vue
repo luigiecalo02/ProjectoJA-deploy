@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { JudgeNodeStatus, JudgeTreeNode } from '@/modules/events/types'
 import { directorCanSee } from '@/modules/events/directorInfoVisibility'
@@ -14,6 +15,7 @@ const props = withDefaults(
     pendingById: Record<number, number>
     statusById: Record<number, JudgeNodeStatus>
     pendingLabel: string
+    reviewLabel?: string
     scoredLabel: string
     enrolledLabel?: string
   }>(),
@@ -40,6 +42,23 @@ function iconFor(node: JudgeTreeNode): string {
   return icon.startsWith('pi ') ? icon : `pi ${icon}`
 }
 
+const orderedNodes = computed(() => {
+  return props.nodes
+    .map((node, index) => ({ node, index }))
+    .sort((a, b) => {
+      const oa = a.node.orden
+      const ob = b.node.orden
+      if (oa != null && ob != null && oa !== ob) return oa - ob
+      return a.index - b.index
+    })
+    .map(({ node }) => node)
+})
+
+function isPendingNode(id: number): boolean {
+  const status = props.statusById[id]
+  return status === 'pendiente' || status === 'en_revision' || (props.pendingById[id] || 0) > 0
+}
+
 function scoreLabel(node: JudgeTreeNode): string | null {
   const showMax = directorCanSee(node.visibilidad_director, 'puntaje')
   if (node.puntaje_obtenido != null && showMax && node.puntaje_maximo != null) {
@@ -58,7 +77,7 @@ function scoreLabel(node: JudgeTreeNode): string | null {
 <template>
   <ul class="judge-tree" :class="[`depth-${depth}`, { 'is-nested': depth > 0 }]">
     <li
-      v-for="node in nodes"
+      v-for="node in orderedNodes"
       :key="node.id"
       class="judge-tree__node"
       :class="{ 'is-open': hasChildren(node) && expanded.has(node.id) }"
@@ -72,6 +91,7 @@ function scoreLabel(node: JudgeTreeNode): string | null {
           'is-preparation': isSubeventPreparation(node.estado),
           [`is-${statusById[node.id] || 'neutral'}`]: true,
         }"
+        :title="isPendingNode(node.id) ? pendingLabel : undefined"
         @click="emit('select', node)"
       >
         <span
@@ -86,6 +106,7 @@ function scoreLabel(node: JudgeTreeNode): string | null {
         >
           <i :class="expanded.has(node.id) ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" />
         </span>
+        <span v-else class="judge-tree__spacer" aria-hidden="true" />
 
         <span
           class="judge-tree__thumb"
@@ -149,14 +170,20 @@ function scoreLabel(node: JudgeTreeNode): string | null {
           {{ enrolledLabel || scoredLabel }}
         </span>
         <span
-          v-else-if="statusById[node.id] === 'pendiente'"
+          v-else-if="!hasChildren(node) && statusById[node.id] === 'en_revision'"
+          class="judge-tree__status is-review"
+        >
+          {{ reviewLabel || pendingLabel }}
+        </span>
+        <span
+          v-else-if="!hasChildren(node) && statusById[node.id] === 'pendiente'"
           class="judge-tree__status is-pending"
         >
           {{ pendingLabel }}
         </span>
 
         <span
-          v-if="(pendingById[node.id] || 0) > 0 && !isSubeventPreparation(node.estado)"
+          v-if="hasChildren(node) && (pendingById[node.id] || 0) > 0 && !isSubeventPreparation(node.estado)"
           class="judge-tree__badge"
           :title="String(pendingById[node.id])"
         >
@@ -176,6 +203,7 @@ function scoreLabel(node: JudgeTreeNode): string | null {
           :pending-by-id="pendingById"
           :status-by-id="statusById"
           :pending-label="pendingLabel"
+          :review-label="reviewLabel"
           :scored-label="scoredLabel"
           :enrolled-label="enrolledLabel"
           @toggle="emit('toggle', $event)"
@@ -261,15 +289,40 @@ function scoreLabel(node: JudgeTreeNode): string | null {
   box-shadow: inset 3px 0 0 #2563eb;
 }
 
-.judge-tree__toggle {
+.judge-tree__row.is-pendiente {
+  border-color: color-mix(in srgb, #d97706 55%, transparent);
+  background: #fffbeb;
+  box-shadow: inset 3px 0 0 #d97706;
+}
+
+.judge-tree__row.is-pendiente.is-selected {
+  border-color: #2563eb;
+  background: color-mix(in srgb, #2563eb 8%, #fffbeb);
+  box-shadow: inset 3px 0 0 #2563eb;
+}
+
+.judge-tree__row.is-en_revision {
+  border-color: color-mix(in srgb, #ea580c 50%, transparent);
+  background: color-mix(in srgb, #ea580c 7%, #fff);
+  box-shadow: inset 3px 0 0 #ea580c;
+}
+
+.judge-tree__row.is-en_revision.is-selected {
+  border-color: #2563eb;
+  background: color-mix(in srgb, #2563eb 8%, #fff7ed);
+  box-shadow: inset 3px 0 0 #2563eb;
+}
+
+.judge-tree__toggle,
+.judge-tree__spacer {
   width: 1.3rem;
   height: 1.3rem;
-  display: inline-grid;
-  place-items: center;
   flex-shrink: 0;
 }
 
 .judge-tree__toggle {
+  display: inline-grid;
+  place-items: center;
   border-radius: 7px;
   color: var(--pj-text-muted, #64748b);
 }
@@ -394,9 +447,16 @@ function scoreLabel(node: JudgeTreeNode): string | null {
   color: #15803d;
 }
 
+.judge-tree__status.is-review {
+  background: color-mix(in srgb, #ea580c 14%, transparent);
+  color: #c2410c;
+  border: 1px solid color-mix(in srgb, #ea580c 28%, transparent);
+}
+
 .judge-tree__status.is-pending {
-  background: color-mix(in srgb, #ca8a04 16%, transparent);
-  color: #a16207;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fde68a;
 }
 
 .judge-tree__status.is-prep {

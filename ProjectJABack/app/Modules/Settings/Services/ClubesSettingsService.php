@@ -533,7 +533,9 @@ final class ClubesSettingsService
             'organizacion:id,nombre,codigo',
             'tipoEvento:id,nombre,slug,color,icono',
             'cuentaBancaria.qrFile',
+            'cuentaBancaria.logoFile',
             'cuentasBancarias.qrFile',
+            'cuentasBancarias.logoFile',
         ]);
         $showGanancias = $viewer?->isClubDirectiva() === true;
         $cuentas = $this->cuentas->forEvent($event, (int) $event->organizacion_id);

@@ -7,6 +7,7 @@ use App\Modules\Settings\Services\CuentaBancariaService;
 use App\Modules\Shared\Http\Responses\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
 
 final class CuentaBancariaController
@@ -78,6 +79,28 @@ final class CuentaBancariaController
         return ApiResponse::success($this->cuentas->toPayload($cuenta), 'Código QR eliminado');
     }
 
+    public function uploadLogo(Request $request, CuentaBancaria $cuentaBancaria): JsonResponse
+    {
+        abort_unless($request->user()?->hasPermission('settings.update'), Response::HTTP_FORBIDDEN);
+
+        $data = $request->validate([
+            'logo' => ['required', 'file', 'image', 'mimes:jpeg,jpg,png,webp', 'max:5120'],
+        ]);
+
+        $cuenta = $this->cuentas->storeLogo($cuentaBancaria, $data['logo'], $request->user());
+
+        return ApiResponse::success($this->cuentas->toPayload($cuenta), 'Logo actualizado');
+    }
+
+    public function deleteLogo(Request $request, CuentaBancaria $cuentaBancaria): JsonResponse
+    {
+        abort_unless($request->user()?->hasPermission('settings.update'), Response::HTTP_FORBIDDEN);
+
+        $cuenta = $this->cuentas->deleteLogo($cuentaBancaria);
+
+        return ApiResponse::success($this->cuentas->toPayload($cuenta), 'Logo eliminado');
+    }
+
     /** @return array<string, mixed> */
     private function validated(Request $request): array
     {
@@ -90,6 +113,10 @@ final class CuentaBancariaController
             'identificacion_titular' => ['nullable', 'string', 'max:32'],
             'activo' => ['sometimes', 'boolean'],
             'orden' => ['nullable', 'integer', 'min:0'],
+            'logo_forma' => ['nullable', 'string', Rule::in([
+                CuentaBancaria::LOGO_FORMA_CUADRADO,
+                CuentaBancaria::LOGO_FORMA_RECTANGULAR,
+            ])],
         ]);
     }
 }

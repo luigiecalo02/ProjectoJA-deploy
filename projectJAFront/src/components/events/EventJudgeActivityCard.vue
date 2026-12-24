@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import Button from 'primevue/button'
 import Textarea from 'primevue/textarea'
@@ -9,7 +10,7 @@ import type {
   JudgeTreeNode,
   ParticipationCalificacion,
 } from '@/modules/events/types'
-import { formatDateOnly } from '@/modules/events/dateUtils'
+import { dateTimeOnly, formatDateOnly, formatDateTimeOnly } from '@/modules/events/dateUtils'
 import { directorCanSee } from '@/modules/events/directorInfoVisibility'
 import { cssColor } from '@/utils/color'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
@@ -51,6 +52,8 @@ const props = withDefaults(
     hideMedia?: boolean
     hideHead?: boolean
     hiddenTabs?: JudgeDetailTab[]
+    compactJudge?: boolean
+    showEvidenciaTab?: boolean
   }>(),
   {
     defaultTab: 'info',
@@ -72,6 +75,8 @@ const props = withDefaults(
     hideMedia: false,
     hideHead: false,
     hiddenTabs: () => [],
+    compactJudge: false,
+    showEvidenciaTab: false,
   },
 )
 
@@ -116,6 +121,10 @@ watch(
   },
 )
 
+const isCompactMobile = useMediaQuery('(max-width: 900px)')
+const moreOpen = ref(false)
+const COMPACT_MOBILE_TABS: JudgeDetailTab[] = ['info', 'reglas', 'evidencia']
+
 const tabIcons: Partial<Record<JudgeDetailTab, string>> = {
   info: 'pi pi-info-circle',
   subeventos: 'pi pi-sitemap',
@@ -126,16 +135,27 @@ const tabIcons: Partial<Record<JudgeDetailTab, string>> = {
   categoria: 'pi pi-tag',
   recursos: 'pi pi-folder-open',
   resultado: 'pi pi-check-circle',
-  calificacion: 'pi pi-check-circle',
+  calificacion: 'pi pi-star',
   observaciones: 'pi pi-comments',
+  evidencia: 'pi pi-images',
 }
 
 const isDirectorView = computed(() => props.observacionesMode === 'director')
 
+const embedSubeventosInInfo = computed(
+  () => isDirectorView.value && hasSubeventos.value && !props.actividad.requiere_evidencia,
+)
+
 function directorSees(key: 'puntaje' | 'tipo_evento' | 'categoria' | 'fecha_fin' | 'jueces' | 'supervisores'): boolean {
-  if (!isDirectorView.value) return true
+  if (!isDirectorView.value && !props.compactJudge) return true
   return directorCanSee(props.actividad.visibilidad_director, key)
 }
+
+const showInfoDescription = computed(() => {
+  if (props.hiddenTabs.includes('descripcion')) return false
+  if (props.compactJudge) return Boolean(props.actividad.descripcion?.trim())
+  return true
+})
 
 const tabs = computed(() => {
   const hidden = new Set(props.hiddenTabs)
@@ -146,16 +166,16 @@ const tabs = computed(() => {
     base.push({ id: 'participantes', label: t('events.activityRosterTab'), icon: tabIcons.participantes })
   }
   base.push({ id: 'info', label: t('events.wizard.subTabInfo'), icon: tabIcons.info })
-  if (hasSubeventos.value) {
+  if (hasSubeventos.value && !embedSubeventosInInfo.value) {
     base.push({ id: 'subeventos', label: t('events.judgeTabSubeventos'), icon: tabIcons.subeventos })
   }
   if (props.showParticipantes && !directorRosterFirst) {
     base.push({ id: 'participantes', label: t('events.activityRosterTab'), icon: tabIcons.participantes })
   }
-  base.push(
-    { id: 'descripcion', label: t('events.judgeTabDescripcion'), icon: tabIcons.descripcion },
-    { id: 'reglas', label: t('events.wizard.subTabRules'), icon: tabIcons.reglas },
-  )
+  if (!props.compactJudge) {
+    base.push({ id: 'descripcion', label: t('events.judgeTabDescripcion'), icon: tabIcons.descripcion })
+  }
+  base.push({ id: 'reglas', label: t('events.wizard.subTabRules'), icon: tabIcons.reglas })
   if (directorSees('puntaje')) {
     base.push({ id: 'puntaje', label: t('events.wizard.subTabScore'), icon: tabIcons.puntaje })
   }
@@ -168,10 +188,13 @@ const tabs = computed(() => {
   if (props.showResultado) {
     base.push({ id: 'resultado', label: t('events.judgeTabCalificacion'), icon: tabIcons.resultado })
   }
-  if (props.showCalificacion) {
+  if (props.showCalificacion && !props.compactJudge) {
     base.push({ id: 'calificacion', label: t('events.judgeTabCalificacion'), icon: tabIcons.calificacion })
   }
-  if (props.showObservaciones) {
+  if (props.showEvidenciaTab) {
+    base.push({ id: 'evidencia', label: t('events.judgeTabEvidencia'), icon: tabIcons.evidencia })
+  }
+  if (props.showObservaciones && !props.compactJudge) {
     base.push({
       id: 'observaciones',
       icon: tabIcons.observaciones,
@@ -181,8 +204,46 @@ const tabs = computed(() => {
           : t('events.judgeTabObsDirectores'),
     })
   }
-  return base.filter((tab) => !hidden.has(tab.id))
+  const filtered = base.filter((tab) => !hidden.has(tab.id))
+  if (!props.compactJudge || !props.showCalificacion) return filtered
+
+  const byId = new Map(filtered.map((tab) => [tab.id, tab]))
+  const ordered: typeof filtered = []
+  const take = (id: JudgeDetailTab) => {
+    const tab = byId.get(id)
+    if (!tab) return
+    ordered.push(tab)
+    byId.delete(id)
+  }
+  take('calificacion')
+  take('info')
+  take('reglas')
+  take('evidencia')
+  take('observaciones')
+  ordered.push(...byId.values())
+  return ordered
 })
+
+const compactMobile = computed(() => props.compactJudge && isCompactMobile.value)
+
+const primaryTabs = computed(() => {
+  if (!compactMobile.value) return tabs.value
+  return tabs.value.filter((tab) => COMPACT_MOBILE_TABS.includes(tab.id))
+})
+
+const overflowTabs = computed(() => {
+  if (!compactMobile.value) return []
+  return tabs.value.filter((tab) => !COMPACT_MOBILE_TABS.includes(tab.id))
+})
+
+const moreTabActive = computed(
+  () => overflowTabs.value.some((tab) => tab.id === detailTab.value),
+)
+
+function selectDetailTab(id: JudgeDetailTab): void {
+  detailTab.value = id
+  moreOpen.value = false
+}
 
 const conversation = computed<ObsMessage[]>(() => {
   const msgs: ObsMessage[] = []
@@ -249,6 +310,13 @@ function formatObsAt(value?: string | null): string {
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+function formatEndsAt(value?: string | null): string {
+  const dt = dateTimeOnly(value)
+  if (!dt) return '—'
+  if (dt.getHours() === 0 && dt.getMinutes() === 0) return formatDateOnly(value)
+  return formatDateTimeOnly(value)
 }
 
 const activityTip = computed(
@@ -332,8 +400,8 @@ watch(tabs, (list) => {
   }
 })
 
-watch(hasSubeventos, (ok) => {
-  if (!ok && detailTab.value === 'subeventos') {
+watch([hasSubeventos, embedSubeventosInInfo], ([ok, embed]) => {
+  if ((!ok || embed) && detailTab.value === 'subeventos') {
     detailTab.value = 'info'
   }
 })
@@ -463,7 +531,7 @@ const subeventoRows = computed(() =>
 </script>
 
 <template>
-  <article class="judge-activity">
+  <article class="judge-activity" :class="{ 'judge-activity--compact': compactJudge }">
     <div v-if="actividad.image_url && !hideMedia" class="judge-activity__media">
       <img :src="actividad.image_url" :alt="actividad.name" />
     </div>
@@ -496,38 +564,61 @@ const subeventoRows = computed(() =>
 
     <div class="judge-activity__tabs" role="tablist">
       <button
-        v-for="tab in tabs"
+        v-for="tab in primaryTabs"
         :key="tab.id"
         type="button"
         role="tab"
         :class="{ 'is-active': detailTab === tab.id }"
         :aria-selected="detailTab === tab.id"
-        @click="detailTab = tab.id"
+        @click="selectDetailTab(tab.id)"
       >
         <i v-if="tab.icon" :class="tab.icon" />
-        {{ tab.label }}
+        {{ compactMobile && tab.id === 'info' ? t('events.judgeTabInfoShort') : tab.label }}
       </button>
+      <div v-if="overflowTabs.length" class="judge-activity__more">
+        <button
+          type="button"
+          role="tab"
+          :class="{ 'is-active': moreTabActive || moreOpen }"
+          :aria-expanded="moreOpen"
+          @click="moreOpen = !moreOpen"
+        >
+          <i class="pi pi-ellipsis-h" />
+          {{ t('events.judgeTabMore') }}
+        </button>
+        <div v-if="moreOpen" class="judge-activity__more-menu" role="menu">
+          <button
+            v-for="tab in overflowTabs"
+            :key="tab.id"
+            type="button"
+            role="menuitem"
+            :class="{ 'is-active': detailTab === tab.id }"
+            @click="selectDetailTab(tab.id)"
+          >
+            <i v-if="tab.icon" :class="tab.icon" />
+            {{ tab.label }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <div v-show="detailTab === 'info'" class="judge-activity__body">
-      <template v-if="!hiddenTabs.includes('descripcion')">
+      <template v-if="showInfoDescription">
         <h4>{{ t('events.wizard.shortDescription') }}</h4>
         <p>{{ actividad.descripcion || t('events.wizard.previewPending') }}</p>
       </template>
-      <h4 v-else>{{ t('events.participateDetails') }}</h4>
+      <h4 v-else-if="hiddenTabs.includes('descripcion')">{{ t('events.participateDetails') }}</h4>
       <ul class="meta-list">
-        <li v-if="directorSees('puntaje') && actividad.puntaje_por_participar">
-          <i class="pi pi-verified" />
-          <span>{{ t('events.wizard.subOptScoreByParticipation') }}</span>
-          <strong>{{ t('common.yes') }}</strong>
-        </li>
         <li
           v-if="
             directorSees('puntaje') &&
-            (actividad.puntaje_maximo != null || actividad.es_calificable || actividad.puntaje_desde_hijos)
+            (actividad.puntaje_maximo != null ||
+              actividad.es_calificable ||
+              actividad.puntaje_desde_hijos ||
+              actividad.puntaje_por_participar)
           "
         >
-          <i class="pi pi-star" />
+          <i :class="actividad.puntaje_por_participar ? 'pi pi-verified' : 'pi pi-star'" />
           <span>
             {{
               actividad.puntaje_por_participar
@@ -542,15 +633,15 @@ const subeventoRows = computed(() =>
             </template>
           </strong>
         </li>
-        <li v-if="directorSees('tipo_evento')">
+        <li v-if="directorSees('tipo_evento') && actividad.tipo_evento?.nombre">
           <i class="pi pi-bookmark" />
           <span>{{ t('events.tipoEvento') }}</span>
-          <strong>{{ actividad.tipo_evento?.nombre || '—' }}</strong>
+          <strong>{{ actividad.tipo_evento.nombre }}</strong>
         </li>
-        <li v-if="directorSees('categoria')">
+        <li v-if="directorSees('categoria') && actividad.categoria_subevento?.nombre">
           <i class="pi pi-tag" />
           <span>{{ t('events.wizard.subColCategory') }}</span>
-          <strong>{{ actividad.categoria_subevento?.nombre || '—' }}</strong>
+          <strong>{{ actividad.categoria_subevento.nombre }}</strong>
         </li>
         <li v-if="actividad.requiere_puesto_entrega">
           <i class="pi pi-map-marker" />
@@ -635,7 +726,7 @@ const subeventoRows = computed(() =>
         <li v-if="actividad.maneja_fecha_fin && directorSees('fecha_fin')">
           <i class="pi pi-calendar-times" />
           <span>{{ t('events.endsAt') }}</span>
-          <strong>{{ actividad.ends_at ? formatDateOnly(actividad.ends_at) : '—' }}</strong>
+          <strong>{{ formatEndsAt(actividad.ends_at) }}</strong>
         </li>
         <li v-if="actividad.maneja_penalizaciones">
           <i class="pi pi-exclamation-triangle" />
@@ -677,12 +768,12 @@ const subeventoRows = computed(() =>
           <span>{{ t('events.wizard.subOptEvidence') }}</span>
           <strong>{{ evidenciaTiposLabel(actividad.tipos_evidencia) }}</strong>
         </li>
-        <li v-if="directorSees('jueces')">
+        <li v-if="directorSees('jueces') && (!compactJudge || (actividad.jueces?.length ?? 0) > 0)">
           <i class="pi pi-user" />
           <span>{{ t('events.wizard.subJudge') }}</span>
           <strong>{{ peopleNames(actividad.jueces, t('events.wizard.subJudgeEmpty')) }}</strong>
         </li>
-        <li v-if="directorSees('supervisores')">
+        <li v-if="directorSees('supervisores') && (!compactJudge || (actividad.supervisores?.length ?? 0) > 0)">
           <i class="pi pi-eye" />
           <span>{{ t('events.wizard.subSupervisor') }}</span>
           <strong>
@@ -690,13 +781,18 @@ const subeventoRows = computed(() =>
           </strong>
         </li>
       </ul>
-      <div class="tips-mini">
+      <div v-if="!compactJudge" class="tips-mini">
         <i class="pi pi-lightbulb" />
         <p>{{ activityTip }}</p>
       </div>
     </div>
 
-    <div v-show="detailTab === 'subeventos'" class="judge-activity__body">
+    <div
+      v-if="hasSubeventos"
+      v-show="embedSubeventosInInfo ? detailTab === 'info' : detailTab === 'subeventos'"
+      class="judge-activity__body"
+      :class="{ 'is-embedded-subevents': embedSubeventosInInfo }"
+    >
       <p class="pj-muted subevents-hint">
         {{
           hasClubSelected
@@ -971,6 +1067,18 @@ const subeventoRows = computed(() =>
     <div v-show="detailTab === 'calificacion'" class="judge-activity__body judge-activity__body--score">
       <slot name="calificacion" />
     </div>
+
+    <div
+      v-if="showEvidenciaTab"
+      v-show="detailTab === 'evidencia'"
+      class="judge-activity__body"
+    >
+      <slot name="evidencia" />
+    </div>
+
+    <div v-if="$slots.sticky" class="judge-activity__sticky">
+      <slot name="sticky" />
+    </div>
   </article>
 </template>
 
@@ -1077,6 +1185,12 @@ html.dark .judge-activity__titles h3 {
 
 .judge-activity__tabs {
   margin-bottom: 0.35rem;
+}
+
+.judge-activity__body.is-embedded-subevents {
+  margin-top: 0.15rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid color-mix(in srgb, var(--pj-border) 70%, transparent);
 }
 
 .judge-activity__body h4 {
@@ -1528,5 +1642,125 @@ html.dark .result-director-obs h4 {
   background: transparent !important;
   font-size: 0.78rem;
   color: var(--pj-text-muted, #64748b);
+}
+
+.judge-activity__sticky {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  gap: 0.55rem;
+  padding-bottom: 0.15rem;
+  background: var(--pj-bg-elevated, #fff);
+}
+
+.judge-activity--compact {
+  gap: 0.55rem;
+}
+
+.judge-activity--compact .judge-activity__tabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  flex-wrap: nowrap;
+  justify-content: center;
+  gap: 0.2rem;
+  margin: 0 0 0.35rem;
+  padding: 0.2rem;
+  background: #f8fafc;
+  border-color: #e2e8f0;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.judge-activity--compact .judge-activity__sticky {
+  top: 2.7rem;
+}
+
+.judge-activity--compact .judge-activity__body {
+  margin: 0 0 0.2rem;
+  padding: 0;
+}
+
+.judge-activity--compact .judge-activity__tabs + .judge-activity__body .meta-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.28rem 0.85rem;
+}
+
+.judge-activity--compact .judge-activity__body h4 {
+  margin: 0 0 0.2rem;
+}
+
+.judge-activity--compact .judge-activity__tabs > button,
+.judge-activity--compact .judge-activity__more > button {
+  padding: 0.42rem 0.7rem;
+  font-size: 0.8rem;
+  color: #5b6b82;
+}
+
+.judge-activity--compact .judge-activity__tabs > button.is-active,
+.judge-activity--compact .judge-activity__more > button.is-active {
+  background: #1e3a8a;
+  color: #fff;
+  box-shadow: none;
+}
+
+.judge-activity__more {
+  position: relative;
+}
+
+.judge-activity__more-menu {
+  position: absolute;
+  top: calc(100% + 0.3rem);
+  right: 0;
+  z-index: 4;
+  min-width: 11rem;
+  padding: 0.3rem;
+  display: grid;
+  gap: 0.15rem;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid #d5deeb;
+  box-shadow: 0 10px 28px rgb(15 23 42 / 0.12);
+}
+
+.judge-activity__more-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.45rem 0.6rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #071e48;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.judge-activity__more-menu > button.is-active,
+.judge-activity__more-menu > button:hover {
+  background: #eef2ff;
+}
+
+@media (max-width: 900px) {
+  .judge-activity--compact .judge-activity__tabs > button,
+  .judge-activity--compact .judge-activity__more > button {
+    flex: 1 1 auto;
+    padding: 0.38rem 0.4rem;
+    font-size: 0.7rem;
+    white-space: nowrap;
+    gap: 0.22rem;
+  }
+
+  .judge-activity--compact .judge-activity__tabs > button i,
+  .judge-activity--compact .judge-activity__more > button i {
+    font-size: 0.72rem;
+  }
 }
 </style>

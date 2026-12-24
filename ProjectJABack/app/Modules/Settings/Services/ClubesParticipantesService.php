@@ -670,7 +670,13 @@ final class ClubesParticipantesService
      */
     private function eventPayload(Event $event): array
     {
-        $event->loadMissing(['tipoEvento:id,nombre,slug,color,icono', 'cuentaBancaria.qrFile', 'cuentasBancarias.qrFile']);
+        $event->loadMissing([
+            'tipoEvento:id,nombre,slug,color,icono',
+            'cuentaBancaria.qrFile',
+            'cuentaBancaria.logoFile',
+            'cuentasBancarias.qrFile',
+            'cuentasBancarias.logoFile',
+        ]);
         $cuentas = $this->cuentas->forEvent($event, (int) $event->organizacion_id);
 
         return [

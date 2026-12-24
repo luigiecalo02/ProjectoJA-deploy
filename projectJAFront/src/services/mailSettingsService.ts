@@ -25,7 +25,10 @@ export const mailSettingsService = {
     return data.data
   },
 
-  async test(to: string): Promise<void> {
-    await api.post('/api/v1/settings/mail/test', { to })
+  async test(to: string, password?: string): Promise<void> {
+    await api.post('/api/v1/settings/mail/test', {
+      to,
+      password: password || undefined,
+    })
   },
 }

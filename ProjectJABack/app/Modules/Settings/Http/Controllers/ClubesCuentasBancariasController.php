@@ -84,6 +84,10 @@ final class ClubesCuentasBancariasController
             'identificacion_titular' => ['nullable', 'string', 'max:32'],
             'activo' => ['sometimes', 'boolean'],
             'orden' => ['nullable', 'integer', 'min:0'],
+            'logo_forma' => ['nullable', 'string', Rule::in([
+                CuentaBancaria::LOGO_FORMA_CUADRADO,
+                CuentaBancaria::LOGO_FORMA_RECTANGULAR,
+            ])],
         ]);
     }
 

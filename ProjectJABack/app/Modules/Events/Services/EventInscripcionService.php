@@ -269,6 +269,7 @@ final class EventInscripcionService
                     $comprobante,
                     $comprobanteValor ?? max(0, (float) $movimiento->valor_diferencia),
                     (int) $movimiento->id,
+                    isset($data['cuenta_bancaria_id']) ? (int) $data['cuenta_bancaria_id'] : null,
                 );
             }
 
@@ -377,6 +378,7 @@ final class EventInscripcionService
         $personas = Persona::query()->whereIn('id', $personaIds)->orderBy('apellido1')->orderBy('nombre1')->get();
         $batch = $this->seguroService->coberturaBatch($personaIds, $root);
         $club = Club::query()->where('organizacion_id', $ctx['organizacion_id'])->first();
+        $inscripcion = $this->participation->findRootInscripcion($root, $ctx['organizacion_id']);
         $cargosPorPersona = collect($club ? $this->clubService->boardAssignments($club) : [])
             ->filter(fn (array $assignment) => ! empty($assignment['persona_id']))
             ->mapWithKeys(fn (array $assignment) => [
@@ -406,6 +408,13 @@ final class EventInscripcionService
                 'metodo_pago' => $root->metodo_pago,
                 ...$this->cuentasBancarias->eventAccountsPayload($root),
             ],
+            'inscripcion' => $inscripcion ? [
+                'id' => (int) $inscripcion->id,
+                'estado' => $inscripcion->estado,
+                'total_declarado' => $inscripcion->total_declarado !== null
+                    ? (float) $inscripcion->total_declarado
+                    : null,
+            ] : null,
             'miembros' => $personas->map(function (Persona $p) use ($batch, $cargosPorPersona) {
                 $c = $batch[(int) $p->id] ?? ['cubierta' => false, 'estado' => 'SIN_SEGURO', 'motivo' => null];
 
@@ -427,6 +436,7 @@ final class EventInscripcionService
         UploadedFile $archivo,
         float $valor,
         ?int $movimientoId = null,
+        ?int $cuentaBancariaId = null,
     ): EventoInscripcionComprobante {
         $ctx = $this->participation->assertClubDirectorContext($actor);
         if ((int) $inscripcion->organizacion_id !== $ctx['organizacion_id']) {
@@ -451,6 +461,17 @@ final class EventInscripcionService
         }
 
         $file = $this->storeComprobanteFile($archivo, $inscripcion->id, $actor->id);
+        $inscripcion->loadMissing('evento');
+        $evento = $inscripcion->evento;
+        if (! $evento) {
+            throw ValidationException::withMessages([
+                'inscripcion' => ['La inscripción no tiene evento.'],
+            ]);
+        }
+        $cuentaId = $this->cuentasBancarias->assertAccountForEvent(
+            $this->participation->resolveRoot($evento),
+            $cuentaBancariaId,
+        );
 
         if ($inscripcion->estado === EventoInscripcion::ESTADO_NO_APROBADA) {
             $inscripcion->update(['estado' => EventoInscripcion::ESTADO_PENDIENTE_REVISION]);
@@ -461,9 +482,10 @@ final class EventInscripcionService
             'movimiento_id' => $movimiento?->id,
             'file_id' => $file->id,
             'valor' => $valor,
+            'cuenta_bancaria_id' => $cuentaId,
             'estado' => EventoInscripcionComprobante::ESTADO_PENDIENTE,
             'subido_por' => $actor->id,
-        ])->load(['archivo', 'movimiento']);
+        ])->load(['archivo', 'movimiento', 'cuentaBancaria']);
     }
 
     public function replaceComprobante(
@@ -471,8 +493,9 @@ final class EventInscripcionService
         EventoInscripcionComprobante $comprobante,
         UploadedFile $archivo,
         float $valor,
+        ?int $cuentaBancariaId = null,
     ): EventoInscripcionComprobante {
-        $comprobante->loadMissing(['inscripcion', 'archivo', 'movimiento']);
+        $comprobante->loadMissing(['inscripcion.evento', 'archivo', 'movimiento']);
         $ctx = $this->participation->assertClubDirectorContext($actor);
         $inscripcion = $comprobante->inscripcion;
         if ((int) $inscripcion->organizacion_id !== $ctx['organizacion_id']) {
@@ -486,10 +509,18 @@ final class EventInscripcionService
 
         $oldFile = $comprobante->archivo;
         $newFile = $this->storeComprobanteFile($archivo, $inscripcion->id, $actor->id);
+        $evento = $inscripcion->evento;
+        $cuentaId = $evento
+            ? $this->cuentasBancarias->assertAccountForEvent(
+                $this->participation->resolveRoot($evento),
+                $cuentaBancariaId ?? $comprobante->cuenta_bancaria_id,
+            )
+            : $comprobante->cuenta_bancaria_id;
 
         $comprobante->update([
             'file_id' => $newFile->id,
             'valor' => $valor,
+            'cuenta_bancaria_id' => $cuentaId,
             'estado' => EventoInscripcionComprobante::ESTADO_PENDIENTE,
             'observacion' => null,
             'revisado_por' => null,
@@ -504,7 +535,7 @@ final class EventInscripcionService
             $oldFile->delete();
         }
 
-        return $comprobante->fresh(['archivo', 'movimiento', 'comentarios.autor']);
+        return $comprobante->fresh(['archivo', 'movimiento', 'comentarios.autor', 'cuentaBancaria']);
     }
 
     public function addComprobanteComentario(
@@ -1217,8 +1248,12 @@ final class EventInscripcionService
         }
         [$efectivos] = $root->resolveEffectiveSupervisores();
         $ids = $efectivos->pluck('id')->map(fn ($id) => (int) $id)->all();
-        if (! in_array((int) $actor->id, $ids, true)) {
-            throw new AccessDeniedHttpException('Solo supervisores del evento pueden realizar esta acción.');
+        $coordinadorIds = $root->ownCoordinadores()->pluck('id')->map(fn ($id) => (int) $id)->all();
+        if (
+            ! in_array((int) $actor->id, $ids, true)
+            && ! in_array((int) $actor->id, $coordinadorIds, true)
+        ) {
+            throw new AccessDeniedHttpException('Solo supervisores o coordinadores del evento pueden realizar esta acción.');
         }
     }
 
@@ -1235,6 +1270,14 @@ final class EventInscripcionService
             'evento_lote_id' => null,
             'evento_cabana_id' => null,
         ]);
+    }
+
+    /**
+     * @return array{0: Event, 1: array{organizacion_id: int, organizacion: mixed, role: string}}
+     */
+    public function enrollAccess(User $actor, Event $event): array
+    {
+        return $this->assertEnrollAccess($actor, $event);
     }
 
     /**

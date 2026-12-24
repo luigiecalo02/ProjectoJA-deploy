@@ -44,9 +44,12 @@ final class EventService
             'padre:id,name',
             'jueces:id,name,email',
             'supervisores:id,name,email',
+            'coordinadores:id,name,email',
             'criterios:id,nombre,descripcion,estado,orden',
             'cuentaBancaria.qrFile',
+            'cuentaBancaria.logoFile',
             'cuentasBancarias.qrFile',
+            'cuentasBancarias.logoFile',
             'catalogLugar:id,nombre,descripcion,latitud,longitud,nivel_zoom,estado',
             'archivos.file',
         ])->withCount('hijos');
@@ -460,9 +463,12 @@ final class EventService
                 'padre:id,name,starts_at,ends_at,es_en_sitio,puntaje_maximo',
                 'jueces:id,name,email',
                 'supervisores:id,name,email',
+                'coordinadores:id,name,email',
                 'criterios:id,nombre,descripcion,estado,orden',
                 'cuentaBancaria.qrFile',
-            'cuentasBancarias.qrFile',
+                'cuentaBancaria.logoFile',
+                'cuentasBancarias.qrFile',
+                'cuentasBancarias.logoFile',
                 'catalogLugar:id,nombre,descripcion,latitud,longitud,nivel_zoom,estado',
                 'archivos.file',
             ])
@@ -492,6 +498,7 @@ final class EventService
                         'tiposOrganizacion:id,nombre',
                         'jueces:id,name,email',
                         'supervisores:id,name,email',
+                        'coordinadores:id,name,email',
                         'criterios:id,nombre,descripcion,estado,orden',
                         'archivos.file',
                     ])
@@ -548,6 +555,14 @@ final class EventService
     public function listSupervisores(): array
     {
         return $this->listUsersByRole('supervisor');
+    }
+
+    /**
+     * @return list<User>
+     */
+    public function listCoordinadores(): array
+    {
+        return $this->listUsersByRole('coordinador');
     }
 
     /**
@@ -684,6 +699,9 @@ final class EventService
         $supervisorIds = array_key_exists('supervisor_ids', $data)
             ? $this->normalizeIds($data['supervisor_ids'] ?? [])
             : null;
+        $coordinadorIds = array_key_exists('coordinador_ids', $data)
+            ? $this->normalizeIds($data['coordinador_ids'] ?? [])
+            : null;
         $hasCriterios = array_key_exists('criterios', $data);
         $criterios = $hasCriterios && is_array($data['criterios']) ? $data['criterios'] : [];
         unset(
@@ -694,6 +712,7 @@ final class EventService
             $data['role_ids'],
             $data['juez_ids'],
             $data['supervisor_ids'],
+            $data['coordinador_ids'],
             $data['juez_user_id'],
             $data['criterios'],
         );
@@ -710,8 +729,11 @@ final class EventService
         if (is_array($supervisorIds)) {
             $this->assertUsersHaveRole($supervisorIds, 'supervisor', 'supervisor_ids');
         }
+        if (is_array($coordinadorIds)) {
+            $this->assertUsersHaveRole($coordinadorIds, 'coordinador', 'coordinador_ids');
+        }
 
-        return DB::transaction(function () use ($actor, $data, $orgIds, $tipoIds, $juezIds, $supervisorIds, $hasCriterios, $criterios) {
+        return DB::transaction(function () use ($actor, $data, $orgIds, $tipoIds, $juezIds, $supervisorIds, $coordinadorIds, $hasCriterios, $criterios) {
             $data['created_by'] = $actor->id;
             $data['is_active'] = $data['is_active'] ?? true;
             $data['estado'] = $data['estado'] ?? Event::ESTADO_BORRADOR;
@@ -754,6 +776,9 @@ final class EventService
             if (is_array($supervisorIds)) {
                 $event->supervisores()->sync($supervisorIds);
             }
+            if (is_array($coordinadorIds)) {
+                $event->coordinadores()->sync($coordinadorIds);
+            }
             if ($hasCriterios) {
                 $this->criterioService->syncForEvent($event, $criterios);
             }
@@ -771,9 +796,12 @@ final class EventService
                 'tiposOrganizacion:id,nombre',
                 'jueces:id,name,email',
                 'supervisores:id,name,email',
+                'coordinadores:id,name,email',
                 'criterios:id,nombre,descripcion,estado,orden',
                 'cuentaBancaria.qrFile',
-            'cuentasBancarias.qrFile',
+                'cuentaBancaria.logoFile',
+                'cuentasBancarias.qrFile',
+                'cuentasBancarias.logoFile',
                 'catalogLugar:id,nombre,descripcion,latitud,longitud,nivel_zoom,estado',
             ]);
             $this->auditLogger->log('events', 'create', null, $event->toArray(), $event);
@@ -802,11 +830,13 @@ final class EventService
             || array_key_exists('audiencia_keys', $data);
         $hasJueces = array_key_exists('juez_ids', $data);
         $hasSupervisores = array_key_exists('supervisor_ids', $data);
+        $hasCoordinadores = array_key_exists('coordinador_ids', $data);
         $hasCriterios = array_key_exists('criterios', $data);
         $orgIds = $hasOrgs ? $this->normalizeIds($data['organizacion_ids'] ?? []) : null;
         $tipoIds = $hasTipos ? $this->resolveAudienceTipoIds($data) : null;
         $juezIds = $hasJueces ? $this->normalizeIds($data['juez_ids'] ?? []) : null;
         $supervisorIds = $hasSupervisores ? $this->normalizeIds($data['supervisor_ids'] ?? []) : null;
+        $coordinadorIds = $hasCoordinadores ? $this->normalizeIds($data['coordinador_ids'] ?? []) : null;
         $criterios = $hasCriterios && is_array($data['criterios']) ? $data['criterios'] : [];
         unset(
             $data['organizacion_ids'],
@@ -816,6 +846,7 @@ final class EventService
             $data['role_ids'],
             $data['juez_ids'],
             $data['supervisor_ids'],
+            $data['coordinador_ids'],
             $data['juez_user_id'],
             $data['criterios'],
         );
@@ -831,6 +862,9 @@ final class EventService
         }
         if ($hasSupervisores) {
             $this->assertUsersHaveRole($supervisorIds ?? [], 'supervisor', 'supervisor_ids');
+        }
+        if ($hasCoordinadores) {
+            $this->assertUsersHaveRole($coordinadorIds ?? [], 'coordinador', 'coordinador_ids');
         }
         if (array_key_exists('lugar_id', $data)) {
             $this->assertLugarCompatible($event, $data['lugar_id'] !== null ? (int) $data['lugar_id'] : null);
@@ -848,8 +882,8 @@ final class EventService
             );
         }
 
-        return DB::transaction(function () use ($event, $data, $hasOrgs, $orgIds, $hasTipos, $tipoIds, $hasJueces, $juezIds, $hasSupervisores, $supervisorIds, $hasCriterios, $criterios) {
-            $old = $event->load(['organizaciones', 'tiposOrganizacion', 'jueces', 'supervisores', 'criterios'])->toArray();
+        return DB::transaction(function () use ($event, $data, $hasOrgs, $orgIds, $hasTipos, $tipoIds, $hasJueces, $juezIds, $hasSupervisores, $supervisorIds, $hasCoordinadores, $coordinadorIds, $hasCriterios, $criterios) {
+            $old = $event->load(['organizaciones', 'tiposOrganizacion', 'jueces', 'supervisores', 'coordinadores', 'criterios'])->toArray();
             [$data, $cuentaIds, $syncCuentas] = $this->extractCuentasBancarias($data);
             if (array_key_exists('visibilidad_director', $data)) {
                 $data['visibilidad_director'] = EventDirectorInfoVisibility::normalize($data['visibilidad_director']);
@@ -878,6 +912,9 @@ final class EventService
             if ($hasSupervisores && is_array($supervisorIds)) {
                 $event->supervisores()->sync($supervisorIds);
             }
+            if ($hasCoordinadores && is_array($coordinadorIds)) {
+                $event->coordinadores()->sync($coordinadorIds);
+            }
             if ($hasCriterios) {
                 $this->criterioService->syncForEvent($event->fresh(), $criterios);
             }
@@ -897,9 +934,12 @@ final class EventService
                 'padre:id,name',
                 'jueces:id,name,email',
                 'supervisores:id,name,email',
+                'coordinadores:id,name,email',
                 'criterios:id,nombre,descripcion,estado,orden',
                 'cuentaBancaria.qrFile',
-            'cuentasBancarias.qrFile',
+                'cuentaBancaria.logoFile',
+                'cuentasBancarias.qrFile',
+                'cuentasBancarias.logoFile',
                 'catalogLugar:id,nombre,descripcion,latitud,longitud,nivel_zoom,estado',
             ]);
             $this->auditLogger->log('events', 'update', $old, $event->toArray(), $event);
@@ -1058,8 +1098,10 @@ final class EventService
 
         $juezIds = $source->ownJueces()->pluck('id')->map(fn ($id) => (int) $id)->all();
         $supervisorIds = $source->ownSupervisores()->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $coordinadorIds = $source->ownCoordinadores()->pluck('id')->map(fn ($id) => (int) $id)->all();
         $clone->jueces()->sync($juezIds);
         $clone->supervisores()->sync($supervisorIds);
+        $clone->coordinadores()->sync($coordinadorIds);
 
         $criterios = $source->relationLoaded('criterios')
             ? $source->criterios
@@ -1084,6 +1126,7 @@ final class EventService
                 'tiposOrganizacion:id',
                 'jueces:id,name,email',
                 'supervisores:id,name,email',
+                'coordinadores:id,name,email',
                 'criterios:id,nombre,descripcion,estado,orden',
             ])->orderBy('orden')->orderBy('id')->get();
 

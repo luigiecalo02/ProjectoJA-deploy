@@ -133,7 +133,15 @@ final class ClubesTenantAccess
 
         $rootId = $this->rootId($request);
         if ($user->isSuperAdmin()) {
-            return $rootId ?: $this->positiveId($user->active_organizacion_id);
+            $selected = $this->positiveId($user->active_organizacion_id);
+            if ($selected) {
+                $allowed = $this->allowedOrganizationIds($request);
+                if ($allowed === null || in_array($selected, $allowed, true)) {
+                    return $selected;
+                }
+            }
+
+            return $rootId ?: $selected;
         }
 
         return $this->organizationIdForUser($user, $request);

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Events\Http\Controllers;
 
+use App\Models\User;
 use App\Modules\Clubs\Models\Persona;
 use App\Modules\Events\Models\Event;
 use App\Modules\Events\Models\EventoInscripcion;
@@ -11,6 +12,7 @@ use App\Modules\Events\Models\ProductoServicio;
 use App\Modules\Events\Models\TipoSeguro;
 use App\Modules\Events\Services\EventCompanionService;
 use App\Modules\Clubs\Excel\ClubOfficialRosterService;
+use App\Modules\Events\Services\EventActivityMailService;
 use App\Modules\Events\Services\EventInscripcionService;
 use App\Modules\Events\Services\ProductoServicioService;
 use App\Modules\Events\Services\SeguroService;
@@ -30,6 +32,7 @@ final class EventEconomiaController
         private readonly SeguroService $seguroService,
         private readonly ProductoServicioService $productoService,
         private readonly ClubOfficialRosterService $officialRoster,
+        private readonly EventActivityMailService $activityMail,
     ) {}
 
     public function companionPersonas(Request $request, Event $event): JsonResponse
@@ -232,6 +235,7 @@ final class EventEconomiaController
             'reservas.*.cantidad' => ['nullable', 'integer', 'min:1'],
             'comprobante' => ['nullable', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,pdf'],
             'comprobante_valor' => ['nullable', 'numeric', 'min:0'],
+            'cuenta_bancaria_id' => ['nullable', 'integer', 'exists:cuentas_bancarias,id'],
         ]);
         $comprobante = $request->file('comprobante');
         $comprobante = $comprobante instanceof UploadedFile ? $comprobante : null;
@@ -247,8 +251,28 @@ final class EventEconomiaController
             $comprobante,
             $comprobanteValor,
         );
+        $payload = $this->inscripcionPayload($inscripcion);
+        $latest = ($inscripcion->comprobantes ?? collect())->sortByDesc('id')->first();
+        $payload['notificaciones'] = $this->activityMail->notifyInscripcionSaved(
+            $request->user(),
+            $event,
+            $inscripcion,
+            $latest instanceof EventoInscripcionComprobante ? $latest : null,
+        );
 
-        return ApiResponse::success($this->inscripcionPayload($inscripcion), 'Inscripción registrada', Response::HTTP_CREATED);
+        return ApiResponse::success($payload, 'Inscripción registrada', Response::HTTP_CREATED);
+    }
+
+    public function previewEnrollNotice(Request $request, Event $event): JsonResponse
+    {
+        [$root, $ctx] = $this->inscripcionService->enrollAccess($request->user(), $event);
+
+        return ApiResponse::success([
+            'destinos' => $this->activityMail->inscripcionNoticeRecipients(
+                (int) $ctx['organizacion_id'],
+                $root,
+            ),
+        ]);
     }
 
     public function saveEnrollDraft(Request $request, Event $event): JsonResponse
@@ -291,6 +315,7 @@ final class EventEconomiaController
             'valor' => ['required', 'numeric', 'min:0'],
             'archivo' => ['required', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,pdf'],
             'movimiento_id' => ['nullable', 'integer', 'exists:evento_inscripcion_movimiento,id'],
+            'cuenta_bancaria_id' => ['nullable', 'integer', 'exists:cuentas_bancarias,id'],
         ]);
         $c = $this->inscripcionService->addComprobante(
             $request->user(),
@@ -298,9 +323,20 @@ final class EventEconomiaController
             $request->file('archivo'),
             (float) $request->input('valor'),
             $request->filled('movimiento_id') ? (int) $request->input('movimiento_id') : null,
+            $request->filled('cuenta_bancaria_id') ? (int) $request->input('cuenta_bancaria_id') : null,
         );
+        $payload = $this->comprobantePayload($c);
+        $eventoInscripcion->loadMissing('evento');
+        $payload['notificaciones'] = $eventoInscripcion->evento
+            ? $this->activityMail->notifyComprobanteSaved(
+                $request->user(),
+                $eventoInscripcion->evento,
+                $eventoInscripcion,
+                $c,
+            )
+            : [];
 
-        return ApiResponse::success($this->comprobantePayload($c), 'Comprobante cargado', Response::HTTP_CREATED);
+        return ApiResponse::success($payload, 'Comprobante cargado', Response::HTTP_CREATED);
     }
 
     public function destroyComprobante(Request $request, EventoInscripcionComprobante $comprobante): JsonResponse
@@ -317,18 +353,27 @@ final class EventEconomiaController
         $request->validate([
             'valor' => ['required', 'numeric', 'min:0'],
             'archivo' => ['required', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,pdf'],
+            'cuenta_bancaria_id' => ['nullable', 'integer', 'exists:cuentas_bancarias,id'],
         ]);
         $updated = $this->inscripcionService->replaceComprobante(
             $request->user(),
             $comprobante,
             $request->file('archivo'),
             (float) $request->input('valor'),
+            $request->filled('cuenta_bancaria_id') ? (int) $request->input('cuenta_bancaria_id') : null,
         );
+        $payload = $this->comprobantePayload($updated);
+        $updated->loadMissing('inscripcion.evento');
+        $payload['notificaciones'] = $updated->inscripcion?->evento
+            ? $this->activityMail->notifyComprobanteSaved(
+                $request->user(),
+                $updated->inscripcion->evento,
+                $updated->inscripcion,
+                $updated,
+            )
+            : [];
 
-        return ApiResponse::success(
-            $this->comprobantePayload($updated),
-            'Comprobante reemplazado',
-        );
+        return ApiResponse::success($payload, 'Comprobante reemplazado');
     }
 
     public function storeComprobanteComentario(
@@ -379,6 +424,7 @@ final class EventEconomiaController
             'observacion_revision' => ['nullable', 'string', 'max:5000'],
             'fecha_aprobacion' => ['nullable', 'date'],
         ]);
+        $yaAprobada = $eventoInscripcion->estaAprobada();
         $ins = $this->inscripcionService->reviewInscripcion(
             $request->user(),
             $eventoInscripcion,
@@ -387,7 +433,15 @@ final class EventEconomiaController
             $data['fecha_aprobacion'] ?? null,
         );
 
-        return ApiResponse::success($this->inscripcionPayload($ins), 'Inscripción actualizada');
+        $notificaciones = [];
+        if ($data['estado'] === EventoInscripcion::ESTADO_APROBADA && ! $yaAprobada) {
+            $notificaciones = $this->activityMail->notifyInscripcionAprobada($ins);
+        }
+
+        $payload = $this->withDirectorContacts($this->inscripcionPayload($ins), $ins);
+        $payload['notificaciones'] = $notificaciones;
+
+        return ApiResponse::success($payload, 'Inscripción actualizada');
     }
 
     public function listRevision(Request $request, Event $event): JsonResponse
@@ -417,6 +471,7 @@ final class EventEconomiaController
             'seguros',
             'reservas',
             'organizacion.club',
+            'inscritoPor',
             'persona',
             'eventoLote',
             'eventoCabana',
@@ -424,7 +479,9 @@ final class EventEconomiaController
             'movimientos.comprobantes.comentarios.autor',
         ]);
 
-        return ApiResponse::success($this->inscripcionPayload($eventoInscripcion));
+        return ApiResponse::success(
+            $this->withDirectorContacts($this->inscripcionPayload($eventoInscripcion), $eventoInscripcion),
+        );
     }
 
     private function productoPayload(ProductoServicio $p): array
@@ -442,10 +499,12 @@ final class EventEconomiaController
 
     private function comprobantePayload(EventoInscripcionComprobante $c): array
     {
+        $c->loadMissing(['archivo', 'cuentaBancaria']);
         $url = null;
         if ($c->archivo?->path) {
             $url = Storage::disk('public')->url($c->archivo->path);
         }
+        $cuenta = $c->cuentaBancaria;
 
         return [
             'id' => $c->id,
@@ -453,6 +512,15 @@ final class EventEconomiaController
             'movimiento_id' => $c->movimiento_id,
             'movimiento_numero' => $c->movimiento?->numero,
             'valor' => $c->valor,
+            'cuenta_bancaria_id' => $c->cuenta_bancaria_id ? (int) $c->cuenta_bancaria_id : null,
+            'cuenta_bancaria' => $cuenta ? [
+                'id' => (int) $cuenta->id,
+                'nombre' => $cuenta->nombre,
+                'banco' => $cuenta->banco,
+                'tipo_cuenta' => $cuenta->tipo_cuenta,
+                'numero_cuenta' => $cuenta->numero_cuenta,
+                'titular' => $cuenta->titular,
+            ] : null,
             'estado' => $c->estado,
             'observacion' => $c->observacion,
             'archivo_url' => $url,
@@ -493,6 +561,20 @@ final class EventEconomiaController
                 ->all(),
             'created_at' => $movimiento->created_at?->toIso8601String(),
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    private function withDirectorContacts(array $payload, EventoInscripcion $inscripcion): array
+    {
+        $payload['directores'] = $this->activityMail->clubDirectorContacts(
+            (int) ($inscripcion->organizacion_id ?: 0),
+        );
+        $payload['aviso_destinos'] = $this->activityMail->inscripcionAprobadaRecipients($inscripcion);
+
+        return $payload;
     }
 
     private function inscripcionPayload(EventoInscripcion $i): array

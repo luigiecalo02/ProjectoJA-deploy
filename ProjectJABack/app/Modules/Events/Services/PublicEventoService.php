@@ -34,6 +34,7 @@ final class PublicEventoService
         private readonly CuentaBancariaService $cuentasBancarias,
         private readonly SeguroService $seguroService,
         private readonly AccountMailService $accountMail,
+        private readonly EventActivityMailService $activityMail,
     ) {}
 
     /** @return Collection<int, Event> */
@@ -49,7 +50,13 @@ final class PublicEventoService
     public function findEligibleOrFail(int $id): Event
     {
         $event = $this->eligibleQuery()
-            ->with(['catalogLugar', 'cuentaBancaria.qrFile', 'cuentasBancarias.qrFile'])
+            ->with([
+                'catalogLugar',
+                'cuentaBancaria.qrFile',
+                'cuentaBancaria.logoFile',
+                'cuentasBancarias.qrFile',
+                'cuentasBancarias.logoFile',
+            ])
             ->whereKey($id)
             ->first();
 
@@ -213,7 +220,26 @@ final class PublicEventoService
                         'comprobante' => ['Debes subir el comprobante de pago para completar la inscripción.'],
                     ]);
                 }
-                $this->attachComprobante($inscripcion, $comprobante, (float) ($data['comprobante_valor'] ?? $total), $user?->id);
+                $saved = $this->attachComprobante(
+                    $inscripcion,
+                    $comprobante,
+                    (float) ($data['comprobante_valor'] ?? $total),
+                    $user?->id,
+                    isset($data['cuenta_bancaria_id']) ? (int) $data['cuenta_bancaria_id'] : null,
+                    $event,
+                );
+                $this->activityMail->notifyComprobanteSaved(
+                    $user,
+                    $event,
+                    $inscripcion,
+                    $saved,
+                );
+            } else {
+                $this->activityMail->notifyInscripcionSaved(
+                    $user,
+                    $event,
+                    $inscripcion,
+                );
             }
 
             $this->accountMail->trySendInscripcionPublica(
@@ -596,6 +622,8 @@ final class PublicEventoService
         UploadedFile $archivo,
         float $valor,
         ?int $actorId,
+        ?int $cuentaBancariaId = null,
+        ?Event $event = null,
     ): EventoInscripcionComprobante {
         $mime = $archivo->getMimeType() ?? '';
         if (! str_starts_with($mime, 'image/') && $mime !== 'application/pdf') {
@@ -614,12 +642,17 @@ final class PublicEventoService
             'uploaded_by' => $actorId,
         ]);
 
+        $cuentaId = $event
+            ? $this->cuentasBancarias->assertAccountForEvent($event, $cuentaBancariaId)
+            : $cuentaBancariaId;
+
         return EventoInscripcionComprobante::query()->create([
             'inscripcion_id' => $inscripcion->id,
             'file_id' => $file->id,
             'valor' => $valor,
+            'cuenta_bancaria_id' => $cuentaId,
             'estado' => EventoInscripcionComprobante::ESTADO_PENDIENTE,
             'subido_por' => $actorId,
-        ]);
+        ])->load(['archivo', 'cuentaBancaria']);
     }
 }

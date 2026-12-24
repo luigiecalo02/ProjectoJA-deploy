@@ -23,6 +23,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('events/tipos', [EventController::class, 'tipos']);
     Route::get('events/jueces', [EventController::class, 'jueces']);
     Route::get('events/supervisores', [EventController::class, 'supervisores']);
+    Route::get('events/coordinadores', [EventController::class, 'coordinadores']);
     Route::get('events/tipos-seguro', [EventEconomiaController::class, 'tiposSeguro']);
     Route::get('events/productos-servicios', [EventEconomiaController::class, 'productos']);
     Route::get('events/seguros/consulta', [SeguroConsultaController::class, 'index']);
@@ -58,6 +59,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('events/{event}/acompanantes/personas', [EventEconomiaController::class, 'companionPersonas']);
     Route::post('events/{event}/acompanantes/personas', [EventEconomiaController::class, 'storeCompanionPersona']);
     Route::post('events/{event}/enroll', [EventEconomiaController::class, 'enroll']);
+    Route::get('events/{event}/enroll/aviso-destinos', [EventEconomiaController::class, 'previewEnrollNotice']);
     Route::put('events/{event}/enroll-draft', [EventEconomiaController::class, 'saveEnrollDraft']);
     Route::get('events/{event}/inscripciones-revision', [EventEconomiaController::class, 'listRevision']);
     Route::get('events/{event}/productos-servicios', [EventEconomiaController::class, 'ofertasEvento']);
@@ -67,11 +69,16 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('events/{event}/evidencias', [EventParticipationController::class, 'storeEvidencia']);
     Route::post('events/{event}/evidencia-edicion', [EventParticipationController::class, 'unlockEvidenciaEdicion']);
     Route::delete('events/evidencias/{eventoEvidencia}', [EventParticipationController::class, 'destroyEvidencia']);
+    Route::post('events/{event}/valor-comprobantes', [EventParticipationController::class, 'storeValorComprobante']);
+    Route::post('events/valor-comprobantes/{eventoValorComprobante}/reemplazo', [EventParticipationController::class, 'replaceValorComprobante']);
+    Route::delete('events/valor-comprobantes/{eventoValorComprobante}', [EventParticipationController::class, 'destroyValorComprobante']);
     Route::post('events/{event}/observacion-director', [EventParticipationController::class, 'storeDirectorObservacion']);
     Route::get('events/judge/offline-pack', [EventJudgeController::class, 'offlinePack']);
     Route::get('events/{event}/judge', [EventJudgeController::class, 'show']);
     Route::get('events/{event}/judge/evaluaciones', [EventJudgeController::class, 'evaluaciones']);
     Route::post('events/{event}/calificaciones', [EventJudgeController::class, 'storeScore']);
+    Route::post('events/{event}/valor-comprobantes/{eventoValorComprobante}/rechazo', [EventJudgeController::class, 'rejectValorComprobante']);
+    Route::get('events/{event}/calificaciones/aviso-director', [EventJudgeController::class, 'previewDirectorNotice']);
     Route::post('events/{event}/calificaciones/aviso-director', [EventJudgeController::class, 'notifyDirector']);
     Route::post('events/{event}/calificaciones/evidencia-edicion', [EventJudgeController::class, 'unlockEvidence']);
     Route::post('events/{event}/judge/evidencias', [EventJudgeController::class, 'storePhoto']);

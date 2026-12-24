@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Modules\Clubs\Models\Persona;
 use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Shared\Models\StoredFile;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -14,6 +15,8 @@ class EventoEvidencia extends Model
     public const ESTADO_BORRADOR = 'borrador';
 
     public const ESTADO_ENVIADA = 'enviada';
+
+    public const TITULO_FOTO_JUEZ = 'Foto del juez';
 
     protected $table = 'evento_evidencia';
 
@@ -30,6 +33,11 @@ class EventoEvidencia extends Model
         'subido_por',
         'estado',
     ];
+
+    public function scopeEnviadas(Builder $query): Builder
+    {
+        return $query->where('estado', '!=', self::ESTADO_BORRADOR);
+    }
 
     public function evento(): BelongsTo
     {

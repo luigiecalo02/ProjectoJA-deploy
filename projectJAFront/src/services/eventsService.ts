@@ -21,6 +21,7 @@ import type {
   EventoComprobanteRevisionPayload,
   EventoInscripcionComprobante,
   EventoInscripcionComprobanteComentario,
+  EventoValorComprobante,
   EventoAcompanantePersona,
   EventoAcompanantePersonaPayload,
   CategoriaSubevento,
@@ -155,6 +156,13 @@ export const eventsService = {
     const { data } = await api.get<
       ApiEnvelope<Array<{ id: number; name: string; email?: string | null }>>
     >('/api/v1/events/supervisores')
+    return data.data ?? []
+  },
+
+  async coordinadores(): Promise<Array<{ id: number; name: string; email?: string | null }>> {
+    const { data } = await api.get<
+      ApiEnvelope<Array<{ id: number; name: string; email?: string | null }>>
+    >('/api/v1/events/coordinadores')
     return data.data ?? []
   },
 
@@ -375,16 +383,28 @@ export const eventsService = {
     return data.data
   },
 
+  async previewEnrollNotice(
+    eventId: number,
+  ): Promise<{ destinos: Array<{ rol: string; email: string; name: string }> }> {
+    const { data } = await api.get<
+      ApiEnvelope<{ destinos: Array<{ rol: string; email: string; name: string }> }>
+    >(`/api/v1/events/${eventId}/enroll/aviso-destinos`)
+    return data.data
+  },
+
   async enroll(
     eventId: number,
     payload?: EventoInscripcionEnrollPayload,
-    receipt?: { valor: number; archivo: File } | null,
+    receipt?: { valor: number; archivo: File; cuenta_bancaria_id?: number | null } | null,
   ): Promise<EventoInscripcion> {
     if (payload && receipt?.archivo) {
       const body = new FormData()
       appendEnrollPayload(body, payload)
       body.append('comprobante', await prepareUploadFile(receipt.archivo))
       body.append('comprobante_valor', String(receipt.valor))
+      if (receipt.cuenta_bancaria_id) {
+        body.append('cuenta_bancaria_id', String(receipt.cuenta_bancaria_id))
+      }
       const { data } = await api.post<ApiEnvelope<EventoInscripcion>>(
         `/api/v1/events/${eventId}/enroll`,
         body,
@@ -422,13 +442,14 @@ export const eventsService = {
 
   async uploadComprobante(
     inscripcionId: number,
-    payload: { valor: number; archivo: File; movimiento_id?: number | null },
+    payload: { valor: number; archivo: File; movimiento_id?: number | null; cuenta_bancaria_id?: number | null },
   ): Promise<EventoInscripcionComprobante> {
     const archivo = await prepareUploadFile(payload.archivo)
     const body = new FormData()
     body.append('valor', String(payload.valor))
     body.append('archivo', archivo)
     if (payload.movimiento_id) body.append('movimiento_id', String(payload.movimiento_id))
+    if (payload.cuenta_bancaria_id) body.append('cuenta_bancaria_id', String(payload.cuenta_bancaria_id))
     const { data } = await api.post<ApiEnvelope<EventoInscripcionComprobante>>(
       `/api/v1/evento-inscripciones/${inscripcionId}/comprobantes`,
       body,
@@ -443,12 +464,13 @@ export const eventsService = {
 
   async replaceComprobante(
     comprobanteId: number,
-    payload: { valor: number; archivo: File },
+    payload: { valor: number; archivo: File; cuenta_bancaria_id?: number | null },
   ): Promise<EventoInscripcionComprobante> {
     const archivo = await prepareUploadFile(payload.archivo)
     const body = new FormData()
     body.append('valor', String(payload.valor))
     body.append('archivo', archivo)
+    if (payload.cuenta_bancaria_id) body.append('cuenta_bancaria_id', String(payload.cuenta_bancaria_id))
     const { data } = await api.post<ApiEnvelope<EventoInscripcionComprobante>>(
       `/api/v1/evento-inscripcion-comprobantes/${comprobanteId}/reemplazo`,
       body,
@@ -556,6 +578,18 @@ export const eventsService = {
     return data.data
   },
 
+  async previewDirectorNotice(
+    actividadId: number,
+    organizacionId: number,
+  ): Promise<{ destinos: Array<{ rol: string; email: string; name: string }> }> {
+    const { data } = await api.get<
+      ApiEnvelope<{ destinos: Array<{ rol: string; email: string; name: string }> }>
+    >(`/api/v1/events/${actividadId}/calificaciones/aviso-director`, {
+      params: { organizacion_id: organizacionId },
+    })
+    return data.data
+  },
+
   async notifyDirector(
     actividadId: number,
     payload: { organizacion_id: number; observaciones?: string | null },
@@ -569,6 +603,60 @@ export const eventsService = {
 
   async removeEvidencia(evidenciaId: number): Promise<void> {
     await api.delete(`/api/v1/events/evidencias/${evidenciaId}`)
+  },
+
+  async uploadValorComprobante(
+    eventId: number,
+    payload: { valor: number; archivo: File; cuenta_bancaria_id?: number | null },
+  ): Promise<EventoValorComprobante> {
+    const archivo = await prepareUploadFile(payload.archivo)
+    const body = new FormData()
+    body.append('valor', String(payload.valor))
+    body.append('archivo', archivo)
+    if (payload.cuenta_bancaria_id) {
+      body.append('cuenta_bancaria_id', String(payload.cuenta_bancaria_id))
+    }
+    const { data } = await api.post<ApiEnvelope<EventoValorComprobante>>(
+      `/api/v1/events/${eventId}/valor-comprobantes`,
+      body,
+      { timeout: 120000 },
+    )
+    return data.data
+  },
+
+  async replaceValorComprobante(
+    comprobanteId: number,
+    payload: { valor: number; archivo: File; cuenta_bancaria_id?: number | null },
+  ): Promise<EventoValorComprobante> {
+    const archivo = await prepareUploadFile(payload.archivo)
+    const body = new FormData()
+    body.append('valor', String(payload.valor))
+    body.append('archivo', archivo)
+    if (payload.cuenta_bancaria_id) {
+      body.append('cuenta_bancaria_id', String(payload.cuenta_bancaria_id))
+    }
+    const { data } = await api.post<ApiEnvelope<EventoValorComprobante>>(
+      `/api/v1/events/valor-comprobantes/${comprobanteId}/reemplazo`,
+      body,
+      { timeout: 120000 },
+    )
+    return data.data
+  },
+
+  async deleteValorComprobante(comprobanteId: number): Promise<void> {
+    await api.delete(`/api/v1/events/valor-comprobantes/${comprobanteId}`)
+  },
+
+  async rejectValorComprobante(
+    eventId: number,
+    comprobanteId: number,
+    observacion?: string | null,
+  ): Promise<EventoValorComprobante> {
+    const { data } = await api.post<ApiEnvelope<EventoValorComprobante>>(
+      `/api/v1/events/${eventId}/valor-comprobantes/${comprobanteId}/rechazo`,
+      observacion ? { observacion } : {},
+    )
+    return data.data
   },
 
   async judgeOfflinePack(eventId?: number): Promise<FieldOfflinePack> {
@@ -664,6 +752,8 @@ export const eventsService = {
       puesto_entrega?: string | null
       tiempo_entrega?: string | null
       resultado_obtenido?: number | null
+      puntos_participacion?: number | null
+      notificar?: boolean
     },
   ): Promise<JudgeCalificacion> {
     const { data } = await api.post<ApiEnvelope<JudgeCalificacion>>(

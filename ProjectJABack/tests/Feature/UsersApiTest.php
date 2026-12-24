@@ -218,6 +218,71 @@ class UsersApiTest extends TestCase
         $this->assertTrue(\Illuminate\Support\Facades\Hash::check('NuevaClave1!', $user->fresh()->password));
     }
 
+    public function test_updating_user_email_also_updates_linked_persona_correo(): void
+    {
+        Sanctum::actingAs($this->admin());
+
+        $user = User::factory()->create([
+            'name' => 'Luis Castro',
+            'email' => 'luigiecalo@gmail.com',
+        ]);
+        $persona = Persona::query()->create([
+            'tipo_identificacion' => 'CC',
+            'identificacion' => 'ID-LUIS-'.uniqid(),
+            'nombre1' => 'Luis',
+            'apellido1' => 'Castro',
+            'correo' => 'luigiecalo@gmail.com2',
+        ]);
+        $user->forceFill(['persona_id' => $persona->id])->save();
+
+        $this->putJson("/api/v1/users/{$user->id}", [
+            'name' => 'Luis Castro',
+            'email' => 'luigiecalo@gmail.com',
+        ])->assertOk()
+            ->assertJsonPath('data.email', 'luigiecalo@gmail.com')
+            ->assertJsonPath('data.persona.correo', 'luigiecalo@gmail.com');
+
+        $this->assertSame('luigiecalo@gmail.com', $persona->fresh()->correo);
+
+        $this->putJson("/api/v1/users/{$user->id}", [
+            'email' => 'luis.nuevo@test.local',
+        ])->assertOk()
+            ->assertJsonPath('data.email', 'luis.nuevo@test.local')
+            ->assertJsonPath('data.persona.correo', 'luis.nuevo@test.local');
+
+        $this->assertSame('luis.nuevo@test.local', $persona->fresh()->correo);
+    }
+
+    public function test_updating_user_email_syncs_persona_even_if_another_persona_has_that_correo(): void
+    {
+        Sanctum::actingAs($this->admin());
+
+        $user = User::factory()->create(['email' => 'mio@test.local']);
+        $persona = Persona::query()->create([
+            'tipo_identificacion' => 'CC',
+            'identificacion' => 'ID-MIO-'.uniqid(),
+            'nombre1' => 'Mio',
+            'apellido1' => 'User',
+            'correo' => 'desfasado@test.local',
+        ]);
+        $user->forceFill(['persona_id' => $persona->id])->save();
+
+        Persona::query()->create([
+            'tipo_identificacion' => 'CC',
+            'identificacion' => 'ID-OTRA-'.uniqid(),
+            'nombre1' => 'Otra',
+            'apellido1' => 'Persona',
+            'correo' => 'mio@test.local',
+        ]);
+
+        $this->putJson("/api/v1/users/{$user->id}", [
+            'email' => 'mio@test.local',
+        ])->assertOk()
+            ->assertJsonPath('data.persona.correo', 'mio@test.local');
+
+        $this->assertSame('mio@test.local', $persona->fresh()->correo);
+    }
+
     private function scopedAdmin(int $organizacionId): User
     {
         $user = User::factory()->create(['email' => 'district-admin@test.local']);

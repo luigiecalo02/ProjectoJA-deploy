@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
@@ -21,8 +21,9 @@ const props = withDefaults(
     subtitle?: string
     meta?: string
     hint?: string
+    shape?: 'circle' | 'square' | 'rect'
   }>(),
-  { showRemove: false, compact: false, dense: false },
+  { showRemove: false, compact: false, dense: false, shape: 'circle' },
 )
 
 const emit = defineEmits<{
@@ -40,6 +41,9 @@ const { inputRef, openPicker } = useMediaPicker({
 const cropVisible = ref(false)
 const pendingFile = ref<File | null>(null)
 const maxBytes = 5 * 1024 * 1024
+const cropShape = computed(() => (props.shape === 'circle' ? 'circle' : 'rect'))
+const cropAspect = computed(() => (props.shape === 'rect' ? 16 / 9 : 1))
+const emptyIcon = computed(() => (props.shape === 'circle' ? 'pi pi-user' : 'pi pi-image'))
 
 function onInput(event: Event): void {
   const input = event.target as HTMLInputElement
@@ -74,7 +78,7 @@ async function onCropped(file: File): Promise<void> {
     :hint="dense ? undefined : hint === undefined ? t('media.profileHint') : hint"
     :dense="dense"
   >
-    <div class="profile" :class="{ compact }">
+    <div class="profile" :class="[shape, { compact }]">
       <button
         type="button"
         class="profile__preview"
@@ -83,7 +87,7 @@ async function onCropped(file: File): Promise<void> {
         @click="openPicker()"
       >
         <img v-if="src" :src="src" alt="" />
-        <i v-else class="pi pi-user" />
+        <i v-else :class="emptyIcon" />
         <span class="profile__cam"><i class="pi pi-camera" /></span>
       </button>
       <input
@@ -112,6 +116,8 @@ async function onCropped(file: File): Promise<void> {
   <ImageCropDialog
     :visible="cropVisible"
     :file="pendingFile"
+    :shape="cropShape"
+    :aspect-ratio="cropAspect"
     @update:visible="onCropVisible"
     @confirm="onCropped"
   />
@@ -137,9 +143,27 @@ async function onCropped(file: File): Promise<void> {
   cursor: pointer;
 }
 .compact .profile__preview { width: 7.5rem; height: 7.5rem; }
+.square .profile__preview,
+.square .profile__preview img,
+.square .profile__preview > i {
+  border-radius: 18px;
+}
+.rect .profile__preview {
+  width: min(18rem, 100%);
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+}
+.rect.compact .profile__preview {
+  width: min(13rem, 100%);
+}
+.rect .profile__preview img,
+.rect .profile__preview > i {
+  border-radius: 16px;
+}
 .profile__preview:disabled { cursor: not-allowed; opacity: 0.7; }
 .profile__preview img,
-.profile__preview > .pi-user {
+.profile__preview > i {
   display: block;
   width: 100%;
   height: 100%;
@@ -148,7 +172,7 @@ async function onCropped(file: File): Promise<void> {
   position: relative;
   z-index: 0;
 }
-.profile__preview > .pi-user {
+.profile__preview > i {
   display: grid;
   place-items: center;
   font-size: 2.4rem;

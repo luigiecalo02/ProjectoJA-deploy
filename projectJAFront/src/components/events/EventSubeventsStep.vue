@@ -18,16 +18,16 @@ import AppSearchField from '@/components/AppSearchField.vue'
 import AppStackDrawer from '@/components/drawers/AppStackDrawer.vue'
 import EventSubeventTreeNodes from '@/components/events/EventSubeventTreeNodes.vue'
 import { eventsService } from '@/services/eventsService'
+import { cuentasBancariasService } from '@/services/cuentasBancariasService'
 import { getApiErrorMessage } from '@/services/api'
 import MediaCoverUpload from '@/components/media/MediaCoverUpload.vue'
 import EventSubeventConfigTabs from '@/components/events/EventSubeventConfigTabs.vue'
+import DirectorSubeventPreview from '@/components/events/DirectorSubeventPreview.vue'
 import JuezPropagateDialog from '@/components/events/JuezPropagateDialog.vue'
 import { useJuezPropagate } from '@/composables/useJuezPropagate'
 import RichTextField from '@/components/RichTextField.vue'
-import RichTextView from '@/components/RichTextView.vue'
 import IconColorPopover from '@/components/IconColorPopover.vue'
 import IconMark from '@/components/IconMark.vue'
-import { cssColor } from '@/utils/color'
 import { clampIconSize, ICON_SIZE_DEFAULT } from '@/utils/iconSize'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import {
@@ -45,16 +45,23 @@ import type {
   EventoRolConjunto,
   EventoVisibilidad,
 } from '@/modules/events/types'
+import type { CuentaBancaria } from '@/modules/settings/types'
 import {
   addOneDay,
   dateOnly,
+  dateTimeOnly,
+  defaultEndDateTime,
+  endOfCalendarDay,
   ensureEndAfterStart,
+  ensureEndDateTimeAfterStart,
   formatDateOnly,
   toApiDate,
+  toApiDateTime,
 } from '@/modules/events/dateUtils'
 import {
   assignDirectorInfoVisibility,
   defaultDirectorInfoVisibility,
+  DIRECTOR_INFO_VISIBILITY_KEYS,
   normalizeDirectorInfoVisibility,
   type DirectorInfoVisibilityKey,
 } from '@/modules/events/directorInfoVisibility'
@@ -87,6 +94,7 @@ const props = defineProps<{
   categoriasVersion?: number
   parentCategoriaIds?: number[]
   parentCriterioIds?: number[]
+  parentCuentaBancariaIds?: number[]
 }>()
 
 const emit = defineEmits<{
@@ -121,7 +129,6 @@ const search = ref('')
 const selectedId = ref<number | null>(null)
 const rowMenu = ref<{ toggle: (event: Event) => void } | null>(null)
 const rowMenuTarget = ref<ClubEvent | null>(null)
-const detailTab = ref<'info' | 'reglas' | 'puntaje' | 'categoria'>('info')
 const materiales = ref<EventoArchivoMaterial[]>([])
 const pendingMaterialFiles = ref<File[]>([])
 const pendingYoutube = ref<Array<{ url: string; titulo?: string }>>([])
@@ -193,6 +200,7 @@ const form = reactive({
   puntos_puesto_2: null as number | null,
   puntos_puesto_3: null as number | null,
   precio: null as number | null,
+  cuenta_bancaria_ids: [] as number[],
   tipos_evidencia: [] as Array<'link' | 'pdf' | 'imagen' | 'audio' | 'video'>,
   estado: 'publicado' as string,
   visibilidad: 'organizacion' as EventoVisibilidad,
@@ -261,20 +269,30 @@ const juezOptions = computed(() =>
   })),
 )
 
+const cuentasBancarias = ref<CuentaBancaria[]>([])
+const cuentaBancariaOptions = computed(() =>
+  cuentasBancarias.value.map((item) => ({
+    label: `${item.nombre} · ${item.numero_cuenta}`,
+    value: item.id,
+  })),
+)
+
+function inheritedCuentaBancariaIds(): number[] {
+  return [...(props.parentCuentaBancariaIds ?? [])]
+}
+
+function cuentasFromEvent(item: ClubEvent): number[] {
+  if (item.cuenta_bancaria_ids?.length) return [...item.cuenta_bancaria_ids]
+  if (item.cuenta_bancaria_id) return [item.cuenta_bancaria_id]
+  return []
+}
+
 const supervisorOptions = computed(() =>
   supervisores.value.map((s) => ({
     ...s,
     label: s.email ? `${s.name} (${s.email})` : s.name,
   })),
 )
-
-function peopleNames(
-  people: Array<{ id: number; name: string }> | null | undefined,
-  emptyLabel: string,
-): string {
-  if (!people?.length) return emptyLabel
-  return people.map((p) => p.name).join(', ')
-}
 
 function mixtoExceedsTotalMax(row: {
   participantes_max?: number | null
@@ -291,47 +309,6 @@ function mixtoExceedsTotalMax(row: {
   if (row.participantes_max_f != null && row.participantes_max_f > cap) return true
   return false
 }
-
-function quotaRange(min?: number | null, max?: number | null): string {
-  if (min == null && max == null) return '—'
-  if (max == null) return String(min ?? '—')
-  return `${min ?? '—'}–${max}`
-}
-
-function participantesQuotaLabel(item: {
-  participantes_genero?: string | null
-  participantes_min?: number | null
-  participantes_max?: number | null
-  participantes_min_m?: number | null
-  participantes_max_m?: number | null
-  participantes_min_f?: number | null
-  participantes_max_f?: number | null
-}): string {
-  if (item.participantes_genero === 'M') {
-    return `${quotaRange(item.participantes_min, item.participantes_max)} · ${t('events.wizard.subParticipantsGenderM')}`
-  }
-  if (item.participantes_genero === 'F') {
-    return `${quotaRange(item.participantes_min, item.participantes_max)} · ${t('events.wizard.subParticipantsGenderF')}`
-  }
-  if (item.participantes_genero === 'mixto') {
-    const gender = `${t('events.wizard.subParticipantsGenderMixto')} · M ${quotaRange(item.participantes_min_m, item.participantes_max_m)} / F ${quotaRange(item.participantes_min_f, item.participantes_max_f)}`
-    return item.participantes_max != null
-      ? `${gender} · ${t('events.wizard.subParticipantsMaxTotal')} ${item.participantes_max}`
-      : gender
-  }
-  if (item.participantes_genero === 'cualquiera') {
-    return `${quotaRange(item.participantes_min, item.participantes_max)} · ${t('events.wizard.subParticipantsGenderCualquiera')}`
-  }
-  return quotaRange(item.participantes_min, item.participantes_max)
-}
-
-const evidenciaTipoOptions = computed(() => [
-  { key: 'link' as const, label: t('events.wizard.subEvidenceLink') },
-  { key: 'pdf' as const, label: t('events.wizard.subEvidencePdf') },
-  { key: 'imagen' as const, label: t('events.wizard.subEvidenceImage') },
-  { key: 'audio' as const, label: t('events.wizard.subEvidenceAudio') },
-  { key: 'video' as const, label: t('events.wizard.subEvidenceVideo') },
-])
 
 const categoriasDisponibles = computed(() => {
   const allowed = props.parentCategoriaIds ?? []
@@ -382,13 +359,6 @@ function toggleEvidenciaTipo(tipo: 'link' | 'pdf' | 'imagen' | 'audio' | 'video'
   if (set.has(tipo)) set.delete(tipo)
   else set.add(tipo)
   form.tipos_evidencia = [...set]
-}
-
-function evidenciaTiposLabel(tipos: string[] | null | undefined): string {
-  if (!tipos?.length) return '—'
-  return tipos
-    .map((tipo) => evidenciaTipoOptions.value.find((o) => o.key === tipo)?.label || tipo)
-    .join(', ')
 }
 
 const filtered = computed(() => {
@@ -533,7 +503,6 @@ function toggleChildren(id: number): void {
 
 function selectItem(item: ClubEvent): void {
   selectedId.value = item.id
-  detailTab.value = 'info'
 }
 
 const rowMenuItems = computed<MenuItem[]>(() => {
@@ -685,12 +654,12 @@ function applyParentDefaults(): void {
   const start = dateOnly(contextStartsAt())
   const end = dateOnly(contextEndsAt())
   form.starts_at = start
-  form.ends_at = end
   form.visibilidad = contextVisibilidad.value
   form.juez_ids = contextJuezIds()
   form.supervisor_ids = contextSupervisorIds()
   opts.esEnSitio = contextEsEnSitio()
   opts.manejaFechaFin = contextManejaFechaFin()
+  form.ends_at = opts.manejaFechaFin ? defaultEndDateTime(contextEndsAt()) : end
   assignDirectorInfoVisibility(form.visibilidad_director, contextDirectorVisibility())
 }
 
@@ -707,6 +676,20 @@ function isoToApiDate(iso: string): string {
   const d = dateOnly(iso)
   if (!d) return toApiDate(null)
   return toApiDate(d)
+}
+
+function isoToApiDateTime(iso: string): string {
+  const d = dateTimeOnly(iso)
+  if (!d) return toApiDateTime(null)
+  return toApiDateTime(d)
+}
+
+function pickerMaxDate(value: string | Date | null | undefined): Date | undefined {
+  const day = dateOnly(value)
+  if (!day) return undefined
+  const dt = dateTimeOnly(value)
+  if (dt && (dt.getHours() !== 0 || dt.getMinutes() !== 0)) return dt
+  return endOfCalendarDay(day)
 }
 
 function resolveStartDate(): Date {
@@ -726,7 +709,7 @@ function resolveStartDate(): Date {
  */
 function resolveEndDateForSave(start: Date): Date {
   if (opts.manejaFechaFin && form.ends_at) {
-    const chosen = dateOnly(form.ends_at)
+    const chosen = dateTimeOnly(form.ends_at)
     if (chosen) return chosen
   }
   const parentEnd = dateOnly(contextEndsAt())
@@ -744,16 +727,19 @@ function datesFitParent(start: Date, end: Date): boolean {
   const min = dateOnly(contextStartsAt())
   const max = dateOnly(contextEndsAt())
   if (!min || !max) return true
-  return start.getTime() >= min.getTime() && end.getTime() <= max.getTime()
+  const startDay = dateOnly(start)
+  const endDay = dateOnly(end)
+  if (!startDay || !endDay) return true
+  return startDay.getTime() >= min.getTime() && endDay.getTime() <= max.getTime()
 }
 
 const parentMinDate = computed(() => dateOnly(contextStartsAt()) ?? undefined)
-const parentMaxDate = computed(() => dateOnly(contextEndsAt()) ?? undefined)
+const parentMaxDate = computed(() => pickerMaxDate(contextEndsAt()))
 const childMinDate = computed(
   () => dateOnly(form.starts_at) || dateOnly(contextStartsAt()) || undefined,
 )
 const childMaxDate = computed(
-  () => dateOnly(form.ends_at) || dateOnly(contextEndsAt()) || undefined,
+  () => pickerMaxDate(form.ends_at) || pickerMaxDate(contextEndsAt()),
 )
 
 async function loadChildItems(parentId: number | null): Promise<void> {
@@ -807,6 +793,7 @@ const childForm = reactive({
   puntos_puesto_2: null as number | null,
   puntos_puesto_3: null as number | null,
   precio: null as number | null,
+  cuenta_bancaria_ids: [] as number[],
   tipos_evidencia: [] as Array<'link' | 'pdf' | 'imagen' | 'audio' | 'video'>,
   estado: 'publicado' as string,
   juez_ids: [] as number[],
@@ -916,7 +903,7 @@ function resetChildForm(): void {
   childForm.puntaje_por_participar = false
   childForm.criterios_compartidos = true
   childForm.starts_at = dateOnly(form.starts_at) || dateOnly(contextStartsAt())
-  childForm.ends_at = dateOnly(form.ends_at) || dateOnly(contextEndsAt())
+  childForm.ends_at = defaultEndDateTime(form.ends_at) || defaultEndDateTime(contextEndsAt())
   childForm.requiere_puesto_entrega = false
   childForm.requiere_tiempo_entrega = false
   childForm.criterio_tiempo = null
@@ -943,6 +930,9 @@ function resetChildForm(): void {
   childForm.puntos_puesto_2 = 7
   childForm.puntos_puesto_3 = 5
   childForm.precio = null
+  childForm.cuenta_bancaria_ids = form.cuenta_bancaria_ids.length
+    ? [...form.cuenta_bancaria_ids]
+    : inheritedCuentaBancariaIds()
   childForm.tipos_evidencia = ['link', 'pdf', 'imagen', 'audio', 'video']
   childForm.estado = 'publicado'
   childForm.juez_ids = [...form.juez_ids]
@@ -975,7 +965,10 @@ function fillChildFromEvent(item: ClubEvent): void {
   childForm.puntaje_por_participar = !!item.puntaje_por_participar
   childForm.criterios_compartidos = item.criterios_compartidos !== false
   childForm.starts_at = dateOnly(item.starts_at) || dateOnly(form.starts_at)
-  childForm.ends_at = dateOnly(item.ends_at) || dateOnly(form.ends_at)
+  childForm.ends_at =
+    item.maneja_fecha_fin
+      ? defaultEndDateTime(item.ends_at) || defaultEndDateTime(form.ends_at)
+      : dateOnly(item.ends_at) || dateOnly(form.ends_at)
   childForm.requiere_puesto_entrega = !!item.requiere_puesto_entrega
   childForm.requiere_tiempo_entrega = !!item.requiere_tiempo_entrega || item.tiempo_estimado_minutos != null
   childForm.criterio_tiempo =
@@ -1018,6 +1011,7 @@ function fillChildFromEvent(item: ClubEvent): void {
   childForm.puntos_puesto_2 = item.puntos_puesto_2 ?? null
   childForm.puntos_puesto_3 = item.puntos_puesto_3 ?? null
   childForm.precio = item.precio ?? null
+  childForm.cuenta_bancaria_ids = cuentasFromEvent(item)
   childForm.tipos_evidencia = (item.tipos_evidencia || []).filter(
     (tipo): tipo is 'link' | 'pdf' | 'imagen' | 'audio' | 'video' =>
       tipo === 'link' ||
@@ -1106,7 +1100,7 @@ async function openEditNested(item: ClubEvent): Promise<void> {
 
 function resolveChildEndDate(start: Date): Date {
   if (childOpts.manejaFechaFin && childForm.ends_at) {
-    const chosen = dateOnly(childForm.ends_at)
+    const chosen = dateTimeOnly(childForm.ends_at)
     if (chosen) return chosen
   }
   const parentEnd = dateOnly(form.ends_at) || dateOnly(contextEndsAt())
@@ -1174,12 +1168,16 @@ async function saveChildSubevent(): Promise<void> {
     const end = resolveChildEndDate(start)
     const parentStart = dateOnly(form.starts_at) || dateOnly(contextStartsAt())
     const parentEnd = dateOnly(form.ends_at) || dateOnly(contextEndsAt())
+    const startDay = dateOnly(start)
+    const endDay = dateOnly(end)
     if (
       childOpts.manejaFechaFin &&
       childOpts.esEnSitio &&
       parentStart &&
       parentEnd &&
-      (start.getTime() < parentStart.getTime() || end.getTime() > parentEnd.getTime())
+      startDay &&
+      endDay &&
+      (startDay.getTime() < parentStart.getTime() || endDay.getTime() > parentEnd.getTime())
     ) {
       childError.value = t('events.subDatesOutOfRange')
       return
@@ -1288,6 +1286,8 @@ async function saveChildSubevent(): Promise<void> {
       puntos_puesto_3: childOpts.premiaPuestos ? childForm.puntos_puesto_3 : null,
       requiere_pago: childOpts.tieneValor,
       precio: childOpts.tieneValor ? childForm.precio : null,
+      cuenta_bancaria_ids: childOpts.tieneValor ? [...childForm.cuenta_bancaria_ids] : [],
+      cuenta_bancaria_id: childOpts.tieneValor ? (childForm.cuenta_bancaria_ids[0] ?? null) : null,
       requiere_evidencia: childOpts.requiereEvidencia,
       tipos_evidencia: childOpts.requiereEvidencia ? [...childForm.tipos_evidencia] : null,
       juez_ids: [...childForm.juez_ids],
@@ -1307,7 +1307,7 @@ async function saveChildSubevent(): Promise<void> {
       es_en_sitio: childOpts.esEnSitio,
       tiene_subeventos: false,
       starts_at: toApiDate(start),
-      ends_at: toApiDate(end),
+      ends_at: childOpts.manejaFechaFin ? toApiDateTime(end) : toApiDate(end),
       cupo_ilimitado: true,
       icono: childVisualKind.value === 'icono' ? childForm.icono || 'pi pi-calendar' : null,
       color: childVisualKind.value === 'icono' ? childForm.color || null : null,
@@ -1410,6 +1410,7 @@ function resetForm(): void {
   form.puntos_puesto_2 = 7
   form.puntos_puesto_3 = 5
   form.precio = null
+  form.cuenta_bancaria_ids = inheritedCuentaBancariaIds()
   form.tipos_evidencia = ['link', 'pdf', 'imagen', 'audio', 'video']
   form.estado = 'publicado'
   assignedCriterioIds.value = []
@@ -1454,7 +1455,10 @@ function openCreateChild(item: ClubEvent): void {
   childHostCategoriaId.value = item.categoria_subevento_id ?? null
   resetChildForm()
   childForm.starts_at = dateOnly(item.starts_at) || dateOnly(contextStartsAt())
-  childForm.ends_at = dateOnly(item.ends_at) || dateOnly(contextEndsAt())
+  childForm.ends_at =
+    item.maneja_fecha_fin
+      ? defaultEndDateTime(item.ends_at) || defaultEndDateTime(contextEndsAt())
+      : dateOnly(item.ends_at) || dateOnly(contextEndsAt())
   childForm.reglas = item.reglas || childForm.reglas
   childForm.juez_ids = [...(item.juez_ids ?? item.jueces?.map((j) => j.id) ?? childForm.juez_ids)]
   childForm.supervisor_ids = [
@@ -1476,7 +1480,7 @@ function openEdit(item: ClubEvent): void {
   form.puntaje_por_participar = !!item.puntaje_por_participar
   form.criterios_compartidos = item.criterios_compartidos !== false
   form.starts_at = dateOnly(item.starts_at)
-  form.ends_at = dateOnly(item.ends_at)
+  form.ends_at = item.maneja_fecha_fin ? defaultEndDateTime(item.ends_at) : dateOnly(item.ends_at)
   form.tiempo_estimado_minutos = item.tiempo_estimado_minutos ?? null
   form.requiere_puesto_entrega = !!item.requiere_puesto_entrega
   form.requiere_tiempo_entrega = !!item.requiere_tiempo_entrega || item.tiempo_estimado_minutos != null
@@ -1520,6 +1524,7 @@ function openEdit(item: ClubEvent): void {
   form.puntos_puesto_2 = item.puntos_puesto_2 ?? null
   form.puntos_puesto_3 = item.puntos_puesto_3 ?? null
   form.precio = item.precio ?? null
+  form.cuenta_bancaria_ids = cuentasFromEvent(item)
   form.tipos_evidencia = (item.tipos_evidencia || []).filter(
     (tipo): tipo is 'link' | 'pdf' | 'imagen' | 'audio' | 'video' =>
       tipo === 'link' ||
@@ -1628,24 +1633,6 @@ function asRolConjunto(value: unknown): EventoRolConjunto | null {
     : null
 }
 
-function nivelConjuntoLabel(nivel: string | null | undefined): string {
-  if (!nivel) return '—'
-  return nivelConjuntoOptions.value.find((o) => o.value === nivel)?.label || nivel
-}
-
-function rolConjuntoLabel(rol: string | null | undefined): string {
-  if (!rol) return '—'
-  return rolConjuntoOptions.value.find((o) => o.value === rol)?.label || rol
-}
-
-function conjuntoSummary(nivel: string | null | undefined, rol: string | null | undefined): string {
-  const nivelLabel = nivelConjuntoLabel(nivel)
-  const rolLabel = rolConjuntoLabel(rol)
-  if (!rol) return nivelLabel
-  return `${nivelLabel} · ${rolLabel}`
-}
-
-
 async function load(): Promise<void> {
   if (!activeParentId.value) {
     items.value = []
@@ -1732,13 +1719,13 @@ async function saveSubevent(keepDrawerOpen = false): Promise<number | null> {
     // Si solo se gestiona fecha fin y queda antes del inicio heredado del padre,
     // alinear starts_at para no fallar after_or_equal ni pisar la fecha elegida.
     if (opts.manejaFechaFin && form.ends_at) {
-      const chosenEnd = dateOnly(form.ends_at)
+      const chosenEnd = dateTimeOnly(form.ends_at)
       if (chosenEnd) {
         endDate = chosenEnd
         if (!controlsOwnStart && startDate.getTime() > endDate.getTime()) {
-          startDate = endDate
+          startDate = dateOnly(endDate) || startDate
         } else if (controlsOwnStart) {
-          endDate = ensureEndAfterStart(startDate, endDate)
+          endDate = ensureEndDateTimeAfterStart(startDate, endDate)
         }
       }
     } else {
@@ -1862,6 +1849,8 @@ async function saveSubevent(keepDrawerOpen = false): Promise<number | null> {
       puntos_puesto_3: opts.premiaPuestos ? form.puntos_puesto_3 : null,
       requiere_pago: opts.tieneValor,
       precio: opts.tieneValor ? form.precio : null,
+      cuenta_bancaria_ids: opts.tieneValor ? [...form.cuenta_bancaria_ids] : [],
+      cuenta_bancaria_id: opts.tieneValor ? (form.cuenta_bancaria_ids[0] ?? null) : null,
       requiere_evidencia: opts.requiereEvidencia,
       tipos_evidencia: opts.requiereEvidencia ? [...form.tipos_evidencia] : null,
       juez_ids: [...form.juez_ids],
@@ -1882,7 +1871,7 @@ async function saveSubevent(keepDrawerOpen = false): Promise<number | null> {
       es_en_sitio: opts.esEnSitio,
       tiene_subeventos: opts.tieneSubeventos,
       starts_at: toApiDate(startDate),
-      ends_at: toApiDate(endDate),
+      ends_at: opts.manejaFechaFin ? toApiDateTime(endDate) : toApiDate(endDate),
       cupo_ilimitado: true,
       icono: visualKind.value === 'icono' ? form.icono || 'pi pi-calendar' : null,
       color: visualKind.value === 'icono' ? form.color || null : null,
@@ -1993,7 +1982,7 @@ async function patchSelectedEstado(estado: string): Promise<void> {
     await eventsService.update(selected.value.id, {
       name: selected.value.name,
       starts_at: isoToApiDate(selected.value.starts_at),
-      ends_at: isoToApiDate(selected.value.ends_at),
+      ends_at: isoToApiDateTime(selected.value.ends_at),
       estado,
       is_active: subeventEstadoIsActive(estado),
     })
@@ -2002,6 +1991,8 @@ async function patchSelectedEstado(estado: string): Promise<void> {
     errorMessage.value = getApiErrorMessage(error)
   }
 }
+
+const directorVisibilityKeys = DIRECTOR_INFO_VISIBILITY_KEYS
 
 function selectedDirectorVisible(key: DirectorInfoVisibilityKey): boolean {
   return normalizeDirectorInfoVisibility(selected.value?.visibilidad_director)[key]
@@ -2018,7 +2009,7 @@ async function patchSelectedDirectorVisibility(
     await eventsService.update(selected.value.id, {
       name: selected.value.name,
       starts_at: isoToApiDate(selected.value.starts_at),
-      ends_at: isoToApiDate(selected.value.ends_at),
+      ends_at: isoToApiDateTime(selected.value.ends_at),
       visibilidad_director: next,
     })
     await load()
@@ -2415,7 +2406,9 @@ watch(
   (on) => {
     if (on && !form.ends_at) {
       const start = resolveStartDate()
-      form.ends_at = ensureEndAfterStart(start, dateOnly(contextEndsAt()) || addOneDay(start))
+      form.ends_at =
+        defaultEndDateTime(contextEndsAt()) ||
+        endOfCalendarDay(ensureEndAfterStart(start, addOneDay(start)))
     }
   },
 )
@@ -2511,6 +2504,11 @@ async function loadCategorias(): Promise<void> {
 
 onMounted(async () => {
   await loadCategorias()
+  try {
+    cuentasBancarias.value = await cuentasBancariasService.list({ activas: true })
+  } catch {
+    cuentasBancarias.value = []
+  }
   await load()
 })
 
@@ -2774,30 +2772,7 @@ onBeforeUnmount(() => {
         </div>
 
         <aside v-if="selected" class="sub-detail">
-          <div v-if="showsImage(selected)" class="sub-detail__media">
-            <img :src="selected.image_url" :alt="selected.name" />
-          </div>
-          <div class="sub-detail__head">
-            <span
-              v-if="!showsImage(selected)"
-              class="sub-name__icon sub-name__icon--lg"
-              :style="iconStyleFor(selected, 52)"
-            >
-              <IconMark :icono="iconFor(selected)" />
-            </span>
-            <div>
-              <h3>{{ selected.name }}</h3>
-              <span
-                v-if="selected.categoria_subevento"
-                class="cat-pill"
-                :style="{
-                  color: cssColor(selected.categoria_subevento.color),
-                  borderColor: cssColor(selected.categoria_subevento.color),
-                }"
-              >
-                {{ selected.categoria_subevento.nombre }}
-              </span>
-            </div>
+          <div class="sub-detail__admin">
             <Select
               :model-value="selected.estado"
               :options="estadoOptions"
@@ -2806,284 +2781,22 @@ onBeforeUnmount(() => {
               class="sub-detail__estado"
               @update:model-value="patchSelectedEstado"
             />
-          </div>
-
-          <div class="sub-tabs">
-            <button type="button" :class="{ 'is-active': detailTab === 'info' }" @click="detailTab = 'info'">
-              {{ t('events.wizard.subTabInfo') }}
-            </button>
-            <button type="button" :class="{ 'is-active': detailTab === 'reglas' }" @click="detailTab = 'reglas'">
-              {{ t('events.wizard.subTabRules') }}
-            </button>
-            <button type="button" :class="{ 'is-active': detailTab === 'puntaje' }" @click="detailTab = 'puntaje'">
-              {{ t('events.wizard.subTabScore') }}
-            </button>
-            <button
-              type="button"
-              :class="{ 'is-active': detailTab === 'categoria' }"
-              @click="detailTab = 'categoria'"
-            >
-              {{ t('events.wizard.subTabCategory') }}
-            </button>
-          </div>
-
-          <div v-show="detailTab === 'info'" class="sub-detail__body">
-            <h4>{{ t('events.wizard.shortDescription') }}</h4>
-            <p>{{ selected.descripcion || t('events.wizard.previewPending') }}</p>
             <p class="pj-muted sub-detail__director-lead">{{ t('events.wizard.subDirectorVisibleLead') }}</p>
-            <ul class="meta-list">
-              <li v-if="selected.puntaje_por_participar">
-                <i class="pi pi-verified" />
-                <span>{{ t('events.wizard.subOptScoreByParticipation') }}</span>
-                <strong>{{ t('common.yes') }}</strong>
-              </li>
-              <li
-                v-if="selected.puntaje_maximo != null || selected.es_calificable || selected.puntaje_desde_hijos"
-                class="has-director-check"
-              >
-                <i class="pi pi-star" />
-                <span>
-                  {{
-                    selected.puntaje_por_participar
-                      ? t('events.wizard.subOptScoreByParticipation')
-                      : t('events.wizard.subColScore')
-                  }}
-                </span>
-                <strong>
-                  {{ Number(selected.puntaje_maximo || 0) }} pts
-                  <template v-if="selected.puntaje_desde_hijos">
-                    · {{ t('events.wizard.subScoreFromChildrenBadge') }}
-                  </template>
-                </strong>
+            <ul class="director-vis-chips">
+              <li v-for="key in directorVisibilityKeys" :key="key">
                 <Checkbox
-                  :model-value="selectedDirectorVisible('puntaje')"
+                  :model-value="selectedDirectorVisible(key)"
                   binary
+                  :input-id="`dir-vis-${key}`"
                   :title="t('events.wizard.subDirectorVisibleCheck')"
-                  @update:model-value="(value) => patchSelectedDirectorVisibility('puntaje', Boolean(value))"
+                  @update:model-value="(value) => patchSelectedDirectorVisibility(key, Boolean(value))"
                 />
-              </li>
-              <li class="has-director-check">
-                <i class="pi pi-bookmark" />
-                <span>{{ t('events.tipoEvento') }}</span>
-                <strong>{{ selected.tipo_evento?.nombre || '—' }}</strong>
-                <Checkbox
-                  :model-value="selectedDirectorVisible('tipo_evento')"
-                  binary
-                  :title="t('events.wizard.subDirectorVisibleCheck')"
-                  @update:model-value="(value) => patchSelectedDirectorVisibility('tipo_evento', Boolean(value))"
-                />
-              </li>
-              <li class="has-director-check">
-                <i class="pi pi-tag" />
-                <span>{{ t('events.wizard.subColCategory') }}</span>
-                <strong>{{ selected.categoria_subevento?.nombre || '—' }}</strong>
-                <Checkbox
-                  :model-value="selectedDirectorVisible('categoria')"
-                  binary
-                  :title="t('events.wizard.subDirectorVisibleCheck')"
-                  @update:model-value="(value) => patchSelectedDirectorVisibility('categoria', Boolean(value))"
-                />
-              </li>
-              <li v-if="selected.requiere_puesto_entrega">
-                <i class="pi pi-map-marker" />
-                <span>{{ t('events.wizard.subPuestoEntrega') }}</span>
-                <strong>{{ t('common.yes') }}</strong>
-              </li>
-              <li v-if="selected.requiere_tiempo_entrega">
-                <i class="pi pi-clock" />
-                <span>{{ t('events.wizard.subTiempoEntrega') }}</span>
-                <strong>
-                  {{
-                    [
-                      selected.criterio_tiempo === 'mayor'
-                        ? t('events.wizard.subTiempoMayor')
-                        : t('events.wizard.subTiempoMenor'),
-                      selected.modo_captura_tiempo === 'cronometro'
-                        ? t('events.wizard.subTiempoCronometro')
-                        : t('events.wizard.subTiempoDigitar'),
-                    ].join(' · ')
-                  }}
-                </strong>
-              </li>
-              <li v-if="selected.resultado_esperado != null">
-                <i class="pi pi-check-square" />
-                <span>{{ t('events.wizard.subResultadoEsperado') }}</span>
-                <strong>
-                  {{ selected.resultado_esperado }}
-                  <template v-if="selected.resultado_esperado_etiqueta">
-                    {{ selected.resultado_esperado_etiqueta }}
-                  </template>
-                </strong>
-              </li>
-              <li v-if="selected.mostrar_resultados_participantes === false">
-                <i class="pi pi-eye-slash" />
-                <span>{{ t('events.wizard.subMostrarResultados') }}</span>
-                <strong>{{ t('common.no') }}</strong>
-              </li>
-              <li
-                v-if="
-                  selected.participantes_min != null ||
-                  selected.participantes_max != null ||
-                  selected.participantes_genero != null
-                "
-              >
-                <i class="pi pi-users" />
-                <span>{{ t('events.wizard.subParticipants') }}</span>
-                <strong>{{ participantesQuotaLabel(selected) }}</strong>
-              </li>
-              <li v-if="selected.fecha_limite_inscripcion">
-                <i class="pi pi-calendar" />
-                <span>{{ t('events.wizard.enrollmentDeadline') }}</span>
-                <strong>{{ formatDateOnly(selected.fecha_limite_inscripcion) }}</strong>
-              </li>
-              <li v-if="selected.es_conjunto">
-                <i class="pi pi-share-alt" />
-                <span>{{ t('events.wizard.subOptJoint') }}</span>
-                <strong>{{ conjuntoSummary(selected.nivel_conjunto, selected.rol_conjunto) }}</strong>
-              </li>
-              <li v-if="selected.maneja_fecha_fin" class="has-director-check">
-                <i class="pi pi-calendar-times" />
-                <span>{{ t('events.endsAt') }}</span>
-                <strong>
-                  {{
-                    selected.ends_at
-                      ? formatDateOnly(selected.ends_at)
-                      : '—'
-                  }}
-                </strong>
-                <Checkbox
-                  :model-value="selectedDirectorVisible('fecha_fin')"
-                  binary
-                  :title="t('events.wizard.subDirectorVisibleCheck')"
-                  @update:model-value="(value) => patchSelectedDirectorVisibility('fecha_fin', Boolean(value))"
-                />
-              </li>
-              <li v-if="selected.maneja_fecha_fin">
-                <i class="pi pi-lock" />
-                <span>{{ t('events.wizard.subOptEditAfterEnd') }}</span>
-                <strong>
-                  {{
-                    selected.permite_editar_despues_fin
-                      ? t('events.wizard.subFlagEditAfterEndYes')
-                      : t('events.wizard.subFlagEditAfterEndNo')
-                  }}
-                </strong>
-              </li>
-              <li v-if="selected.maneja_penalizaciones">
-                <i class="pi pi-exclamation-triangle" />
-                <span>{{ t('events.wizard.subOptPenalties') }}</span>
-                <strong>
-                  −{{ Number(selected.puntos_penalizacion || 0) }} pts
-                  <template v-if="selected.reglas_penalizacion">
-                    · {{ selected.reglas_penalizacion }}
-                  </template>
-                </strong>
-              </li>
-              <li v-if="selected.premia_puestos">
-                <i class="pi pi-trophy" />
-                <span>{{ t('events.wizard.subOptPlacement') }}</span>
-                <strong>
-                  {{
-                    t('events.wizard.subPlacementSummary', {
-                      first: Number(selected.puntos_puesto_1 || 0),
-                      second: Number(selected.puntos_puesto_2 || 0),
-                      third: Number(selected.puntos_puesto_3 || 0),
-                    })
-                  }}
-                </strong>
-              </li>
-              <li v-if="selected.requiere_pago || selected.precio != null">
-                <i class="pi pi-dollar" />
-                <span>{{ t('events.wizard.subOptValue') }}</span>
-                <strong>{{ Number(selected.precio || 0).toLocaleString('es-ES', { style: 'currency', currency: 'USD' }) }}</strong>
-              </li>
-              <li v-if="selected.requiere_evidencia">
-                <i class="pi pi-paperclip" />
-                <span>{{ t('events.wizard.subOptEvidence') }}</span>
-                <strong>{{ evidenciaTiposLabel(selected.tipos_evidencia) }}</strong>
-              </li>
-              <li class="has-director-check">
-                <i class="pi pi-user" />
-                <span>{{ t('events.wizard.subJudge') }}</span>
-                <strong>
-                  {{
-                    peopleNames(
-                      selected.jueces_heredados
-                        ? selected.jueces_efectivos
-                        : selected.jueces,
-                      selected.jueces_heredados
-                        ? t('events.wizard.subJudgeInherited')
-                        : t('events.wizard.subJudgeEmpty'),
-                    )
-                  }}
-                </strong>
-                <Checkbox
-                  :model-value="selectedDirectorVisible('jueces')"
-                  binary
-                  :title="t('events.wizard.subDirectorVisibleCheck')"
-                  @update:model-value="(value) => patchSelectedDirectorVisibility('jueces', Boolean(value))"
-                />
-              </li>
-              <li class="has-director-check">
-                <i class="pi pi-eye" />
-                <span>{{ t('events.wizard.subSupervisor') }}</span>
-                <strong>
-                  {{
-                    peopleNames(
-                      selected.supervisores_heredados
-                        ? selected.supervisores_efectivos
-                        : selected.supervisores,
-                      selected.supervisores_heredados
-                        ? t('events.wizard.subSupervisorInherited')
-                        : t('events.wizard.subSupervisorEmpty'),
-                    )
-                  }}
-                </strong>
-                <Checkbox
-                  :model-value="selectedDirectorVisible('supervisores')"
-                  binary
-                  :title="t('events.wizard.subDirectorVisibleCheck')"
-                  @update:model-value="(value) => patchSelectedDirectorVisibility('supervisores', Boolean(value))"
-                />
+                <label :for="`dir-vis-${key}`">{{ t(`events.wizard.subDirectorVisible.${key}`) }}</label>
               </li>
             </ul>
-            <div class="tips-mini">
-              <i class="pi pi-lightbulb" />
-              <p>{{ t('events.wizard.subTip') }}</p>
-            </div>
           </div>
 
-          <div v-show="detailTab === 'reglas'" class="sub-detail__body">
-            <RichTextView :html="selected.reglas" :empty="t('events.wizard.subNoRules')" />
-          </div>
-          <div v-show="detailTab === 'puntaje'" class="sub-detail__body">
-            <p>
-              <strong>{{ Number(selected.puntaje_maximo || 0) }}</strong>
-              {{ t('events.wizard.subPointsLabel') }}
-            </p>
-          </div>
-          <div v-show="detailTab === 'categoria'" class="sub-detail__body">
-            <p>{{ selected.categoria_subevento?.nombre || '—' }}</p>
-          </div>
-
-          <div class="sub-detail__actions">
-            <Button
-              type="button"
-              :label="t('events.wizard.subAddChild')"
-              icon="pi pi-plus"
-              outlined
-              @click="openCreateChild(selected)"
-            />
-            <Button type="button" :label="t('common.edit')" icon="pi pi-pencil" outlined @click="openEdit(selected)" />
-            <Button
-              type="button"
-              :label="t('events.wizard.subDuplicate')"
-              icon="pi pi-copy"
-              outlined
-              :loading="!!selected && duplicatingId === selected.id"
-              @click="duplicateSubevent(selected)"
-            />
-          </div>
+          <DirectorSubeventPreview :event="selected" />
         </aside>
       </div>
     </template>
@@ -3186,6 +2899,7 @@ onBeforeUnmount(() => {
           :participantes-genero-options="participantesGeneroOptions"
           :nivel-conjunto-options="nivelConjuntoOptions"
           :rol-conjunto-options="rolConjuntoOptions"
+          :cuenta-bancaria-options="cuentaBancariaOptions"
           :materiales="materiales"
           :event-id="editingId"
           :children-score-sum="childrenScoreSum"
@@ -3344,6 +3058,7 @@ onBeforeUnmount(() => {
           :participantes-genero-options="participantesGeneroOptions"
           :nivel-conjunto-options="nivelConjuntoOptions"
           :rol-conjunto-options="rolConjuntoOptions"
+          :cuenta-bancaria-options="cuentaBancariaOptions"
           :materiales="childMateriales"
           :event-id="childEditingId"
           hide-children
@@ -3841,9 +3556,38 @@ onBeforeUnmount(() => {
   color: var(--pj-text);
 }
 
+.sub-detail__admin {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
 .sub-detail__estado {
-  margin-left: auto;
+  margin-left: 0;
+  width: 100%;
   min-width: 8rem;
+}
+
+.director-vis-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.75rem;
+}
+
+.director-vis-chips li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  color: #071e48;
+}
+
+.director-vis-chips label {
+  color: #071e48;
+  cursor: pointer;
 }
 
 .sub-tabs--options button.has-config::after {
@@ -3928,14 +3672,6 @@ onBeforeUnmount(() => {
 
 .tips-mini p {
   margin: 0;
-}
-
-.sub-detail__actions {
-  margin-top: auto;
-  padding-top: 0.5rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
 }
 
 .sub-form {

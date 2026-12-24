@@ -3,6 +3,7 @@
 namespace App\Modules\Events\Http\Controllers;
 
 use App\Modules\Events\Models\Event;
+use App\Modules\Events\Models\EventoValorComprobante;
 use App\Modules\Events\Services\EventActivityMailService;
 use App\Modules\Events\Services\EventJudgeService;
 use App\Modules\Shared\Http\Responses\ApiResponse;
@@ -75,17 +76,54 @@ final class EventJudgeController
             'puesto_entrega' => ['nullable', 'string', 'max:80'],
             'tiempo_entrega' => ['nullable', 'string', 'regex:/^\d{1,3}:[0-5]\d\.\d{2}$/'],
             'resultado_obtenido' => ['nullable', 'integer', 'min:0'],
+            'puntos_participacion' => ['nullable', 'numeric', 'min:0'],
+            'notificar' => ['sometimes', 'boolean'],
         ]);
 
         $calificacion = $this->service->saveScore($request->user(), $event, $data);
-        $calificacion['notificaciones'] = $this->activityMail->notifyScoreSaved(
-            $request->user(),
-            $event,
-            (int) $data['organizacion_id'],
-            $calificacion,
-        );
+        $notificar = $request->boolean('notificar', true);
+        $calificacion['notificaciones'] = $notificar
+            ? $this->activityMail->notifyScoreSaved(
+                $request->user(),
+                $event,
+                (int) $data['organizacion_id'],
+                $calificacion,
+            )
+            : [];
 
         return ApiResponse::success($calificacion, 'Calificación guardada', Response::HTTP_CREATED);
+    }
+
+    public function rejectValorComprobante(
+        Request $request,
+        Event $event,
+        EventoValorComprobante $eventoValorComprobante,
+    ): JsonResponse {
+        $data = $request->validate([
+            'observacion' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $payload = $this->service->rejectValorComprobante(
+            $request->user(),
+            $event,
+            $eventoValorComprobante,
+            $data['observacion'] ?? null,
+        );
+
+        return ApiResponse::success($payload, 'Comprobante rechazado');
+    }
+
+    public function previewDirectorNotice(Request $request, Event $event): JsonResponse
+    {
+        $data = $request->validate([
+            'organizacion_id' => ['required', 'integer', 'exists:organizacion,id'],
+        ]);
+
+        $this->service->assertCanNotifyDirector($request->user(), $event, (int) $data['organizacion_id']);
+
+        return ApiResponse::success([
+            'destinos' => $this->activityMail->directorNoticeRecipients((int) $data['organizacion_id']),
+        ]);
     }
 
     public function notifyDirector(Request $request, Event $event): JsonResponse
