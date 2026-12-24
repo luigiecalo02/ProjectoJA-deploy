@@ -30,6 +30,11 @@ import IconMark from '@/components/IconMark.vue'
 import { cssColor } from '@/utils/color'
 import { clampIconSize, ICON_SIZE_DEFAULT } from '@/utils/iconSize'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
+import {
+  subeventEstadoIsActive,
+  subeventEstadoLabelKey,
+  subeventEstadoPillClass,
+} from '@/modules/events/subeventEstado'
 import { normalizeRichText } from '@/utils/richText'
 import type {
   CategoriaSubevento,
@@ -223,6 +228,7 @@ const loadingChildrenScore = ref(false)
 const estadoOptions = computed(() => [
   { label: t('events.estadoPublicado'), value: 'publicado' },
   { label: t('events.estadoBorrador'), value: 'borrador' },
+  { label: t('events.estadoDeshabilitado'), value: 'deshabilitado' },
 ])
 
 const participantesGeneroOptions = computed(() => [
@@ -1296,7 +1302,7 @@ async function saveChildSubevent(): Promise<void> {
         : [],
       estado: childForm.estado,
       visibilidad: contextVisibilidad.value,
-      is_active: childForm.estado === 'publicado',
+      is_active: subeventEstadoIsActive(childForm.estado),
       es_calificable: childOpts.manejaPuntaje,
       es_en_sitio: childOpts.esEnSitio,
       tiene_subeventos: false,
@@ -1871,7 +1877,7 @@ async function saveSubevent(keepDrawerOpen = false): Promise<number | null> {
           : [],
       estado: form.estado,
       visibilidad: contextVisibilidad.value,
-      is_active: form.estado === 'publicado',
+      is_active: subeventEstadoIsActive(form.estado),
       es_calificable: opts.manejaPuntaje || opts.puntajeDesdeHijos,
       es_en_sitio: opts.esEnSitio,
       tiene_subeventos: opts.tieneSubeventos,
@@ -1989,7 +1995,7 @@ async function patchSelectedEstado(estado: string): Promise<void> {
       starts_at: isoToApiDate(selected.value.starts_at),
       ends_at: isoToApiDate(selected.value.ends_at),
       estado,
-      is_active: estado === 'publicado',
+      is_active: subeventEstadoIsActive(estado),
     })
     await load()
   } catch (error) {
@@ -2656,13 +2662,9 @@ onBeforeUnmount(() => {
                     <td class="col-status">
                       <span
                         class="status-pill"
-                        :class="item.estado === 'publicado' ? 'is-active' : 'is-draft'"
+                        :class="subeventEstadoPillClass(item.estado)"
                       >
-                        {{
-                          item.estado === 'publicado'
-                            ? t('events.estadoPublicado')
-                            : t('events.estadoBorrador')
-                        }}
+                        {{ t(subeventEstadoLabelKey(item.estado)) }}
                       </span>
                     </td>
                     <td class="col-actions" @click.stop>
@@ -3117,6 +3119,7 @@ onBeforeUnmount(() => {
             <MediaCoverUpload
               v-if="visualKind === 'imagen'"
               compact
+              :aspect-ratio="1"
               :src="imagePreview"
               :title="t('events.wizard.subImage')"
               @select="onPickImage"
@@ -3274,6 +3277,7 @@ onBeforeUnmount(() => {
             <MediaCoverUpload
               v-if="childVisualKind === 'imagen'"
               compact
+              :aspect-ratio="1"
               :src="childImagePreview"
               :title="t('events.wizard.subImage')"
               @select="onPickChildImage"
@@ -3759,6 +3763,11 @@ onBeforeUnmount(() => {
   color: #b45309;
 }
 
+.status-pill.is-disabled {
+  background: color-mix(in srgb, #64748b 16%, transparent);
+  color: #475569;
+}
+
 .col-actions {
   white-space: nowrap;
 }
@@ -3804,7 +3813,8 @@ onBeforeUnmount(() => {
 .sub-detail__media {
   border-radius: 12px;
   overflow: hidden;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 1;
+  max-width: 16rem;
   background: color-mix(in srgb, var(--pj-navy) 8%, #e2e8f0);
 }
 

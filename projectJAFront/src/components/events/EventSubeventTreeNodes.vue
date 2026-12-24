@@ -6,6 +6,7 @@ import Menu from 'primevue/menu'
 import type { MenuItem } from 'primevue/menuitem'
 import type { ClubEvent } from '@/modules/events/types'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
+import { subeventEstadoLabelKey, subeventEstadoPillClass } from '@/modules/events/subeventEstado'
 import IconMark from '@/components/IconMark.vue'
 
 const props = withDefaults(
@@ -165,13 +166,9 @@ async function toggleRowMenu(item: ClubEvent, event: Event): Promise<void> {
 
         <span
           class="sub-tree__status"
-          :class="node.estado === 'publicado' ? 'is-active' : 'is-draft'"
+          :class="subeventEstadoPillClass(node.estado)"
         >
-          {{
-            node.estado === 'publicado'
-              ? t('events.estadoPublicado')
-              : t('events.estadoBorrador')
-          }}
+          {{ t(subeventEstadoLabelKey(node.estado)) }}
         </span>
 
         <div class="sub-tree__actions" @click.stop>
@@ -463,6 +460,11 @@ async function toggleRowMenu(item: ClubEvent, event: Event): Promise<void> {
 .sub-tree__status.is-draft {
   background: color-mix(in srgb, #ca8a04 15%, transparent);
   color: #a16207;
+}
+
+.sub-tree__status.is-disabled {
+  background: color-mix(in srgb, #64748b 16%, transparent);
+  color: #475569;
 }
 
 .sub-tree__actions {

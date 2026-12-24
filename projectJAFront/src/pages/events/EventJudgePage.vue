@@ -19,6 +19,7 @@ import { extractBannerHeroVars } from '@/utils/dominantColor'
 import { cssColor } from '@/utils/color'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import { getApiErrorMessage, isNetworkError } from '@/services/api'
+import { activityMailNoticeText } from '@/modules/events/activityMailNotice'
 import { FieldPackMissingError } from '@/services/fieldModeService'
 import { resolveCachedEvidenceUrl } from '@/modules/fieldMode/evidenceCache'
 import { useFieldModeStore } from '@/stores/fieldMode'
@@ -65,6 +66,7 @@ const fieldMode = useFieldModeStore()
 
 const loading = ref(true)
 const saving = ref(false)
+const notifyingDirector = ref(false)
 const unlockingEvidence = ref(false)
 const board = ref<JudgeBoard | null>(null)
 const selectedSubeventoId = ref<number | null>(null)
@@ -1227,9 +1229,11 @@ async function saveAndMaybeNext(goNext: boolean): Promise<void> {
     applyLocalBoardScore(result.calificacion)
     toast.add({
       severity: 'success',
-      summary: t('common.success'),
-      detail: result.queued ? t('fieldMode.savedOffline') : t('events.judgeSaved'),
-      life: 2500,
+      summary: result.queued ? t('common.success') : t('events.judgeSaved'),
+      detail: result.queued
+        ? t('fieldMode.savedOffline')
+        : activityMailNoticeText(result.calificacion.notificaciones),
+      life: result.queued ? 2500 : 5500,
     })
     await load(true)
     if (goNext) {
@@ -1247,6 +1251,32 @@ async function saveAndMaybeNext(goNext: boolean): Promise<void> {
     })
   } finally {
     saving.value = false
+  }
+}
+
+async function notifyDirector(): Promise<void> {
+  if (!actividad.value || !selectedOrgId.value || !canScoreActivity.value) return
+  notifyingDirector.value = true
+  try {
+    const result = await eventsService.notifyDirector(actividad.value.id, {
+      organizacion_id: selectedOrgId.value,
+      observaciones: observaciones.value || null,
+    })
+    toast.add({
+      severity: 'success',
+      summary: t('events.judgeNotifySent'),
+      detail: activityMailNoticeText(result.notificaciones),
+      life: 5500,
+    })
+  } catch (error) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: getApiErrorMessage(error),
+      life: 4000,
+    })
+  } finally {
+    notifyingDirector.value = false
   }
 }
 
@@ -1272,9 +1302,11 @@ async function saveJudgeObservacion(): Promise<void> {
     applyLocalBoardScore(result.calificacion)
     toast.add({
       severity: 'success',
-      summary: t('common.success'),
-      detail: result.queued ? t('fieldMode.savedOffline') : t('events.directorObsSaved'),
-      life: 2500,
+      summary: t('events.directorObsSaved'),
+      detail: result.queued
+        ? t('fieldMode.savedOffline')
+        : activityMailNoticeText(result.calificacion.notificaciones),
+      life: result.queued ? 2500 : 5500,
     })
     await load(true)
   } catch (error) {
@@ -2137,6 +2169,15 @@ onBeforeUnmount(() => {
             text
             :label="t('common.cancel')"
             @click="drawerVisible = false"
+          />
+          <Button
+            type="button"
+            outlined
+            icon="pi pi-envelope"
+            :label="t('events.judgeNotifyDirector')"
+            :loading="notifyingDirector"
+            :disabled="!selectedOrgId || !actividad || !canScoreActivity"
+            @click="notifyDirector"
           />
           <Button
             type="button"

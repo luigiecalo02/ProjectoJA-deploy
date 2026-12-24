@@ -72,6 +72,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('events/{event}/judge', [EventJudgeController::class, 'show']);
     Route::get('events/{event}/judge/evaluaciones', [EventJudgeController::class, 'evaluaciones']);
     Route::post('events/{event}/calificaciones', [EventJudgeController::class, 'storeScore']);
+    Route::post('events/{event}/calificaciones/aviso-director', [EventJudgeController::class, 'notifyDirector']);
     Route::post('events/{event}/calificaciones/evidencia-edicion', [EventJudgeController::class, 'unlockEvidence']);
     Route::post('events/{event}/judge/evidencias', [EventJudgeController::class, 'storePhoto']);
     Route::get('events/{event}/standings', [EventStandingsController::class, 'show']);

@@ -7,10 +7,12 @@ import { useToast } from 'primevue/usetoast'
 import PageLoader from '@/components/PageLoader.vue'
 import ParticipateDetailPanel from '@/components/events/ParticipateDetailPanel.vue'
 import EventJudgeTreeNodes from '@/components/events/EventJudgeTreeNodes.vue'
+import EventMaterialsViewer from '@/components/events/EventMaterialsViewer.vue'
 import { participationNodeStatus } from '@/modules/events/participationNodeStatus'
 import { eventListLocation } from '@/modules/events/eventListRoute'
 import { eventsService } from '@/services/eventsService'
 import { directorCanSee } from '@/modules/events/directorInfoVisibility'
+import { isSubeventPreparation } from '@/modules/events/subeventEstado'
 import { getApiErrorMessage } from '@/services/api'
 import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
 import { extractBannerHeroVars } from '@/utils/dominantColor'
@@ -83,6 +85,7 @@ const flatNodes = computed(() => {
     if (!node.is_root) {
       out.push({ ...node, depth })
     }
+    if (isSubeventPreparation(node.estado)) return
     for (const hijo of node.hijos || []) walk(hijo, depth + 1)
   }
   walk(data.value.evento, 0)
@@ -120,13 +123,16 @@ function toJudgeTreeNode(node: ParticipationNode): JudgeTreeNode {
       : null,
     visibilidad_director: node.visibilidad_director,
     puntaje_maximo: directorCanSee(node.visibilidad_director, 'puntaje') ? node.puntaje_maximo : null,
-    hijos: (node.hijos || []).map(toJudgeTreeNode),
+    estado: node.estado,
+    hijos: isSubeventPreparation(node.estado) ? [] : (node.hijos || []).map(toJudgeTreeNode),
   }
 }
 
 const participationTree = computed(() =>
   (data.value?.evento.hijos || []).map(toJudgeTreeNode),
 )
+
+const eventResources = computed(() => data.value?.evento.archivos ?? [])
 
 const treeStatusById = computed(() => {
   const map: Record<number, JudgeNodeStatus> = {}
@@ -176,7 +182,7 @@ const participationEvidenciaById = computed(() => {
 })
 
 const evidenceStats = computed(() => {
-  const nodes = flatNodes.value.filter((n) => n.requiere_evidencia)
+  const nodes = flatNodes.value.filter((n) => n.requiere_evidencia && !isSubeventPreparation(n.estado))
   const loaded = nodes.filter((n) => (n.evidencias?.length ?? 0) > 0).length
   const total = nodes.length || flatNodes.value.length
   const pct = total ? Math.round((loaded / total) * 100) : 0
@@ -185,7 +191,10 @@ const evidenceStats = computed(() => {
 
 const evalStats = computed(() => {
   const nodes = flatNodes.value.filter(
-    (n) => (n.es_calificable || n.puntaje_maximo != null) && !n.puntaje_desde_hijos,
+    (n) =>
+      (n.es_calificable || n.puntaje_maximo != null) &&
+      !n.puntaje_desde_hijos &&
+      !isSubeventPreparation(n.estado),
   )
   const scored = nodes.filter((n) => n.calificacion != null).length
   const total = nodes.length
@@ -200,6 +209,7 @@ const progressPct = computed(() => {
 })
 
 function isActionableNode(node: ParticipationNode): boolean {
+  if (isSubeventPreparation(node.estado)) return false
   return Boolean(node.es_calificable || node.requiere_evidencia || node.requiere_inscripcion)
 }
 
@@ -214,6 +224,7 @@ function applyRosterSaved(payload: { count: number }): void {
 }
 
 function nodeHasChildren(node: ParticipationNode): boolean {
+  if (isSubeventPreparation(node.estado)) return false
   return (node.hijos?.length ?? 0) > 0
 }
 
@@ -257,6 +268,8 @@ function expandAncestors(id: number): void {
 }
 
 function toggleEvalTreeNode(id: number): void {
+  const found = findParticipationNode(id)
+  if (found && isSubeventPreparation(found.estado)) return
   const next = new Set(expandedEvalIds.value)
   if (next.has(id)) next.delete(id)
   else next.add(id)
@@ -266,6 +279,7 @@ function toggleEvalTreeNode(id: number): void {
 function onEvalTreeSelect(node: JudgeTreeNode): void {
   const found = findParticipationNode(node.id)
   if (!found) return
+  if (isSubeventPreparation(found.estado)) return
   if (nodeHasChildren(found) && !isActionableNode(found)) {
     toggleEvalTreeNode(found.id)
     return
@@ -352,6 +366,7 @@ function armSheetOpen(id: number): void {
 }
 
 function selectNode(node: ParticipationNode): void {
+  if (isSubeventPreparation(node.estado)) return
   if (!isActionableNode(node) && !nodeHasChildren(node)) return
   selectedId.value = node.id
   expandAncestors(node.id)
@@ -390,6 +405,7 @@ function onSelectChildFromCard(node: JudgeTreeNode): void {
   const found = find(data.value.evento)
   if (!found) return
   if (isMobile.value && detailSheetVisible.value && sheetStack.value.length) {
+    if (isSubeventPreparation(found.estado)) return
     if (!isActionableNode(found) && !nodeHasChildren(found)) return
     selectedId.value = found.id
     expandAncestors(found.id)
@@ -516,32 +532,42 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="participate-layout">
-        <aside class="panel panel--list">
-          <header class="panel__head">
-            <h2>{{ t('events.evalListTitle') }}</h2>
-            <p class="pj-muted">
-              {{ t('events.evalListCount', { count: flatNodes.length }) }}
-            </p>
-            <p class="pj-muted">{{ t('events.evalListTreeHint') }}</p>
-          </header>
+        <div class="participate-side">
+          <aside class="panel panel--list">
+            <header class="panel__head">
+              <h2>{{ t('events.evalListTitle') }}</h2>
+              <p class="pj-muted">
+                {{ t('events.evalListCount', { count: flatNodes.length }) }}
+              </p>
+              <p class="pj-muted">{{ t('events.evalListTreeHint') }}</p>
+            </header>
 
-          <div v-if="participationTree.length" class="eval-tree">
-            <EventJudgeTreeNodes
-              :nodes="participationTree"
-              :expanded="expandedEvalIds"
-              :selected-id="selectedId"
-              :pending-by-id="treePendingById"
-              :status-by-id="treeStatusById"
-              :pending-label="t('events.statusPending')"
-              :scored-label="t('events.statusScored')"
-              :enrolled-label="t('events.statusEnrolled')"
-              @toggle="toggleEvalTreeNode"
-              @select="onEvalTreeSelect"
-            />
-          </div>
+            <div v-if="participationTree.length" class="eval-tree">
+              <EventJudgeTreeNodes
+                :nodes="participationTree"
+                :expanded="expandedEvalIds"
+                :selected-id="selectedId"
+                :pending-by-id="treePendingById"
+                :status-by-id="treeStatusById"
+                :pending-label="t('events.statusPending')"
+                :scored-label="t('events.statusScored')"
+                :enrolled-label="t('events.statusEnrolled')"
+                @toggle="toggleEvalTreeNode"
+                @select="onEvalTreeSelect"
+              />
+            </div>
 
-          <p v-else class="pj-muted empty">{{ t('events.wizard.subeventsEmpty') }}</p>
-        </aside>
+            <p v-else class="pj-muted empty">{{ t('events.wizard.subeventsEmpty') }}</p>
+          </aside>
+
+          <section v-if="eventResources.length" class="panel panel--resources">
+            <header class="panel__head">
+              <h2>{{ t('events.materials.participateTitle') }}</h2>
+              <p class="pj-muted">{{ t('events.materials.participateLead') }}</p>
+            </header>
+            <EventMaterialsViewer :files="eventResources" hide-title accordion />
+          </section>
+        </div>
 
         <template v-if="isMobile">
           <template v-for="(sheetNode, index) in sheetNodes" :key="sheetNode.id">
@@ -861,6 +887,12 @@ html.dark .participate-page {
   align-items: start;
 }
 
+.participate-side {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
 .panel {
   background: var(--pj-bg-elevated);
   border: 1px solid color-mix(in srgb, var(--pj-border) 70%, transparent);
@@ -870,8 +902,13 @@ html.dark .participate-page {
   color: var(--participate-ink);
 }
 
-.panel--list {
+.panel--list,
+.panel--resources {
   padding: 0.85rem;
+}
+
+.panel--resources {
+  min-height: 0;
 }
 
 .panel--detail {

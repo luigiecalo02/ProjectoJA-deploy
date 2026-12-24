@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import type { JudgeNodeStatus, JudgeTreeNode } from '@/modules/events/types'
 import { directorCanSee } from '@/modules/events/directorInfoVisibility'
+import { isSubeventPreparation } from '@/modules/events/subeventEstado'
 import { iconBoxStyle } from '@/utils/iconVisual'
 
 const props = withDefaults(
@@ -25,6 +27,8 @@ const emit = defineEmits<{
   toggle: [id: number]
   select: [node: JudgeTreeNode]
 }>()
+
+const { t } = useI18n()
 
 function hasChildren(node: JudgeTreeNode): boolean {
   return (node.hijos?.length ?? 0) > 0
@@ -65,6 +69,7 @@ function scoreLabel(node: JudgeTreeNode): string | null {
         :class="{
           'is-selected': selectedId === node.id,
           'is-parent-open': hasChildren(node) && expanded.has(node.id),
+          'is-preparation': isSubeventPreparation(node.estado),
           [`is-${statusById[node.id] || 'neutral'}`]: true,
         }"
         @click="emit('select', node)"
@@ -126,7 +131,13 @@ function scoreLabel(node: JudgeTreeNode): string | null {
         </div>
 
         <span
-          v-if="statusById[node.id] === 'evaluado'"
+          v-if="isSubeventPreparation(node.estado)"
+          class="judge-tree__status is-prep"
+        >
+          {{ t('events.estadoBorrador') }}
+        </span>
+        <span
+          v-else-if="statusById[node.id] === 'evaluado'"
           class="judge-tree__status is-scored"
         >
           {{ scoredLabel }}
@@ -145,7 +156,7 @@ function scoreLabel(node: JudgeTreeNode): string | null {
         </span>
 
         <span
-          v-if="(pendingById[node.id] || 0) > 0"
+          v-if="(pendingById[node.id] || 0) > 0 && !isSubeventPreparation(node.estado)"
           class="judge-tree__badge"
           :title="String(pendingById[node.id])"
         >
@@ -355,6 +366,10 @@ function scoreLabel(node: JudgeTreeNode): string | null {
   color: #64748b;
 }
 
+.judge-tree__row.is-preparation {
+  cursor: pointer;
+}
+
 .judge-tree__pts {
   font-size: 0.66rem;
   font-weight: 700;
@@ -382,6 +397,11 @@ function scoreLabel(node: JudgeTreeNode): string | null {
 .judge-tree__status.is-pending {
   background: color-mix(in srgb, #ca8a04 16%, transparent);
   color: #a16207;
+}
+
+.judge-tree__status.is-prep {
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: #b45309;
 }
 
 .judge-tree__badge {

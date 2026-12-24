@@ -909,6 +909,24 @@ final class EventJudgeService
         return $this->calificacionPayload($calificacion);
     }
 
+    public function assertCanNotifyDirector(User $actor, Event $actividad, int $organizacionId): void
+    {
+        $root = $this->assertCanEvaluate($actor, $actividad);
+        $this->assertCanScoreActivity($actor, $root, $actividad);
+
+        if ($organizacionId <= 0) {
+            throw ValidationException::withMessages([
+                'organizacion_id' => ['La organización es obligatoria.'],
+            ]);
+        }
+
+        if (! $this->orgAccess->canAccessOrganization($actor, $organizacionId)) {
+            throw new AccessDeniedHttpException(
+                'Ese club está fuera del alcance de tu organización.'
+            );
+        }
+    }
+
     public function unlockDirectorEvidence(User $actor, Event $actividad, int $organizacionId): void
     {
         $this->assertCanEvaluate($actor, $actividad);
@@ -1302,6 +1320,7 @@ final class EventJudgeService
             'jueces_heredados' => $juecesHeredados,
             'supervisores' => $supervisoresEfectivos,
             'supervisores_heredados' => $supervisoresHeredados,
+            'archivos' => app(EventArchivoService::class)->list($sub),
             'criterios' => $sub->relationLoaded('criterios')
                 ? $this->criteriosForJudge($sub, $actor)
                     ->map(fn ($c) => [
@@ -1719,6 +1738,10 @@ final class EventJudgeService
      */
     private function mapJudgeTreeNode(Event $node, array $scope): ?array
     {
+        if ($node->isHiddenFromParticipants()) {
+            return null;
+        }
+
         $hijos = [];
         foreach ($node->hijos ?? [] as $hijo) {
             $mapped = $this->mapJudgeTreeNode($hijo, $scope);
@@ -1764,6 +1787,7 @@ final class EventJudgeService
             'icono_tamano' => $node->icono_tamano !== null ? (int) $node->icono_tamano : null,
             'categoria' => $categoria?->nombre,
             'tipo' => $tipo?->nombre,
+            'estado' => $node->estado,
             'hijos' => $hijos,
         ];
     }

@@ -9,6 +9,7 @@ export type MailSettings = {
   password: string
   from_address: string
   from_name: string
+  backup_address: string
   password_set: boolean
   configured: boolean
 }

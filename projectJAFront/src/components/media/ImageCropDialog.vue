@@ -46,7 +46,8 @@ let resizeObserver: ResizeObserver | null = null
 
 const isRect = computed(() => props.shape === 'rect')
 const aspect = computed(() => (props.aspectRatio > 0 ? props.aspectRatio : 1))
-const preferredW = computed(() => (isRect.value ? RECT_VIEW_W : CIRCLE_VIEW))
+const isSquare = computed(() => aspect.value === 1)
+const preferredW = computed(() => (isRect.value && !isSquare.value ? RECT_VIEW_W : CIRCLE_VIEW))
 
 const coverScale = computed(() => {
   if (!naturalW.value || !naturalH.value) return 1
@@ -88,7 +89,7 @@ async function bindStage(): Promise<void> {
 }
 
 const dialogStyle = computed(() => ({
-  width: isRect.value ? 'min(520px, 96vw)' : 'min(420px, 96vw)',
+  width: isRect.value && !isSquare.value ? 'min(520px, 96vw)' : 'min(420px, 96vw)',
 }))
 
 function clamp(): void {
@@ -232,7 +233,7 @@ onBeforeUnmount(() => {
     <div
       ref="stageEl"
       class="stage"
-      :class="{ 'is-rect': isRect }"
+      :class="{ 'is-rect': isRect, 'is-square': isSquare }"
       :style="stageStyle"
       @pointerdown="onPointerDown"
       @pointermove="onPointerMove"
@@ -249,7 +250,7 @@ onBeforeUnmount(() => {
         :style="imageStyle"
         @load="onLoad"
       />
-      <div class="stage__ring" :class="{ 'is-rect': isRect }" />
+      <div class="stage__ring" :class="{ 'is-rect': isRect, 'is-square': isSquare }" />
     </div>
     <label class="zoom">
       <span>{{ t('media.cropZoom') }}</span>
@@ -292,6 +293,9 @@ onBeforeUnmount(() => {
 .stage.is-rect {
   max-width: 360px;
 }
+.stage.is-square {
+  max-width: 280px;
+}
 
 .stage:active {
   cursor: grabbing;
@@ -319,6 +323,9 @@ onBeforeUnmount(() => {
 .stage__ring.is-rect {
   border-radius: 10px;
   box-shadow: none;
+}
+.stage__ring.is-square {
+  border-radius: 12px;
 }
 
 .zoom {

@@ -4,6 +4,7 @@ namespace App\Modules\Events\Http\Controllers;
 
 use App\Modules\Events\Models\Event;
 use App\Modules\Events\Models\EventoEvidencia;
+use App\Modules\Events\Services\EventActivityMailService;
 use App\Modules\Events\Services\EventParticipationService;
 use App\Modules\Shared\Http\Responses\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -15,7 +16,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class EventParticipationController
 {
-    public function __construct(private readonly EventParticipationService $service) {}
+    public function __construct(
+        private readonly EventParticipationService $service,
+        private readonly EventActivityMailService $activityMail,
+    ) {}
 
     public function enroll(Request $request, Event $event): JsonResponse
     {
@@ -77,8 +81,15 @@ final class EventParticipationController
             $request->file('archivo'),
         );
 
+        $payload = $this->service->evidenciaPayload($evidencia);
+        $payload['notificaciones'] = $this->activityMail->notifyEvidenceSaved(
+            $request->user(),
+            $event,
+            $evidencia,
+        );
+
         return ApiResponse::success(
-            $this->service->evidenciaPayload($evidencia),
+            $payload,
             'Evidencia registrada',
             Response::HTTP_CREATED
         );

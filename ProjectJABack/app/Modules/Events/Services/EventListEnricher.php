@@ -357,6 +357,8 @@ final class EventListEnricher
             : null;
         $payload['puesto_seleccion_lote'] = $aprobada ? $turno['puesto'] : null;
         $payload['turno_seleccion_lote'] = $esperando ? $turno['turno_actual'] : null;
+        $payload['fecha_pago_seleccion_lote'] = $aprobada ? ($turno['fecha_pago'] ?? null) : null;
+        $payload['fecha_pago_turno_lote'] = $esperando ? ($turno['fecha_pago_turno_actual'] ?? null) : null;
 
         return $payload;
     }

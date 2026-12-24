@@ -556,6 +556,17 @@ export const eventsService = {
     return data.data
   },
 
+  async notifyDirector(
+    actividadId: number,
+    payload: { organizacion_id: number; observaciones?: string | null },
+  ): Promise<{ notificaciones: EventoEvidenciaItem['notificaciones'] }> {
+    const { data } = await api.post<ApiEnvelope<{ notificaciones: EventoEvidenciaItem['notificaciones'] }>>(
+      `/api/v1/events/${actividadId}/calificaciones/aviso-director`,
+      payload,
+    )
+    return data.data
+  },
+
   async removeEvidencia(evidenciaId: number): Promise<void> {
     await api.delete(`/api/v1/events/evidencias/${evidenciaId}`)
   },

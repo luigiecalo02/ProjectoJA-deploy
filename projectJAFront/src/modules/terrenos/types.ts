@@ -206,6 +206,8 @@ export type EventoTerreno = {
   club_en_turno?: string | null
   puesto_seleccion_lote?: number | null
   turno_seleccion_lote?: number | null
+  fecha_pago_seleccion_lote?: string | null
+  fecha_pago_turno_lote?: string | null
   lote_asignado_tarjeta?: AsignacionLote['tarjeta']
   terreno?: Terreno | null
   configuracion?: Pick<ConfiguracionTerreno, 'id' | 'nombre' | 'es_default'> | null

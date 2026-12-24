@@ -36,6 +36,8 @@ const props = defineProps<{
   lotPosition?: number | null
   lotCurrentPosition?: number | null
   lotNextClub?: string | null
+  lotPaymentAt?: string | null
+  lotCurrentPaymentAt?: string | null
   lotWaiting?: boolean
 }>()
 
@@ -288,6 +290,8 @@ onBeforeUnmount(() => {
         :position="lotPosition"
         :current-position="lotCurrentPosition"
         :next-club="lotNextClub"
+        :payment-at="lotPaymentAt"
+        :current-payment-at="lotCurrentPaymentAt"
         show-map
         @view-map="$emit('selectLot')"
       />

@@ -389,6 +389,8 @@ final class EventParticipationService
             ]);
         }
 
+        $this->assertDirectorCanAccess($subevento);
+
         if (! $subevento->es_calificable) {
             throw ValidationException::withMessages([
                 'evento' => ['Solo puedes comentar actividades calificables.'],
@@ -595,10 +597,13 @@ final class EventParticipationService
             || $event->locksDirectorModifications()
             || $event->locksDirectorAfterDeadline();
 
-        $hijos = ($event->hijos ?? collect())
-            ->map(fn (Event $hijo) => $this->mapNode($hijo, $calificaciones, $evidencias, false, $modificacionBloqueada, $inscritos))
-            ->values()
-            ->all();
+        $hijos = $event->isPreparationLockedForParticipants()
+            ? []
+            : ($event->hijos ?? collect())
+                ->reject(fn (Event $hijo) => $hijo->isHiddenFromParticipants())
+                ->map(fn (Event $hijo) => $this->mapNode($hijo, $calificaciones, $evidencias, false, $modificacionBloqueada, $inscritos))
+                ->values()
+                ->all();
 
         $calPayload = $calificaciones->get((int) $event->id);
         $evs = $evidencias->get($event->id) ?? $evidencias->get((int) $event->id) ?? collect();
@@ -873,13 +878,21 @@ final class EventParticipationService
     private function accumulateSubProgress(Event $event, $calificaciones, float &$subPts, float &$subMax): void
     {
         foreach ($event->hijos ?? [] as $hijo) {
+            if ($hijo->isHiddenFromParticipants() || $hijo->isPreparationLockedForParticipants()) {
+                continue;
+            }
+
             if ($hijo->puntaje_desde_hijos) {
                 $this->accumulateSubProgress($hijo, $calificaciones, $subPts, $subMax);
 
                 continue;
             }
 
-            if ($hijo->es_calificable && $hijo->puntaje_maximo !== null) {
+            if (
+                $hijo->clubCanAccessParticipation()
+                && $hijo->es_calificable
+                && $hijo->puntaje_maximo !== null
+            ) {
                 $subMax += (float) $hijo->puntaje_maximo;
                 $cal = $calificaciones->get((int) $hijo->id);
                 if (is_array($cal)) {
@@ -1227,8 +1240,33 @@ final class EventParticipationService
         }
     }
 
+    private function assertDirectorCanAccess(Event $actividad): void
+    {
+        $current = $actividad;
+        $guard = 0;
+        while ($current && $guard < 20) {
+            if ($current->isHiddenFromParticipants()) {
+                throw new AccessDeniedHttpException('Este subevento no está disponible.');
+            }
+
+            if ($current->isPreparationLockedForParticipants()) {
+                throw ValidationException::withMessages([
+                    'evento' => ['Este subevento está en preparación. Aún no puedes acceder.'],
+                ]);
+            }
+
+            if (! $current->evento_padre_id) {
+                break;
+            }
+
+            $current = $current->padre ?? Event::query()->find($current->evento_padre_id);
+            $guard++;
+        }
+    }
+
     private function assertDirectorCanModify(Event $actividad): void
     {
+        $this->assertDirectorCanAccess($actividad);
         $root = $this->resolveRoot($actividad);
         if ($this->directorModificationsLocked($root) || $actividad->locksDirectorModifications()) {
             throw ValidationException::withMessages([

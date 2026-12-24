@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
@@ -21,8 +21,9 @@ const props = withDefaults(
     hint?: string
     compact?: boolean
     dense?: boolean
+    aspectRatio?: number
   }>(),
-  { showRemove: false, compact: false, dense: false },
+  { showRemove: false, compact: false, dense: false, aspectRatio: 16 / 9 },
 )
 
 const emit = defineEmits<{
@@ -40,6 +41,8 @@ const { inputRef, openPicker } = useMediaPicker({
 const cropVisible = ref(false)
 const pendingFile = ref<File | null>(null)
 const maxBytes = 10 * 1024 * 1024
+const isSquare = computed(() => props.aspectRatio === 1)
+const cropHint = computed(() => (isSquare.value ? t('media.cropSquareHint') : t('media.cropCoverHint')))
 
 function onInput(event: Event): void {
   const input = event.target as HTMLInputElement
@@ -77,7 +80,8 @@ async function onCropped(file: File): Promise<void> {
     <button
       type="button"
       class="cover"
-      :class="{ 'has-image': !!src, 'is-compact': compact }"
+      :class="{ 'has-image': !!src, 'is-compact': compact, 'is-square': isSquare }"
+      :style="{ aspectRatio: String(aspectRatio) }"
       :disabled="disabled || busy"
       :aria-label="t('media.changeCover')"
       @click="openPicker()"
@@ -122,8 +126,8 @@ async function onCropped(file: File): Promise<void> {
     :visible="cropVisible"
     :file="pendingFile"
     shape="rect"
-    :aspect-ratio="16 / 9"
-    :hint="t('media.cropCoverHint')"
+    :aspect-ratio="aspectRatio"
+    :hint="cropHint"
     @update:visible="onCropVisible"
     @confirm="onCropped"
   />
@@ -147,6 +151,12 @@ async function onCropped(file: File): Promise<void> {
 .cover.is-compact {
   max-width: 14rem;
   border-radius: 12px;
+}
+.cover.is-square {
+  aspect-ratio: 1;
+}
+.cover.is-compact.is-square {
+  max-width: 12rem;
 }
 .cover.is-compact .cover__action i {
   width: 2.1rem;

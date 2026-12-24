@@ -14,6 +14,7 @@ import { directorCanSee } from '@/modules/events/directorInfoVisibility'
 import { cssColor } from '@/utils/color'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import RichTextView from '@/components/RichTextView.vue'
+import EventMaterialsViewer from '@/components/events/EventMaterialsViewer.vue'
 
 type EvidenceKind = 'faltante' | 'cargada' | 'no_aplica' | 'mixto'
 
@@ -102,6 +103,19 @@ watch(
 
 const hasSubeventos = computed(() => (props.subeventos?.length ?? 0) > 0)
 
+const resourceFiles = computed(() => props.actividad.archivos ?? [])
+
+const hasRecursos = computed(() => resourceFiles.value.length > 0)
+
+watch(
+  () => [props.actividad.id, props.actividad.archivos] as const,
+  () => {
+    if (detailTab.value === 'recursos' && !hasRecursos.value) {
+      detailTab.value = 'info'
+    }
+  },
+)
+
 const tabIcons: Partial<Record<JudgeDetailTab, string>> = {
   info: 'pi pi-info-circle',
   subeventos: 'pi pi-sitemap',
@@ -110,6 +124,7 @@ const tabIcons: Partial<Record<JudgeDetailTab, string>> = {
   reglas: 'pi pi-shield',
   puntaje: 'pi pi-star',
   categoria: 'pi pi-tag',
+  recursos: 'pi pi-folder-open',
   resultado: 'pi pi-check-circle',
   calificacion: 'pi pi-check-circle',
   observaciones: 'pi pi-comments',
@@ -146,6 +161,9 @@ const tabs = computed(() => {
   }
   if (directorSees('categoria')) {
     base.push({ id: 'categoria', label: t('events.wizard.subTabCategory'), icon: tabIcons.categoria })
+  }
+  if (hasRecursos.value) {
+    base.push({ id: 'recursos', label: t('events.wizard.subTabResources'), icon: tabIcons.recursos })
   }
   if (props.showResultado) {
     base.push({ id: 'resultado', label: t('events.judgeTabCalificacion'), icon: tabIcons.resultado })
@@ -336,6 +354,7 @@ const estadoLabel = computed(() => {
   if (estado === 'borrador') return t('events.estadoBorrador')
   if (estado === 'cerrado') return t('events.estadoCerrado')
   if (estado === 'cancelado') return t('events.estadoCancelado')
+  if (estado === 'deshabilitado') return t('events.estadoDeshabilitado')
   return estado || '—'
 })
 
@@ -770,6 +789,10 @@ const subeventoRows = computed(() =>
 
     <div v-show="detailTab === 'categoria'" class="judge-activity__body">
       <p>{{ actividad.categoria_subevento?.nombre || '—' }}</p>
+    </div>
+
+    <div v-show="detailTab === 'recursos'" class="judge-activity__body">
+      <EventMaterialsViewer :files="resourceFiles" hide-title accordion />
     </div>
 
     <div v-show="detailTab === 'resultado'" class="judge-activity__body">

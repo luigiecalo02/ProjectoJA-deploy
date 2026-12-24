@@ -32,6 +32,7 @@ final class MailSettingsController
             'password' => ['nullable', 'string', 'max:255'],
             'from_address' => ['required', 'email', 'max:255'],
             'from_name' => ['required', 'string', 'max:120'],
+            'backup_address' => ['nullable', 'email', 'max:255'],
         ]);
 
         return ApiResponse::success($this->mailSettings->update($data, $request->user()), 'Correo actualizado');

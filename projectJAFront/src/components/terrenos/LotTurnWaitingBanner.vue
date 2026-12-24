@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { formatDateTimeOnly } from '@/modules/events/dateUtils'
 
 const props = defineProps<{
   position: number
   currentPosition: number
   nextClub?: string | null
+  paymentAt?: string | null
+  currentPaymentAt?: string | null
   showMap?: boolean
 }>()
 
@@ -16,6 +19,14 @@ defineEmits<{
 const { t } = useI18n()
 
 const placesLeft = computed(() => Math.max(0, props.position - props.currentPosition))
+const paymentLabel = computed(() =>
+  props.paymentAt ? t('terrenos.lotPaymentDate', { when: formatDateTimeOnly(props.paymentAt) }) : '',
+)
+const currentPaymentLabel = computed(() =>
+  props.currentPaymentAt
+    ? t('terrenos.lotPaymentDate', { when: formatDateTimeOnly(props.currentPaymentAt) })
+    : '',
+)
 </script>
 
 <template>
@@ -29,6 +40,7 @@ const placesLeft = computed(() => Math.max(0, props.position - props.currentPosi
           <em>#{{ position }}</em>
         </strong>
         <span>{{ t('terrenos.lotNotSelected') }}</span>
+        <span v-if="paymentLabel">{{ paymentLabel }}</span>
       </span>
     </div>
     <div class="lot-turn__side">
@@ -50,6 +62,7 @@ const placesLeft = computed(() => Math.max(0, props.position - props.currentPosi
               : t('terrenos.lotPositionsLeft', { count: placesLeft })
           }}
         </span>
+        <span v-if="currentPaymentLabel">{{ currentPaymentLabel }}</span>
       </span>
     </div>
     <button v-if="showMap" type="button" class="lot-turn__map" @click="$emit('viewMap')">

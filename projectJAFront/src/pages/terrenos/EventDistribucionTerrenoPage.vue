@@ -700,6 +700,8 @@ onBeforeUnmount(() => {
       :position="distribucion.puesto_seleccion_lote!"
       :current-position="distribucion.turno_seleccion_lote!"
       :next-club="distribucion.club_en_turno"
+      :payment-at="distribucion.fecha_pago_seleccion_lote"
+      :current-payment-at="distribucion.fecha_pago_turno_lote"
     />
 
     <div v-if="distribucion" class="distribucion-page__body" :class="{ 'is-panel-hidden': !lotesPanelOpen || isMobile }">

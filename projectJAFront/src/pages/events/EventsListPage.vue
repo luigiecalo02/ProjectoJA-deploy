@@ -1134,6 +1134,8 @@ async function loadTiposEvento(): Promise<void> {
           :lot-assignment="lotAssignmentCard(event)"
           :lot-position="event.puesto_seleccion_lote ?? null"
           :lot-current-position="event.turno_seleccion_lote ?? null"
+          :lot-payment-at="event.fecha_pago_seleccion_lote ?? null"
+          :lot-current-payment-at="event.fecha_pago_turno_lote ?? null"
           :lot-next-club="waitingLotTurn(event) ? event.espera_turno_lote || null : null"
           :lot-waiting="waitingLotTurn(event)"
           @enroll="goEnroll(event)"

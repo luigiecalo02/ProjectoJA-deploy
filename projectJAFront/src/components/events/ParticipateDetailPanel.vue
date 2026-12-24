@@ -6,7 +6,6 @@ import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import Textarea from 'primevue/textarea'
 import EventJudgeActivityCard from '@/components/events/EventJudgeActivityCard.vue'
-import EventMaterialsViewer from '@/components/events/EventMaterialsViewer.vue'
 import EventActivityRosterTab from '@/components/events/EventActivityRosterTab.vue'
 import MediaGalleryUpload from '@/components/media/MediaGalleryUpload.vue'
 import MediaDocumentsUpload from '@/components/media/MediaDocumentsUpload.vue'
@@ -17,6 +16,8 @@ import {
 } from '@/modules/events/participationNodeStatus'
 import { eventsService } from '@/services/eventsService'
 import { directorCanSee } from '@/modules/events/directorInfoVisibility'
+import { isSubeventPreparation } from '@/modules/events/subeventEstado'
+import { activityMailNoticeText } from '@/modules/events/activityMailNotice'
 import { getApiErrorMessage } from '@/services/api'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import type {
@@ -138,6 +139,7 @@ function toJudgeSubevento(node: ParticipationNode): JudgeSubevento {
     jueces: node.jueces,
     supervisores: node.supervisores,
     criterios: node.criterios,
+    archivos: node.archivos ?? [],
     hijos: [],
   }
 }
@@ -160,7 +162,8 @@ function toJudgeTreeNode(node: ParticipationNode): JudgeTreeNode {
       : null,
     visibilidad_director: node.visibilidad_director,
     puntaje_maximo: directorCanSee(node.visibilidad_director, 'puntaje') ? node.puntaje_maximo : null,
-    hijos: (node.hijos || []).map(toJudgeTreeNode),
+    estado: node.estado,
+    hijos: isSubeventPreparation(node.estado) ? [] : (node.hijos || []).map(toJudgeTreeNode),
   }
 }
 
@@ -353,12 +356,19 @@ const tipoOptions = computed(() => {
     audio: { label: t('events.wizard.subEvidenceAudio'), icon: 'pi pi-volume-up' },
     video: { label: t('events.wizard.subEvidenceVideo'), icon: 'pi pi-video' },
   }
-  return tipos.map((tipo) => ({
-    value: tipo,
-    label: meta[tipo]?.label || tipo,
-    icon: meta[tipo]?.icon || 'pi pi-file',
-  }))
+  const order = ['link', 'video', 'imagen', 'pdf', 'audio']
+  return [...tipos]
+    .sort((a, b) => order.indexOf(a) - order.indexOf(b))
+    .map((tipo) => ({
+      value: tipo,
+      label: meta[tipo]?.label || tipo,
+      icon: meta[tipo]?.icon || 'pi pi-file',
+    }))
 })
+
+const usesUrlField = computed(() =>
+  ['link', 'video', 'imagen'].includes(evidenceForm.value.tipo),
+)
 
 const needsFile = computed(() => evidenceForm.value.tipo !== 'link')
 
@@ -545,6 +555,20 @@ function clearPendingFile(): void {
   pendingFile.value = null
 }
 
+async function pasteEvidenceUrl(): Promise<void> {
+  try {
+    const text = (await navigator.clipboard.readText()).trim()
+    if (text) evidenceForm.value.url = text
+  } catch {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.error'),
+      detail: t('events.evidencePasteError'),
+      life: 3000,
+    })
+  }
+}
+
 async function addEvidence(): Promise<void> {
   if (evidenceLocked.value) return
 
@@ -582,7 +606,7 @@ async function addEvidence(): Promise<void> {
   try {
     const rawUrl = evidenceForm.value.url.trim()
     const normalizedUrl = rawUrl ? parseEvidenceUrl(rawUrl)?.href || rawUrl : null
-    await eventsService.createEvidencia(props.node.id, {
+    const saved = await eventsService.createEvidencia(props.node.id, {
       tipo: evidenceForm.value.tipo,
       titulo: evidenceForm.value.titulo || null,
       url: normalizedUrl,
@@ -593,9 +617,9 @@ async function addEvidence(): Promise<void> {
     editingEvidence.value = false
     toast.add({
       severity: 'success',
-      summary: t('common.success'),
-      detail: t('events.evidenceSaved'),
-      life: 2500,
+      summary: t('events.evidenceSaved'),
+      detail: activityMailNoticeText(saved.notificaciones),
+      life: 5500,
     })
     emit('changed')
   } catch (error) {
@@ -699,7 +723,7 @@ function cancelEvidenceEdit(): void {
       <i class="pi pi-times" />
     </button>
 
-    <header class="detail-head">
+    <header class="detail-head" :class="{ 'has-image': Boolean(node.image_url) }">
       <div class="detail-head__main">
         <div
           class="detail-avatar"
@@ -708,7 +732,7 @@ function cancelEvidenceEdit(): void {
           <img v-if="node.image_url" :src="node.image_url" :alt="node.name" />
           <i v-else :class="nodeIcon(node)" />
         </div>
-        <div>
+        <div class="detail-head__copy">
           <div class="detail-head__title-row">
             <h2>{{ node.name }}</h2>
             <span
@@ -818,8 +842,6 @@ function cancelEvidenceEdit(): void {
           />
         </template>
       </EventJudgeActivityCard>
-
-      <EventMaterialsViewer :files="node.archivos" />
 
       <section class="detail-section">
         <h3><i class="pi pi-image" /> {{ t('events.clubEvidenceTitle') }}</h3>
@@ -963,40 +985,36 @@ function cancelEvidenceEdit(): void {
           </div>
 
           <div v-else class="evidence-form">
-            <div class="field">
-              <label>{{ t('events.evidenceTipo') }}</label>
-              <div v-if="tipoOptions.length" class="tipo-chips" role="group">
-                <button
-                  v-for="opt in tipoOptions"
-                  :key="opt.value"
-                  type="button"
-                  class="tipo-option"
-                  :data-tipo="opt.value"
-                  :class="{ 'tipo-option--active': evidenceForm.tipo === opt.value }"
-                  @click="selectEvidenceTipo(opt.value)"
-                >
-                  <i :class="opt.icon" />
-                  <span>{{ opt.label }}</span>
-                </button>
-              </div>
-              <p v-else class="pj-muted hint">{{ t('events.evidenceTypesEmpty') }}</p>
+            <div v-if="tipoOptions.length" class="tipo-chips" role="group">
+              <button
+                v-for="opt in tipoOptions"
+                :key="opt.value"
+                type="button"
+                class="tipo-option"
+                :data-tipo="opt.value"
+                :class="{ 'tipo-option--active': evidenceForm.tipo === opt.value }"
+                @click="selectEvidenceTipo(opt.value)"
+              >
+                <i :class="opt.icon" />
+                <span>{{ opt.label }}</span>
+              </button>
             </div>
+            <p v-else class="pj-muted hint">{{ t('events.evidenceTypesEmpty') }}</p>
 
-            <div class="field">
-              <label>{{ t('events.evidenceTitulo') }}</label>
-              <InputText v-model="evidenceForm.titulo" class="w-full" />
-            </div>
-
-            <div v-if="evidenceForm.tipo === 'link'" class="field">
-              <label>{{ t('events.evidenceUrl') }} *</label>
+            <div v-if="usesUrlField" class="evidence-url">
+              <i class="pi pi-link" />
               <InputText
                 v-model="evidenceForm.url"
                 class="w-full"
                 :placeholder="t('events.evidenceUrlPlaceholder')"
               />
+              <button type="button" class="evidence-url__paste" @click="pasteEvidenceUrl">
+                <i class="pi pi-clipboard" />
+                {{ t('events.evidencePaste') }}
+              </button>
             </div>
 
-            <div v-else class="field">
+            <div v-if="needsFile" class="field">
               <MediaGalleryUpload
                 v-if="evidenceForm.tipo === 'imagen'"
                 :items="evidenceGalleryItems"
@@ -1016,19 +1034,17 @@ function cancelEvidenceEdit(): void {
                 @add="onEvidenceFiles"
                 @remove="clearPendingFile"
               />
-              <div class="field field--nested">
-                <label>{{ t('events.evidenceUrlOptional') }}</label>
-                <InputText
-                  v-model="evidenceForm.url"
-                  class="w-full"
-                  :placeholder="t('events.evidenceUrlOptionalPlaceholder')"
-                />
-              </div>
             </div>
 
-            <div class="field">
-              <label>{{ t('events.description') }}</label>
-              <Textarea v-model="evidenceForm.descripcion" rows="2" class="w-full" auto-resize />
+            <div class="evidence-desc">
+              <i class="pi pi-file" />
+              <Textarea
+                v-model="evidenceForm.descripcion"
+                rows="3"
+                class="w-full"
+                auto-resize
+                :placeholder="t('events.evidenceDescPlaceholder')"
+              />
             </div>
 
             <div v-if="livePreview" class="media-preview media-preview--live">
@@ -1207,6 +1223,10 @@ function cancelEvidenceEdit(): void {
 .detail-head__main {
   display: flex;
   gap: 0.85rem;
+  min-width: 0;
+}
+
+.detail-head__copy {
   min-width: 0;
 }
 
@@ -1444,9 +1464,66 @@ function cancelEvidenceEdit(): void {
 }
 
 .tipo-option--active {
+  border-color: #db2777;
+  background: #fde8f4;
+  color: #db2777;
+}
+
+.tipo-option[data-tipo='video'].tipo-option--active,
+.tipo-option[data-tipo='imagen'].tipo-option--active {
   border-color: #2563eb;
-  background: color-mix(in srgb, #2563eb 12%, transparent);
+  background: #eff6ff;
   color: #1d4ed8;
+}
+
+.evidence-url,
+.evidence-desc {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.35rem 0.45rem 0.35rem 0.75rem;
+  border: 1px solid #d7e0ee;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.evidence-desc {
+  align-items: flex-start;
+  padding-top: 0.7rem;
+}
+
+.evidence-url > i,
+.evidence-desc > i {
+  color: #94a3b8;
+  font-size: 1rem;
+}
+
+.evidence-url :deep(.p-inputtext),
+.evidence-desc :deep(.p-textarea) {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: #071e48;
+}
+
+.evidence-url :deep(.p-inputtext::placeholder),
+.evidence-desc :deep(.p-textarea::placeholder) {
+  color: #5b6b82;
+}
+
+.evidence-url__paste {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 0 0 auto;
+  padding: 0.45rem 0.75rem;
+  border: 0;
+  border-radius: 10px;
+  background: #e8f0fe;
+  color: #1d4ed8;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .field--nested {
@@ -1655,6 +1732,49 @@ function cancelEvidenceEdit(): void {
     align-items: center;
     width: 100%;
     padding-right: 2.5rem;
+  }
+
+  .panel--detail.is-sheet .detail-head.has-image {
+    display: grid;
+    grid-template-columns: 6.15rem minmax(0, 1fr);
+    grid-template-areas:
+      'cover copy'
+      'cover stats';
+    align-items: stretch;
+    column-gap: 0.75rem;
+    row-gap: 0.55rem;
+  }
+
+  .panel--detail.is-sheet .detail-head.has-image .detail-head__main {
+    display: contents;
+    padding-right: 0;
+  }
+
+  .panel--detail.is-sheet .detail-head.has-image .detail-avatar {
+    grid-area: cover;
+    width: 6.15rem;
+    height: auto;
+    min-height: 6.15rem;
+    align-self: stretch;
+    border-radius: 16px;
+  }
+
+  .panel--detail.is-sheet .detail-head.has-image .detail-head__copy {
+    grid-area: copy;
+    align-self: center;
+    padding-right: 2.5rem;
+  }
+
+  .panel--detail.is-sheet .detail-head.has-image .detail-head__title-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    width: 100%;
+  }
+
+  .panel--detail.is-sheet .detail-head.has-image .detail-head__stats {
+    grid-area: stats;
+    width: auto;
   }
 
   .panel--detail.is-sheet .detail-head h2 {
@@ -1870,6 +1990,14 @@ function cancelEvidenceEdit(): void {
   .detail-head__stats {
     flex: 0 0 auto;
     width: 100%;
+  }
+
+  .panel--detail.is-sheet .detail-head.has-image {
+    flex-direction: unset;
+  }
+
+  .panel--detail.is-sheet .detail-head.has-image .detail-head__stats {
+    width: auto;
   }
 
   .evidence-preview__actions {

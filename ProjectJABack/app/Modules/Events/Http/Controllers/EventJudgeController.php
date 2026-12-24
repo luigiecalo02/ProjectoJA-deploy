@@ -3,6 +3,7 @@
 namespace App\Modules\Events\Http\Controllers;
 
 use App\Modules\Events\Models\Event;
+use App\Modules\Events\Services\EventActivityMailService;
 use App\Modules\Events\Services\EventJudgeService;
 use App\Modules\Shared\Http\Responses\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -11,7 +12,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class EventJudgeController
 {
-    public function __construct(private readonly EventJudgeService $service) {}
+    public function __construct(
+        private readonly EventJudgeService $service,
+        private readonly EventActivityMailService $activityMail,
+    ) {}
 
     public function offlinePack(Request $request): JsonResponse
     {
@@ -74,8 +78,33 @@ final class EventJudgeController
         ]);
 
         $calificacion = $this->service->saveScore($request->user(), $event, $data);
+        $calificacion['notificaciones'] = $this->activityMail->notifyScoreSaved(
+            $request->user(),
+            $event,
+            (int) $data['organizacion_id'],
+            $calificacion,
+        );
 
         return ApiResponse::success($calificacion, 'Calificación guardada', Response::HTTP_CREATED);
+    }
+
+    public function notifyDirector(Request $request, Event $event): JsonResponse
+    {
+        $data = $request->validate([
+            'organizacion_id' => ['required', 'integer', 'exists:organizacion,id'],
+            'observaciones' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $this->service->assertCanNotifyDirector($request->user(), $event, (int) $data['organizacion_id']);
+
+        return ApiResponse::success([
+            'notificaciones' => $this->activityMail->notifyDirectorWithoutScore(
+                $request->user(),
+                $event,
+                (int) $data['organizacion_id'],
+                $data['observaciones'] ?? null,
+            ),
+        ], 'Aviso enviado al director');
     }
 
     public function unlockEvidence(Request $request, Event $event): JsonResponse

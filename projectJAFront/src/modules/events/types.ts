@@ -149,6 +149,12 @@ export interface EventoEvidenciaItem {
   file?: { id: number; name: string; path: string; mime_type?: string | null; size?: number } | null
   estado: string
   created_at?: string | null
+  notificaciones?: Array<{
+    rol: string
+    email: string
+    enviado: boolean
+    motivo?: string | null
+  }>
 }
 
 export interface ParticipationCalificacionAporte {
@@ -323,6 +329,12 @@ export interface JudgeCalificacion {
   observaciones_director_updated_at?: string | null
   detalles: JudgeCalificacionDetalle[]
   updated_at?: string | null
+  notificaciones?: Array<{
+    rol: string
+    email: string
+    enviado: boolean
+    motivo?: string | null
+  }>
 }
 
 export interface JudgeClub {
@@ -380,6 +392,7 @@ export type JudgeDetailTab =
   | 'resultado'
   | 'observaciones'
   | 'participantes'
+  | 'recursos'
 
 export interface JudgePersonRef {
   id: number
@@ -448,6 +461,7 @@ export interface JudgeSubevento {
   supervisores?: JudgePersonRef[]
   supervisores_heredados?: boolean
   criterios: EventoCriterioAsignado[]
+  archivos?: EventoArchivoMaterial[]
   hijos?: JudgeSubeventoHijo[]
 }
 
@@ -469,6 +483,7 @@ export interface JudgeTreeNode {
   categoria?: string | null
   tipo?: string | null
   visibilidad_director?: DirectorInfoVisibility | null
+  estado?: string | null
   hijos?: JudgeTreeNode[]
 }
 
@@ -708,7 +723,7 @@ export interface ClubEvent {
   starts_at: string
   ends_at: string
   is_active: boolean
-  estado: 'borrador' | 'publicado' | 'cerrado' | 'cancelado' | string
+  estado: 'borrador' | 'publicado' | 'cerrado' | 'cancelado' | 'deshabilitado' | string
   visibilidad: EventoVisibilidad
   evento_padre_id?: number | null
   orden?: number
@@ -812,6 +827,8 @@ export interface ClubEvent {
   espera_turno_lote_activo?: boolean
   puesto_seleccion_lote?: number | null
   turno_seleccion_lote?: number | null
+  fecha_pago_seleccion_lote?: string | null
+  fecha_pago_turno_lote?: string | null
   requiere_alojamiento?: boolean
   puede_elegir_cama?: boolean
   alojamiento_asignado?: boolean

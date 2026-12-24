@@ -56,6 +56,8 @@ final class DistribucionEventoController
         $payload['club_en_turno'] = $revealAll ? $turno['club_en_turno'] : null;
         $payload['puesto_seleccion_lote'] = $esperando ? $turno['puesto'] : null;
         $payload['turno_seleccion_lote'] = $esperando ? $turno['turno_actual'] : null;
+        $payload['fecha_pago_seleccion_lote'] = $esperando ? ($turno['fecha_pago'] ?? null) : null;
+        $payload['fecha_pago_turno_lote'] = $esperando ? ($turno['fecha_pago_turno_actual'] ?? null) : null;
         $payload['lote_asignado_tarjeta'] = $orgId > 0
             ? $this->asignacionService->tarjetaDeOrganizacion((int) $event->id, $orgId)
             : null;

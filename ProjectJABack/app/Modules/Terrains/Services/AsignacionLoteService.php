@@ -7,6 +7,8 @@ use App\Modules\Clubs\Models\Club;
 use App\Modules\Clubs\Services\ClubService;
 use App\Modules\Events\Models\Event;
 use App\Modules\Events\Models\EventoInscripcion;
+use App\Modules\Events\Models\EventoInscripcionComprobante;
+use App\Modules\Events\Models\EventoPago;
 use App\Modules\Shared\Services\PublicFileService;
 use App\Modules\Terrains\Models\AsignacionLote;
 use App\Modules\Terrains\Models\EventoLote;
@@ -76,7 +78,7 @@ final class AsignacionLoteService
     /**
      * Turno de selección cuando el evento exige el orden de aprobación.
      *
-     * @return array{aplica: bool, puede: bool, club_en_turno: ?string, puesto: ?int, turno_actual: ?int}
+     * @return array{aplica: bool, puede: bool, club_en_turno: ?string, puesto: ?int, turno_actual: ?int, fecha_pago: ?string, fecha_pago_turno_actual: ?string}
      */
     public function turnoSeleccionLote(int $eventoId, int $organizacionId): array
     {
@@ -88,6 +90,8 @@ final class AsignacionLoteService
                 'club_en_turno' => null,
                 'puesto' => $this->puestoAprobacion($eventoId, $organizacionId),
                 'turno_actual' => null,
+                'fecha_pago' => null,
+                'fecha_pago_turno_actual' => null,
             ];
         }
 
@@ -96,7 +100,7 @@ final class AsignacionLoteService
             ->where('evento_id', $rootId)
             ->where('tipo', EventoInscripcion::TIPO_CLUB)
             ->where('estado', EventoInscripcion::ESTADO_APROBADA)
-            ->with('organizacion:id,nombre')
+            ->with(['organizacion:id,nombre', 'comprobantes', 'pagos'])
             ->orderByRaw('CASE WHEN revisado_at IS NULL THEN 1 ELSE 0 END')
             ->orderBy('revisado_at')
             ->orderBy('id')
@@ -131,13 +135,38 @@ final class AsignacionLoteService
             }
         }
 
+        $propia = $inscripciones->first(
+            fn (EventoInscripcion $inscripcion) => (int) $inscripcion->organizacion_id === $organizacionId,
+        );
+
         return [
             'aplica' => true,
             'puede' => $puede,
             'club_en_turno' => $puede ? null : ($siguiente?->organizacion?->nombre),
             'puesto' => $puesto,
             'turno_actual' => $turnoActual,
+            'fecha_pago' => $propia ? $this->fechaConsignacion($propia) : null,
+            'fecha_pago_turno_actual' => $siguiente ? $this->fechaConsignacion($siguiente) : null,
         ];
+    }
+
+    private function fechaConsignacion(EventoInscripcion $inscripcion): ?string
+    {
+        $comprobante = $inscripcion->comprobantes
+            ->reject(fn (EventoInscripcionComprobante $item) => $item->estado === EventoInscripcionComprobante::ESTADO_RECHAZADO)
+            ->sortBy(fn (EventoInscripcionComprobante $item) => $item->created_at?->getTimestamp() ?? PHP_INT_MAX)
+            ->first();
+
+        if ($comprobante?->created_at) {
+            return $comprobante->created_at->toIso8601String();
+        }
+
+        $pago = $inscripcion->pagos
+            ->filter(fn (EventoPago $item) => $item->pagado_at !== null)
+            ->sortBy(fn (EventoPago $item) => $item->pagado_at?->getTimestamp() ?? PHP_INT_MAX)
+            ->first();
+
+        return $pago?->pagado_at?->toIso8601String();
     }
 
     private function puestoAprobacion(int $eventoId, int $organizacionId): ?int

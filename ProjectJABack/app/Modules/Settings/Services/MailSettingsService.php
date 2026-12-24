@@ -54,6 +54,7 @@ final class MailSettingsService
             'username' => $mail['username'] ?? '',
             'from_address' => $mail['from_address'] ?? '',
             'from_name' => $mail['from_name'] ?? config('app.name'),
+            'backup_address' => $mail['backup_address'] ?? '',
             'password' => $revealPassword && $password !== null ? $password : '',
             'password_set' => $password !== null,
             'configured' => $this->isConfigured(),
@@ -87,6 +88,7 @@ final class MailSettingsService
             'password' => $current['password'] ?? null,
             'from_address' => trim((string) ($data['from_address'] ?? $current['from_address'] ?? '')),
             'from_name' => trim((string) ($data['from_name'] ?? $current['from_name'] ?? config('app.name'))),
+            'backup_address' => trim((string) ($data['backup_address'] ?? $current['backup_address'] ?? '')),
         ];
         $settings->updated_by = $actor->id;
         $settings->save();

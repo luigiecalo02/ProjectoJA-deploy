@@ -32,6 +32,8 @@ class Event extends Model
 
     public const ESTADO_CANCELADO = 'cancelado';
 
+    public const ESTADO_DESHABILITADO = 'deshabilitado';
+
     public const VISIBILIDAD_PUBLICO = 'publico';
 
     public const VISIBILIDAD_PRIVADO = 'privado';
@@ -599,6 +601,21 @@ class Event extends Model
     public function isLive(): bool
     {
         return in_array($this->estado, [self::ESTADO_PUBLICADO, self::ESTADO_EN_PROCESO], true);
+    }
+
+    public function isHiddenFromParticipants(): bool
+    {
+        return $this->estado === self::ESTADO_DESHABILITADO;
+    }
+
+    public function isPreparationLockedForParticipants(): bool
+    {
+        return $this->estado === self::ESTADO_BORRADOR;
+    }
+
+    public function clubCanAccessParticipation(): bool
+    {
+        return ! $this->isHiddenFromParticipants() && ! $this->isPreparationLockedForParticipants();
     }
 
     public function cuentaUnidadesEntregadas(): bool

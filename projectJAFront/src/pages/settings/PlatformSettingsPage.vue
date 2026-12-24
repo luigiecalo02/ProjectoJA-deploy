@@ -60,6 +60,7 @@ const mail = reactive({
   password: '',
   from_address: '',
   from_name: '',
+  backup_address: '',
   password_set: false,
   configured: false,
 })
@@ -98,6 +99,7 @@ async function saveMail(): Promise<void> {
       password: mail.password || undefined,
       from_address: mail.from_address,
       from_name: mail.from_name,
+      backup_address: mail.backup_address,
     })
     Object.assign(mail, next)
     toast.add({ severity: 'success', summary: t('common.success'), detail: t('settings.mailSaved'), life: 2500 })
@@ -215,6 +217,11 @@ async function sendTest(): Promise<void> {
                 <label>{{ t('settings.mailFromName') }}</label>
                 <InputText v-model="mail.from_name" fluid :disabled="!canUpdate" />
               </div>
+            </div>
+            <div class="field">
+              <label>{{ t('settings.mailBackupAddress') }}</label>
+              <InputText v-model="mail.backup_address" type="email" fluid :disabled="!canUpdate" />
+              <small class="pj-muted">{{ t('settings.mailBackupHint') }}</small>
             </div>
             <div class="mail-actions" v-if="canUpdate">
               <Button type="submit" :label="t('settings.mailSave')" :loading="saving" />

@@ -36,6 +36,7 @@ class UpdateEventRequest extends FormRequest
                 Event::ESTADO_EN_PROCESO,
                 Event::ESTADO_CERRADO,
                 Event::ESTADO_CANCELADO,
+                Event::ESTADO_DESHABILITADO,
             ])],
             'visibilidad' => ['sometimes', 'string', Rule::in([
                 Event::VISIBILIDAD_PUBLICO,
