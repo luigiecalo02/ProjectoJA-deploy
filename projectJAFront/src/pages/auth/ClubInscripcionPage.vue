@@ -1040,11 +1040,18 @@ async function submit(): Promise<void> {
       <div class="grid-2">
         <div class="field">
           <label>{{ t('auth.email') }}</label>
-          <InputText v-model="form.usuario.email" type="email" fluid required />
+          <InputText v-model="form.usuario.email" type="email" name="email" autocomplete="email" fluid required />
         </div>
         <div class="field">
           <label>{{ t('clubInscripcion.telefonoUsuario') }}</label>
-          <InputText v-model="form.usuario.persona.telefono" type="tel" fluid />
+          <InputText
+            v-model="form.usuario.persona.telefono"
+            type="tel"
+            name="celular"
+            autocomplete="tel"
+            inputmode="tel"
+            fluid
+          />
         </div>
       </div>
       <div class="grid-2">
