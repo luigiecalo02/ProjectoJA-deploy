@@ -18,6 +18,8 @@ class EventoEstructura extends Model
         'area',
         'perimetro',
         'color',
+        'imagen',
+        'imagen_fit',
         'orden',
         'estado',
     ];
@@ -26,6 +28,7 @@ class EventoEstructura extends Model
     {
         return [
             'geometria' => 'array',
+            'imagen_fit' => 'array',
             'area' => 'float',
             'perimetro' => 'float',
             'orden' => 'integer',

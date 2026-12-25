@@ -6,6 +6,7 @@ use App\Modules\Clubs\Models\Club;
 use App\Modules\Events\Models\Event;
 use App\Modules\Events\Services\EventInscripcionService;
 use App\Modules\Shared\Http\Responses\ApiResponse;
+use App\Modules\Shared\Services\PublicFileService;
 use App\Modules\Terrains\Events\DistribucionEventoChanged;
 use App\Modules\Terrains\Models\AsignacionLote;
 use App\Modules\Terrains\Models\ConfiguracionTerreno;
@@ -16,6 +17,7 @@ use App\Modules\Terrains\Models\EventoZona;
 use App\Modules\Terrains\Models\Terreno;
 use App\Modules\Terrains\Services\AsignacionLoteService;
 use App\Modules\Terrains\Services\DistribucionEventoService;
+use App\Modules\Terrains\Support\StructureImageFit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -27,6 +29,7 @@ final class DistribucionEventoController
         private readonly DistribucionEventoService $distribucionService,
         private readonly AsignacionLoteService $asignacionService,
         private readonly EventInscripcionService $inscripcionService,
+        private readonly PublicFileService $publicFiles,
     ) {}
 
     public function show(Request $request, Event $event): JsonResponse
@@ -413,7 +416,7 @@ final class DistribucionEventoController
                 'geometria' => $et->terreno->geometria,
                 'area_total' => $et->terreno->area_total,
                 'metros_por_persona' => $et->terreno->metros_por_persona,
-                'imagen_referencia' => $et->terreno->imagen_referencia,
+                'imagen_referencia' => $this->publicFiles->url($et->terreno->imagen_referencia),
             ] : null,
             'zonas' => ($et->zonas ?? collect())->map(fn (EventoZona $z) => $this->payloadEventoZona($z, true, $revealAll, $ownClubId))->values(),
             'lotes' => ($et->lotesSinZona ?? collect())->map(fn (EventoLote $l) => $this->payloadEventoLote($l, $revealAll, $ownClubId))->values(),
@@ -423,6 +426,10 @@ final class DistribucionEventoController
 
     private function payloadEventoEstructura(EventoEstructura $estructura): array
     {
+        $estructura->loadMissing('estructuraBase');
+        $imagen = $estructura->estructuraBase?->imagen ?? $estructura->imagen;
+        $fit = $estructura->estructuraBase?->imagen_fit ?? $estructura->imagen_fit;
+
         return [
             'id' => $estructura->id,
             'evento_terreno_id' => $estructura->evento_terreno_id,
@@ -433,6 +440,8 @@ final class DistribucionEventoController
             'area' => $estructura->area,
             'perimetro' => $estructura->perimetro,
             'color' => $estructura->color,
+            'imagen' => $this->publicFiles->url($imagen),
+            'imagen_fit' => $imagen ? StructureImageFit::normalize($fit) : null,
             'orden' => $estructura->orden,
             'estado' => $estructura->estado,
         ];

@@ -145,6 +145,8 @@ const features = computed<MapFeature[]>(() => {
       label: e.nombre,
       geometria: e.geometria,
       color: e.color,
+      imagenUrl: e.imagen,
+      imagenFit: e.imagen_fit,
     })
   }
   for (const zona of config.value.zonas || []) {

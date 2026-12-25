@@ -59,6 +59,11 @@ export const terrenosService = {
     return data.data
   },
 
+  async removeImagen(id: number): Promise<Terreno> {
+    const { data } = await api.delete<ApiEnvelope<Terreno>>(`/api/v1/terrenos/${id}/imagen`)
+    return data.data
+  },
+
   async listConfigs(terrenoId: number): Promise<ConfiguracionTerreno[]> {
     const { data } = await api.get<ApiEnvelope<ConfiguracionTerreno[]>>(
       `/api/v1/terrenos/${terrenoId}/configuraciones`,
@@ -106,6 +111,18 @@ export const terrenosService = {
 
   async updateEstructura(id: number, payload: Partial<EstructuraTerreno>): Promise<EstructuraTerreno> {
     const { data } = await api.put<ApiEnvelope<EstructuraTerreno>>(`/api/v1/estructuras-terreno/${id}`, payload)
+    return data.data
+  },
+
+  async uploadEstructuraImagen(id: number, file: File): Promise<EstructuraTerreno> {
+    const form = new FormData()
+    form.append('imagen', await prepareUploadFile(file))
+    const { data } = await api.post<ApiEnvelope<EstructuraTerreno>>(`/api/v1/estructuras-terreno/${id}/imagen`, form)
+    return data.data
+  },
+
+  async removeEstructuraImagen(id: number): Promise<EstructuraTerreno> {
+    const { data } = await api.delete<ApiEnvelope<EstructuraTerreno>>(`/api/v1/estructuras-terreno/${id}/imagen`)
     return data.data
   },
 

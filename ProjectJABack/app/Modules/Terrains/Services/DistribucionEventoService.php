@@ -25,7 +25,7 @@ final class DistribucionEventoService
                 'configuracion:id,nombre,es_default',
                 'zonas.lotes.asignaciones' => fn ($q) => $q->where('estado', 'activa')->with('club:id,organizacion_id,nombre,nombre_corto,logo'),
                 'lotesSinZona.asignaciones' => fn ($q) => $q->where('estado', 'activa')->with('club:id,organizacion_id,nombre,nombre_corto,logo'),
-                'estructuras',
+                'estructuras.estructuraBase',
             ])
             ->first();
     }
@@ -110,7 +110,7 @@ final class DistribucionEventoService
                 'configuracion:id,nombre,es_default',
                 'zonas.lotes.asignaciones' => fn ($q) => $q->where('estado', 'activa')->with('club:id,organizacion_id,nombre,nombre_corto,logo'),
                 'lotesSinZona.asignaciones' => fn ($q) => $q->where('estado', 'activa')->with('club:id,organizacion_id,nombre,nombre_corto,logo'),
-                'estructuras',
+                'estructuras.estructuraBase',
             ])
             ->findOrFail($id);
     }
@@ -291,6 +291,8 @@ final class DistribucionEventoService
                 'area' => $estructura->area,
                 'perimetro' => $estructura->perimetro,
                 'color' => $estructura->color,
+                'imagen' => $estructura->imagen,
+                'imagen_fit' => $estructura->imagen_fit,
                 'orden' => $estructura->orden,
                 'estado' => $estructura->estado,
             ]);

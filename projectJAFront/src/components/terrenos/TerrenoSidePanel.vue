@@ -8,6 +8,7 @@ import Textarea from 'primevue/textarea'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
 import ColorAlphaPicker from '@/components/terrenos/ColorAlphaPicker.vue'
+import TerrenoImageUpload from '@/components/terrenos/TerrenoImageUpload.vue'
 import {
   DEFAULT_ESTRUCTURA_ALPHA,
   DEFAULT_ESTRUCTURA_HEX,
@@ -15,6 +16,7 @@ import {
   DEFAULT_ZONA_HEX,
   colorToCss,
 } from '@/utils/color'
+import { normalizeStructureImageFit } from '@/modules/terrenos/structureImageFit'
 import type {
   ConfiguracionTerreno,
   EstructuraTerreno,
@@ -54,6 +56,9 @@ const emit = defineEmits<{
   save: []
   remove: []
   upload: [file: File]
+  removeImagen: []
+  uploadEstructura: [file: File]
+  removeEstructuraImagen: []
   selectZona: [zona: ZonaTerreno]
   selectLote: [lote: LoteTerreno]
   selectEstructura: [estructura: EstructuraTerreno]
@@ -102,12 +107,10 @@ const tipoEstructuraOptions = computed(() =>
   ),
 )
 
-function onFile(e: Event): void {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (file) emit('upload', file)
-  input.value = ''
-}
+
+const estructuraFit = computed(() =>
+  normalizeStructureImageFit(props.selectedEstructura?.imagen_fit),
+)
 
 const showTerrenoForm = computed(
   () => isPlantilla.value && (props.selectedKind === 'terreno' || !props.selectedKind),
@@ -165,15 +168,16 @@ const showConfigOverview = computed(
           <span>{{ t('terrenos.area') }}: {{ terreno.area_total ?? '—' }} m²</span>
           <span>{{ t('terrenos.perimetro') }}: {{ terreno.perimetro ?? '—' }} m</span>
         </div>
-        <label v-if="canEdit" class="file-btn">
-          <span>{{ t('terrenos.uploadImagen') }}</span>
-          <input type="file" accept="image/*" @change="onFile" />
-        </label>
-        <img
-          v-if="terreno.imagen_referencia"
+        <TerrenoImageUpload
+          v-if="canEdit || terreno.imagen_referencia"
           :src="terreno.imagen_referencia"
-          class="preview"
-          alt=""
+          :title="t('terrenos.uploadImagen')"
+          :hint="t('terrenos.terrenoImagenHint')"
+          :disabled="!canEdit"
+          :busy="saving"
+          :can-remove="canEdit"
+          @select="emit('upload', $event)"
+          @remove="emit('removeImagen')"
         />
 
         <div class="tree">
@@ -388,6 +392,41 @@ const showConfigOverview = computed(
           <span>{{ t('terrenos.area') }}: {{ selectedEstructura.area ?? '—' }} m²</span>
           <span class="hint-muted">{{ t('terrenos.kind.estructura') }} · sin lotes</span>
         </div>
+        <TerrenoImageUpload
+          v-if="canEdit || selectedEstructura.imagen"
+          :src="selectedEstructura.imagen"
+          :title="t('terrenos.uploadEstructuraImagen')"
+          :hint="selectedEstructura.imagen ? t('terrenos.estructuraImagenHint') : t('terrenos.imageDropHint')"
+          :disabled="!canEdit"
+          :busy="saving"
+          :can-remove="canEdit"
+          @select="emit('uploadEstructura', $event)"
+          @remove="emit('removeEstructuraImagen')"
+        />
+        <label v-if="selectedEstructura.imagen">
+          <span>{{ t('terrenos.estructuraImagenZoom') }} · {{ Math.round(estructuraFit.zoom * 100) }}%</span>
+          <input
+            type="range"
+            min="0.5"
+            max="4"
+            step="0.05"
+            :value="estructuraFit.zoom"
+            :disabled="!canEdit"
+            @input="emit('update:estructura', { imagen_fit: { ...estructuraFit, zoom: Number(($event.target as HTMLInputElement).value) } })"
+          />
+        </label>
+        <label v-if="selectedEstructura.imagen">
+          <span>{{ t('terrenos.estructuraImagenRotacion') }} · {{ Math.round(estructuraFit.rotation) }}°</span>
+          <input
+            type="range"
+            min="-180"
+            max="180"
+            step="1"
+            :value="estructuraFit.rotation"
+            :disabled="!canEdit"
+            @input="emit('update:estructura', { imagen_fit: { ...estructuraFit, rotation: Number(($event.target as HTMLInputElement).value) } })"
+          />
+        </label>
       </div>
 
       <div v-else-if="selectedKind === 'lote' && selectedLote" class="form-stack">

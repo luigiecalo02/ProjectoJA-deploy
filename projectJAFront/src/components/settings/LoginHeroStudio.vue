@@ -364,6 +364,49 @@ function onCopyPointerUp(event: PointerEvent): void {
   stopCopyDragListeners()
 }
 
+function onFeatureDragStart(index: number, event: DragEvent): void {
+  if (!props.canUpdate || isResizeHandle(event as unknown as PointerEvent)) return
+  event.stopPropagation()
+  const block = event.currentTarget as HTMLElement
+  const blockRect = block.getBoundingClientRect()
+  featureDragging.value = index
+  featureDrag.index = index
+  featureDrag.offsetX = event.clientX - blockRect.left
+  featureDrag.offsetY = event.clientY - blockRect.top
+  window.addEventListener('dragover', onFeatureDragOver)
+  window.addEventListener('dragend', onFeatureDragEnd)
+}
+
+function onFeatureDragOver(event: DragEvent): void {
+  if (featureDragging.value === null) return
+  event.preventDefault()
+  if (event.clientX === 0 && event.clientY === 0) return
+  const hero = heroRef.value
+  if (!hero) return
+  const heroRect = hero.getBoundingClientRect()
+  if (heroRect.width === 0 || heroRect.height === 0) return
+  const x = ((event.clientX - featureDrag.offsetX - heroRect.left) / heroRect.width) * 100
+  const y = ((event.clientY - featureDrag.offsetY - heroRect.top) / heroRect.height) * 100
+  applyFeaturePosition(featureDrag.index, x, y)
+}
+
+function onFeatureDragEnd(event: DragEvent): void {
+  if (event.clientX !== 0 || event.clientY !== 0) {
+    const hero = heroRef.value
+    if (hero) {
+      const heroRect = hero.getBoundingClientRect()
+      if (heroRect.width > 0 && heroRect.height > 0) {
+        const x = ((event.clientX - featureDrag.offsetX - heroRect.left) / heroRect.width) * 100
+        const y = ((event.clientY - featureDrag.offsetY - heroRect.top) / heroRect.height) * 100
+        applyFeaturePosition(featureDrag.index, x, y)
+      }
+    }
+  }
+  featureDragging.value = null
+  window.removeEventListener('dragover', onFeatureDragOver)
+  window.removeEventListener('dragend', onFeatureDragEnd)
+}
+
 function onFeaturePointerDown(index: number, event: PointerEvent): void {
   if (!props.canUpdate || event.button !== 0 || isResizeHandle(event)) return
   const block = event.currentTarget as HTMLElement
@@ -412,6 +455,8 @@ onBeforeUnmount(() => {
   stopResizeListeners()
   window.removeEventListener('dragover', onResizeDragOver)
   window.removeEventListener('dragend', onResizeDragEnd)
+  window.removeEventListener('dragover', onFeatureDragOver)
+  window.removeEventListener('dragend', onFeatureDragEnd)
 })
 
 function resetFrame(): void {
@@ -504,7 +549,10 @@ function resetFrame(): void {
               v-for="(item, index) in current.features"
               :key="index"
               :ref="(el) => setFeatureRef(index, el)"
-              class="hero-studio__feature"
+              class="hero-studio__pin"
+              role="group"
+              :aria-label="item.title"
+              draggable="true"
               :class="{ 'is-dragging': featureDragging === index, 'is-readonly': !canUpdate }"
               :style="{
                 left: `${item.x}%`,
@@ -512,6 +560,7 @@ function resetFrame(): void {
                 '--hero-feature-size': String(item.size),
               }"
               @pointerdown="onFeaturePointerDown(index, $event)"
+              @dragstart="onFeatureDragStart(index, $event)"
             >
               <span class="hero-studio__icon"><i :class="item.icon" /></span>
               <div>
@@ -819,9 +868,9 @@ function resetFrame(): void {
 }
 
 .hero-studio__copy:hover,
-.hero-studio__feature:hover,
+.hero-studio__pin:hover,
 .hero-studio__copy.is-dragging,
-.hero-studio__feature.is-dragging {
+.hero-studio__pin.is-dragging {
   outline: 1px dashed rgba(255, 255, 255, 0.7);
 }
 
@@ -843,7 +892,7 @@ function resetFrame(): void {
 }
 
 .hero-studio__copy.is-readonly .hero-studio__resize,
-.hero-studio__feature.is-readonly .hero-studio__resize {
+.hero-studio__pin.is-readonly .hero-studio__resize {
   display: none;
 }
 
@@ -875,7 +924,7 @@ function resetFrame(): void {
   line-height: 1.45;
 }
 
-.hero-studio__feature {
+.hero-studio__pin {
   position: absolute;
   display: flex;
   gap: 0.4rem;
@@ -891,16 +940,16 @@ function resetFrame(): void {
   border-radius: 0.45rem;
 }
 
-.hero-studio__feature.is-dragging {
+.hero-studio__pin.is-dragging {
   cursor: grabbing;
   outline: 1px dashed rgba(255, 255, 255, 0.7);
 }
 
-.hero-studio__feature.is-readonly {
+.hero-studio__pin.is-readonly {
   cursor: default;
 }
 
-.hero-studio__preview.is-mobile .hero-studio__feature {
+.hero-studio__preview.is-mobile .hero-studio__pin {
   max-width: min(86%, 16rem);
 }
 
@@ -922,23 +971,23 @@ function resetFrame(): void {
   font-size: 0.72rem;
 }
 
-.hero-studio__feature .hero-studio__icon {
+.hero-studio__pin .hero-studio__icon {
   width: calc(1.55rem * var(--hero-feature-size, 1));
   height: calc(1.55rem * var(--hero-feature-size, 1));
   font-size: calc(0.72rem * var(--hero-feature-size, 1));
 }
 
-.hero-studio__feature strong,
-.hero-studio__feature small {
+.hero-studio__pin strong,
+.hero-studio__pin small {
   display: block;
 }
 
-.hero-studio__feature strong {
+.hero-studio__pin strong {
   color: var(--pj-gold, #ffcc00);
   font-size: calc(0.68rem * var(--hero-feature-size, 1));
 }
 
-.hero-studio__feature small {
+.hero-studio__pin small {
   color: rgba(255, 255, 255, 0.78);
   font-size: calc(0.62rem * var(--hero-feature-size, 1));
   line-height: 1.3;

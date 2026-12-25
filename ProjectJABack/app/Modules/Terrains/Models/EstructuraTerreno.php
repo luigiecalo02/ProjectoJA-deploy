@@ -48,6 +48,8 @@ class EstructuraTerreno extends Model
         'area',
         'perimetro',
         'color',
+        'imagen',
+        'imagen_fit',
         'orden',
         'estado',
     ];
@@ -56,6 +58,7 @@ class EstructuraTerreno extends Model
     {
         return [
             'geometria' => 'array',
+            'imagen_fit' => 'array',
             'area' => 'float',
             'perimetro' => 'float',
             'orden' => 'integer',

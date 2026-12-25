@@ -12,11 +12,14 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::patch('terrenos/{terreno}', [TerrenoController::class, 'update']);
     Route::delete('terrenos/{terreno}', [TerrenoController::class, 'destroy']);
     Route::post('terrenos/{terreno}/imagen', [TerrenoController::class, 'imagen']);
+    Route::delete('terrenos/{terreno}/imagen', [TerrenoController::class, 'imagenDestroy']);
 
     Route::get('terrenos/{terreno}/estructuras', [TerrenoController::class, 'estructurasIndex']);
     Route::post('terrenos/{terreno}/estructuras', [TerrenoController::class, 'estructurasStore']);
     Route::put('estructuras-terreno/{estructura}', [TerrenoController::class, 'estructurasUpdate']);
     Route::patch('estructuras-terreno/{estructura}', [TerrenoController::class, 'estructurasUpdate']);
+    Route::post('estructuras-terreno/{estructura}/imagen', [TerrenoController::class, 'estructurasImagen']);
+    Route::delete('estructuras-terreno/{estructura}/imagen', [TerrenoController::class, 'estructurasImagenDestroy']);
     Route::delete('estructuras-terreno/{estructura}', [TerrenoController::class, 'estructurasDestroy']);
 
     Route::get('terrenos/{terreno}/configuraciones', [TerrenoController::class, 'configsIndex']);

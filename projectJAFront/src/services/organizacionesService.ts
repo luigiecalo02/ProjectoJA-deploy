@@ -4,6 +4,7 @@ import type {
   CiudadOption,
   DepartamentoOption,
   Organizacion,
+  OrganizacionDeletePreview,
   OrganizacionFormPayload,
   OrganizacionParentOption,
   OrganizacionTreeNode,
@@ -61,6 +62,13 @@ export const organizacionesService = {
 
   async remove(id: number): Promise<void> {
     await api.delete(`/api/v1/organizaciones/${id}`)
+  },
+
+  async deletePreview(id: number): Promise<OrganizacionDeletePreview> {
+    const { data } = await api.get<ApiEnvelope<OrganizacionDeletePreview>>(
+      `/api/v1/organizaciones/${id}/eliminar-preview`,
+    )
+    return data.data
   },
 
   async tipos(): Promise<TipoOrganizacion[]> {

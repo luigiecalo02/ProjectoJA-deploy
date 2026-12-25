@@ -20,6 +20,7 @@ import {
   esTipoOrganizacionDeCatalogo,
   ordenarTiposCatalogo,
   type Organizacion,
+  type OrganizacionDeletePreview,
   type OrganizacionTreeNode,
   type TipoOrganizacion,
 } from '@/modules/organizaciones/types'
@@ -33,6 +34,8 @@ const tipos = ref<TipoOrganizacion[]>([])
 const loading = ref(false)
 const deleteTarget = ref<OrganizacionTreeNode | null>(null)
 const deleting = ref(false)
+const deletePreview = ref<OrganizacionDeletePreview | null>(null)
+const deletePreviewLoading = ref(false)
 const relocateTarget = ref<OrganizacionTreeNode | null>(null)
 const rejectTarget = ref<OrganizacionTreeNode | null>(null)
 const reviewing = ref(false)
@@ -48,9 +51,16 @@ const drawerLockParent = ref(false)
 const deleteDialogVisible = computed({
   get: () => deleteTarget.value !== null,
   set: (v: boolean) => {
-    if (!v) deleteTarget.value = null
+    if (!v) {
+      deleteTarget.value = null
+      deletePreview.value = null
+    }
   },
 })
+
+const deletePreviewBlocked = computed(
+  () => deletePreview.value !== null && !deletePreview.value.puede_eliminar,
+)
 
 const filters = reactive({
   search: '',
@@ -365,8 +375,26 @@ function onRelocated(): void {
   void load()
 }
 
+async function loadDeletePreview(node: OrganizacionTreeNode): Promise<void> {
+  deletePreview.value = null
+  deletePreviewLoading.value = true
+  try {
+    deletePreview.value = await organizacionesService.deletePreview(node.id)
+  } catch (error) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: getApiErrorMessage(error),
+      life: 4000,
+    })
+    deleteTarget.value = null
+  } finally {
+    deletePreviewLoading.value = false
+  }
+}
+
 async function confirmDelete(): Promise<void> {
-  if (!deleteTarget.value) return
+  if (!deleteTarget.value || deletePreviewBlocked.value || deletePreviewLoading.value) return
   const removedId = deleteTarget.value.id
   deleting.value = true
   try {
@@ -378,6 +406,7 @@ async function confirmDelete(): Promise<void> {
       life: 2500,
     })
     deleteTarget.value = null
+    deletePreview.value = null
     removeNodeFromTree(removedId)
   } catch (error) {
     toast.add({
@@ -392,6 +421,14 @@ async function confirmDelete(): Promise<void> {
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
+watch(deleteTarget, (node) => {
+  if (!node) {
+    deletePreview.value = null
+    return
+  }
+  void loadDeletePreview(node)
+})
+
 watch(
   () => [filters.search, filters.tipo_organizacion_id, filters.estado, filters.estado_aprobacion],
   () => {
@@ -524,16 +561,46 @@ useOrganizacionesRealtime((payload) => {
       v-model:visible="deleteDialogVisible"
       modal
       :header="t('common.confirm')"
-      :style="{ width: 'min(92vw, 26rem)' }"
+      :style="{ width: 'min(92vw, 28rem)' }"
     >
-      <p>{{ t('organizaciones.deleteConfirm') }}</p>
-      <strong v-if="deleteTarget">{{ deleteTarget.nombre }}</strong>
+      <p v-if="deletePreviewLoading">{{ t('organizaciones.deletePreviewLoading') }}</p>
+      <template v-else>
+        <p v-if="deletePreview?.tiene_hijas">{{ t('organizaciones.deleteBlockedHijas') }}</p>
+        <p v-else-if="deletePreviewBlocked">{{ t('organizaciones.deleteBlockedClub') }}</p>
+        <p v-else-if="deletePreview?.eliminara_club">
+          {{ t('organizaciones.deleteConfirmClub', { club: deletePreview.club?.nombre }) }}
+        </p>
+        <p v-else>{{ t('organizaciones.deleteConfirm') }}</p>
+        <strong v-if="deleteTarget">{{ deleteTarget.nombre }}</strong>
+        <div v-if="deletePreviewBlocked && deletePreview" class="delete-blockers">
+          <div v-if="deletePreview.integrantes.length">
+            <p class="delete-blockers__title">{{ t('organizaciones.deleteBlockedIntegrantes') }}</p>
+            <ul>
+              <li v-for="item in deletePreview.integrantes" :key="`int-${item.id}`">{{ item.nombre }}</li>
+            </ul>
+          </div>
+          <div v-if="deletePreview.usuarios.length">
+            <p class="delete-blockers__title">{{ t('organizaciones.deleteBlockedUsuarios') }}</p>
+            <ul>
+              <li v-for="item in deletePreview.usuarios" :key="`usr-${item.id}`">{{ item.nombre }}</li>
+            </ul>
+          </div>
+          <div v-if="deletePreview.personas.length">
+            <p class="delete-blockers__title">{{ t('organizaciones.deleteBlockedPersonas') }}</p>
+            <ul>
+              <li v-for="item in deletePreview.personas" :key="`per-${item.id}`">{{ item.nombre }}</li>
+            </ul>
+          </div>
+        </div>
+      </template>
       <template #footer>
         <Button :label="t('common.cancel')" text @click="deleteTarget = null" />
         <Button
+          v-if="!deletePreviewBlocked"
           :label="t('common.delete')"
           severity="danger"
-          :loading="deleting"
+          :loading="deleting || deletePreviewLoading"
+          :disabled="deletePreviewLoading"
           @click="confirmDelete"
         />
       </template>
@@ -542,6 +609,23 @@ useOrganizacionesRealtime((payload) => {
 </template>
 
 <style scoped>
+.delete-blockers {
+  margin-top: 0.75rem;
+  color: #071e48;
+}
+
+.delete-blockers__title {
+  margin: 0.55rem 0 0.2rem;
+  font-weight: 600;
+  color: #071e48;
+}
+
+.delete-blockers ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: #5b6b82;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;

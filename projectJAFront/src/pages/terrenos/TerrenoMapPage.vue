@@ -16,6 +16,7 @@ import { getApiErrorMessage } from '@/services/api'
 import { usePermission } from '@/composables/usePermission'
 import { DEFAULT_ESTRUCTURA_ALPHA, DEFAULT_ESTRUCTURA_HEX, serializeMapColor } from '@/utils/color'
 import { DEFAULT_MAP_ZOOM, isPathContainedInGeo, measurePaths } from '@/modules/terrenos/geometria'
+import type { StructureImageFit } from '@/modules/terrenos/structureImageFit'
 import type {
   ConfiguracionTerreno,
   EstructuraTerreno,
@@ -112,6 +113,11 @@ const features = computed<MapFeature[]>(() => {
       label: estructura.nombre,
       geometria: estructura.geometria,
       color: estructura.color,
+      imagenUrl: estructura.imagen,
+      imagenFit:
+        selectedEstructura.value?.id === estructura.id
+          ? selectedEstructura.value.imagen_fit
+          : estructura.imagen_fit,
     })
   }
   return list
@@ -215,6 +221,7 @@ async function saveSelection(): Promise<void> {
         tipo: selectedEstructura.value.tipo,
         descripcion: selectedEstructura.value.descripcion,
         color: selectedEstructura.value.color,
+        imagen_fit: selectedEstructura.value.imagen_fit,
       })
     } else {
       await terrenosService.update(terreno.value.id, {
@@ -273,6 +280,62 @@ async function uploadImagen(file: File): Promise<void> {
   } catch (error) {
     toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 4000 })
   }
+}
+
+async function removeImagen(): Promise<void> {
+  if (!terreno.value || !canEdit.value) return
+  try {
+    terreno.value = await terrenosService.removeImagen(terreno.value.id)
+    toast.add({ severity: 'success', summary: t('common.success'), detail: t('terrenos.imageRemoved'), life: 2200 })
+  } catch (error) {
+    toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 4000 })
+  }
+}
+
+function applyEstructura(updated: EstructuraTerreno): void {
+  if (!terreno.value) return
+  terreno.value.estructuras = (terreno.value.estructuras || []).map((item) =>
+    item.id === updated.id ? { ...item, ...updated } : item,
+  )
+  if (selectedEstructura.value?.id === updated.id) {
+    selectedEstructura.value = { ...selectedEstructura.value, ...updated }
+  }
+}
+
+async function uploadEstructuraImagen(file: File): Promise<void> {
+  if (!selectedEstructura.value || !canEdit.value) return
+  saving.value = true
+  try {
+    applyEstructura(await terrenosService.uploadEstructuraImagen(selectedEstructura.value.id, file))
+    toast.add({ severity: 'success', summary: t('common.success'), detail: t('terrenos.imageUpdated'), life: 2200 })
+  } catch (error) {
+    toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 4000 })
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeEstructuraImagen(): Promise<void> {
+  if (!selectedEstructura.value || !canEdit.value) return
+  saving.value = true
+  try {
+    applyEstructura(await terrenosService.removeEstructuraImagen(selectedEstructura.value.id))
+    toast.add({ severity: 'success', summary: t('common.success'), detail: t('terrenos.imageRemoved'), life: 2200 })
+  } catch (error) {
+    toast.add({ severity: 'error', summary: t('common.error'), detail: getApiErrorMessage(error), life: 4000 })
+  } finally {
+    saving.value = false
+  }
+}
+
+function onEstructuraImageFit(payload: { feature: MapFeature; fit: StructureImageFit }): void {
+  if (!selectedEstructura.value || payload.feature.id !== selectedEstructura.value.id) return
+  applyEstructura({ ...selectedEstructura.value, imagen_fit: payload.fit })
+}
+
+function onUpdateEstructura(patch: Partial<EstructuraTerreno>): void {
+  if (!selectedEstructura.value) return
+  applyEstructura({ ...selectedEstructura.value, ...patch })
 }
 
 async function onEdited(payload: {
@@ -438,10 +501,12 @@ onMounted(() => void load())
           :editable-key="editableKey"
           :can-edit="canEdit"
           :draw-color="tool === 'draw_estructura' ? draftEstructuraColor : null"
+          :adjust-image-key="canEdit && selectedKind === 'estructura' && selectedEstructura?.imagen ? selectedKey : null"
           @select="onSelectFeature"
           @drawn="onDrawn"
           @edited="onEdited"
           @remove-feature="onRemoveFeature"
+          @image-fit="onEstructuraImageFit"
         />
       </div>
 
@@ -457,10 +522,13 @@ onMounted(() => void load())
           :can-edit="canEdit"
           :saving="saving"
           @update:terreno="Object.assign(terreno || {}, $event)"
-          @update:estructura="selectedEstructura && Object.assign(selectedEstructura, $event)"
+          @update:estructura="onUpdateEstructura"
           @save="saveSelection"
           @remove="removeSelection"
           @upload="uploadImagen"
+          @remove-imagen="removeImagen"
+          @upload-estructura="uploadEstructuraImagen"
+          @remove-estructura-imagen="removeEstructuraImagen"
           @select-estructura="(e) => { selectedKind = 'estructura'; selectedEstructura = e }"
           @open-config="openConfig"
           @create-config="createConfig"
@@ -481,10 +549,13 @@ onMounted(() => void load())
         :can-edit="canEdit"
         :saving="saving"
         @update:terreno="Object.assign(terreno || {}, $event)"
-        @update:estructura="selectedEstructura && Object.assign(selectedEstructura, $event)"
+        @update:estructura="onUpdateEstructura"
         @save="saveSelection"
         @remove="removeSelection"
         @upload="uploadImagen"
+        @remove-imagen="removeImagen"
+        @upload-estructura="uploadEstructuraImagen"
+        @remove-estructura-imagen="removeEstructuraImagen"
         @select-estructura="(e) => { selectedKind = 'estructura'; selectedEstructura = e }"
         @open-config="openConfig"
         @create-config="createConfig"

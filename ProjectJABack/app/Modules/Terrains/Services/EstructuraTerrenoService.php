@@ -2,14 +2,22 @@
 
 namespace App\Modules\Terrains\Services;
 
+use App\Models\User;
+use App\Modules\Shared\Models\StoredFile;
+use App\Modules\Shared\Services\ImageOptimizer;
 use App\Modules\Terrains\Models\EstructuraTerreno;
 use App\Modules\Terrains\Models\Terreno;
+use App\Modules\Terrains\Support\StructureImageFit;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 final class EstructuraTerrenoService
 {
-    public function __construct(private readonly GeometriaService $geometria) {}
+    public function __construct(
+        private readonly GeometriaService $geometria,
+        private readonly ImageOptimizer $imageOptimizer,
+    ) {}
 
     public function listByTerreno(Terreno $terreno): Collection
     {
@@ -57,6 +65,10 @@ final class EstructuraTerrenoService
 
     public function update(EstructuraTerreno $estructura, array $data): EstructuraTerreno
     {
+        if (array_key_exists('imagen_fit', $data)) {
+            $data['imagen_fit'] = StructureImageFit::normalize($data['imagen_fit']);
+        }
+
         if (array_key_exists('geometria', $data)) {
             $this->geometria->validate($data['geometria'], true);
             $terreno = $estructura->terreno;
@@ -88,6 +100,42 @@ final class EstructuraTerrenoService
     public function delete(EstructuraTerreno $estructura): void
     {
         $estructura->delete();
+    }
+
+    public function storeImagen(EstructuraTerreno $estructura, UploadedFile $file, User $actor): EstructuraTerreno
+    {
+        $stored = $this->imageOptimizer->store(
+            $file,
+            "terrenos/{$estructura->terreno_id}/estructuras/{$estructura->id}",
+            'est',
+        );
+        $url = url('storage/'.$stored->path);
+
+        StoredFile::query()->create([
+            'name' => $file->getClientOriginalName(),
+            'path' => $stored->path,
+            'size' => $stored->size,
+            'mime_type' => $stored->mime,
+            'hash' => $stored->hash,
+            'uploaded_by' => $actor->id,
+        ]);
+
+        $estructura->update([
+            'imagen' => $url,
+            'imagen_fit' => $estructura->imagen_fit ?: StructureImageFit::defaults(),
+        ]);
+
+        return $this->find($estructura->id);
+    }
+
+    public function clearImagen(EstructuraTerreno $estructura): EstructuraTerreno
+    {
+        $estructura->update([
+            'imagen' => null,
+            'imagen_fit' => null,
+        ]);
+
+        return $this->find($estructura->id);
     }
 
     /**

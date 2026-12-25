@@ -3,6 +3,7 @@
 namespace App\Modules\Terrains\Http\Controllers;
 
 use App\Modules\Shared\Http\Responses\ApiResponse;
+use App\Modules\Shared\Services\PublicFileService;
 use App\Modules\Terrains\Http\Requests\StoreTerrenoRequest;
 use App\Modules\Terrains\Http\Requests\UpdateTerrenoRequest;
 use App\Modules\Terrains\Models\ConfiguracionTerreno;
@@ -15,6 +16,7 @@ use App\Modules\Terrains\Services\EstructuraTerrenoService;
 use App\Modules\Terrains\Services\LoteTerrenoService;
 use App\Modules\Terrains\Services\TerrenoService;
 use App\Modules\Terrains\Services\ZonaTerrenoService;
+use App\Modules\Terrains\Support\StructureImageFit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -28,6 +30,7 @@ final class TerrenoController
         private readonly ZonaTerrenoService $zonaService,
         private readonly LoteTerrenoService $loteService,
         private readonly EstructuraTerrenoService $estructuraService,
+        private readonly PublicFileService $publicFiles,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -82,6 +85,14 @@ final class TerrenoController
         $terreno = $this->terrenoService->storeImagen($terreno, $request->file('imagen'), $request->user());
 
         return ApiResponse::success($this->payloadTerreno($terreno, true), 'Imagen actualizada');
+    }
+
+    public function imagenDestroy(Request $request, Terreno $terreno): JsonResponse
+    {
+        abort_unless($request->user()->can('update', $terreno), Response::HTTP_FORBIDDEN);
+        $terreno = $this->terrenoService->clearImagen($terreno);
+
+        return ApiResponse::success($this->payloadTerreno($terreno, true), 'Imagen eliminada');
     }
 
     public function configsIndex(Request $request, Terreno $terreno): JsonResponse
@@ -191,6 +202,11 @@ final class TerrenoController
             'area' => ['nullable', 'numeric', 'min:0'],
             'perimetro' => ['nullable', 'numeric', 'min:0'],
             'color' => ['nullable', 'string', 'max:20'],
+            'imagen_fit' => ['nullable', 'array'],
+            'imagen_fit.x' => ['nullable', 'numeric', 'between:0,100'],
+            'imagen_fit.y' => ['nullable', 'numeric', 'between:0,100'],
+            'imagen_fit.zoom' => ['nullable', 'numeric', 'between:0.5,4'],
+            'imagen_fit.rotation' => ['nullable', 'numeric', 'between:-180,180'],
             'orden' => ['nullable', 'integer', 'min:0'],
             'estado' => ['nullable', 'string', 'max:30'],
         ]);
@@ -198,6 +214,26 @@ final class TerrenoController
         $estructura = $this->estructuraService->update($estructura, $data);
 
         return ApiResponse::success($this->payloadEstructura($estructura), 'Estructura actualizada');
+    }
+
+    public function estructurasImagen(Request $request, EstructuraTerreno $estructura): JsonResponse
+    {
+        abort_unless($request->user()->can('update', $estructura->terreno), Response::HTTP_FORBIDDEN);
+        $request->validate([
+            'imagen' => ['required', 'image', 'mimes:jpg,jpeg,png,webp,gif', 'max:8192'],
+        ]);
+
+        $estructura = $this->estructuraService->storeImagen($estructura, $request->file('imagen'), $request->user());
+
+        return ApiResponse::success($this->payloadEstructura($estructura), 'Imagen actualizada');
+    }
+
+    public function estructurasImagenDestroy(Request $request, EstructuraTerreno $estructura): JsonResponse
+    {
+        abort_unless($request->user()->can('update', $estructura->terreno), Response::HTTP_FORBIDDEN);
+        $estructura = $this->estructuraService->clearImagen($estructura);
+
+        return ApiResponse::success($this->payloadEstructura($estructura), 'Imagen eliminada');
     }
 
     public function estructurasDestroy(Request $request, EstructuraTerreno $estructura): JsonResponse
@@ -354,7 +390,7 @@ final class TerrenoController
             'area_total' => $terreno->area_total,
             'perimetro' => $terreno->perimetro,
             'metros_por_persona' => $terreno->metros_por_persona,
-            'imagen_referencia' => $terreno->imagen_referencia,
+            'imagen_referencia' => $this->publicFiles->url($terreno->imagen_referencia),
             'estado' => $terreno->estado,
             'created_by' => $terreno->created_by,
             'configuraciones_count' => $terreno->configuraciones_count ?? $terreno->configuraciones?->count(),
@@ -400,7 +436,7 @@ final class TerrenoController
                 'longitud' => $config->terreno->longitud,
                 'nivel_zoom' => $config->terreno->nivel_zoom,
                 'metros_por_persona' => $config->terreno->metros_por_persona,
-                'imagen_referencia' => $config->terreno->imagen_referencia,
+                'imagen_referencia' => $this->publicFiles->url($config->terreno->imagen_referencia),
             ] : null;
             $data['estructuras'] = ($config->terreno?->estructuras ?? collect())
                 ->map(fn (EstructuraTerreno $e) => $this->payloadEstructura($e))->values();
@@ -423,6 +459,10 @@ final class TerrenoController
             'area' => $estructura->area,
             'perimetro' => $estructura->perimetro,
             'color' => $estructura->color,
+            'imagen' => $this->publicFiles->url($estructura->imagen),
+            'imagen_fit' => $estructura->imagen
+                ? StructureImageFit::normalize($estructura->imagen_fit)
+                : null,
             'orden' => $estructura->orden,
             'estado' => $estructura->estado,
         ];

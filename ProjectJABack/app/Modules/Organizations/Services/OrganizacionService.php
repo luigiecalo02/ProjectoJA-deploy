@@ -18,6 +18,7 @@ final class OrganizacionService
         private readonly UbicacionService $ubicacionService,
         private readonly OrganizationAccessService $orgAccess,
         private readonly OrganizacionRealtimeNotifier $realtime,
+        private readonly OrganizacionClubEliminacionService $clubEliminacion,
     ) {}
 
     /**
@@ -473,18 +474,36 @@ final class OrganizacionService
         return $updated;
     }
 
+    /**
+     * @return array{
+     *     puede_eliminar: bool,
+     *     tiene_hijas: bool,
+     *     club: array{id: int, nombre: string}|null,
+     *     eliminara_club: bool,
+     *     integrantes: list<array{id: int, nombre: string}>,
+     *     personas: list<array{id: int, nombre: string}>,
+     *     usuarios: list<array{id: int, nombre: string}>,
+     *     mensaje: string|null
+     * }
+     */
+    public function deletePreview(Organizacion $organizacion): array
+    {
+        return $this->clubEliminacion->preview($organizacion);
+    }
+
     public function delete(Organizacion $organizacion): void
     {
-        if ($organizacion->hijas()->exists()) {
-            throw ValidationException::withMessages([
-                'organizacion' => ['No se puede eliminar: tiene organizaciones hijas. Reasigna o elimina las hijas primero.'],
-            ]);
-        }
+        $this->clubEliminacion->assertCanDelete($organizacion);
 
         $id = (int) $organizacion->id;
         $old = $organizacion->toArray();
-        $organizacion->delete();
-        $this->auditLogger->log('organizaciones', 'delete', $old, null, $organizacion);
+
+        DB::transaction(function () use ($organizacion, $old): void {
+            $this->clubEliminacion->deleteRelatedClubIfEmpty($organizacion);
+            $organizacion->delete();
+            $this->auditLogger->log('organizaciones', 'delete', $old, null, $organizacion);
+        });
+
         $this->realtime->notify('deleted', $id);
     }
 

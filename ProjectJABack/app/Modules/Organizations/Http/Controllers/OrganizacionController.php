@@ -136,6 +136,13 @@ final class OrganizacionController
         return ApiResponse::success($this->payload($org, true), 'Organización actualizada');
     }
 
+    public function deletePreview(Request $request, Organizacion $organizacion): JsonResponse
+    {
+        abort_unless($request->user()->can('delete', $organizacion), Response::HTTP_FORBIDDEN);
+
+        return ApiResponse::success($this->organizacionService->deletePreview($organizacion));
+    }
+
     public function destroy(Request $request, Organizacion $organizacion): JsonResponse
     {
         abort_unless($request->user()->can('delete', $organizacion), Response::HTTP_FORBIDDEN);

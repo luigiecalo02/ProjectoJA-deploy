@@ -16,6 +16,15 @@ import {
   DEFAULT_ZONA_HEX,
   parseMapColor,
 } from '@/utils/color'
+import {
+  createStructureImageOverlay,
+  type StructureImageOverlay,
+} from '@/components/terrenos/structureImageOverlay'
+import {
+  normalizeStructureImageFit,
+  type StructureImageFit,
+} from '@/modules/terrenos/structureImageFit'
+import { resolveFileUrl } from '@/services/api'
 import type { GeoJsonGeometry, MapLayerMode, MapToolMode } from '@/modules/terrenos/types'
 
 export type MapFeature = {
@@ -30,6 +39,8 @@ export type MapFeature = {
   logoUrl?: string | null
   clubName?: string | null
   clubInitials?: string | null
+  imagenUrl?: string | null
+  imagenFit?: StructureImageFit | null
 }
 
 const props = defineProps<{
@@ -49,6 +60,8 @@ const props = defineProps<{
   enableLoteActionsMenu?: boolean
   /** Color del trazo al dibujar una estructura. */
   drawColor?: string | null
+  /** Estructura cuya imagen se puede arrastrar y ampliar. */
+  adjustImageKey?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -59,6 +72,7 @@ const emit = defineEmits<{
   removeFeature: [feature: MapFeature]
   loteContextMenu: [payload: { feature: MapFeature; x: number; y: number }]
   missingKey: []
+  imageFit: [payload: { feature: MapFeature; fit: StructureImageFit }]
 }>()
 
 const { t } = useI18n()
@@ -87,6 +101,7 @@ type ClubLogoOverlay = google.maps.OverlayView & {
   ): void
 }
 const clubLogoOverlays = new Map<string, ClubLogoOverlay>()
+const structureImageOverlays = new Map<string, StructureImageOverlay>()
 const pathListeners = new Map<string, google.maps.MapsEventListener[]>()
 const polyEditListeners = new Map<string, google.maps.MapsEventListener[]>()
 const loteActionListeners = new Map<string, google.maps.MapsEventListener[]>()
@@ -167,9 +182,10 @@ function activeDrawColor(): { hex: string; alpha: number } {
 function featureStyle(f: MapFeature, selected: boolean): Record<string, unknown> {
   if (f.kind === 'estructura') {
     const parsed = parseMapColor(f.color, DEFAULT_ESTRUCTURA_HEX, DEFAULT_ESTRUCTURA_ALPHA)
+    const hasImage = Boolean(f.imagenUrl)
     return {
       fillColor: parsed.hex,
-      fillOpacity: selected ? Math.min(1, parsed.alpha + 0.12) : parsed.alpha,
+      fillOpacity: hasImage ? 0.08 : selected ? Math.min(1, parsed.alpha + 0.12) : parsed.alpha,
       strokeColor: selected ? '#000' : parsed.hex,
       strokeWeight: selected ? 3 : 1.5,
       zIndex: 4,
@@ -412,14 +428,17 @@ function applyEditableState(): void {
     const path = poly.getPath()
     const listeners = [
       path.addListener('set_at', () => {
+        structureImageOverlays.get(key)?.setPath(pathFromPolygon(poly))
         if (isDraggingShape) return
         scheduleEdited(feature, poly)
       }),
       path.addListener('insert_at', () => {
+        structureImageOverlays.get(key)?.setPath(pathFromPolygon(poly))
         if (isDraggingShape) return
         scheduleEdited(feature, poly)
       }),
       path.addListener('remove_at', () => {
+        structureImageOverlays.get(key)?.setPath(pathFromPolygon(poly))
         if (isDraggingShape) return
         scheduleEdited(feature, poly)
       }),
@@ -438,6 +457,7 @@ function applyEditableState(): void {
         const position = pathCentroid(pathFromPolygon(poly))
         labelMarkers.get(key)?.setPosition(position)
         clubLogoOverlays.get(key)?.setPosition(position)
+        structureImageOverlays.get(key)?.setPath(pathFromPolygon(poly))
       }),
       poly.addListener('dragend', () => {
         isDraggingShape = false
@@ -506,6 +526,63 @@ function clearClubLogoOverlay(key: string): void {
   if (!overlay) return
   overlay.setMap(null)
   clubLogoOverlays.delete(key)
+}
+
+function clearStructureImageOverlay(key: string): void {
+  const overlay = structureImageOverlays.get(key)
+  if (!overlay) return
+  overlay.setMap(null)
+  structureImageOverlays.delete(key)
+}
+
+function pathFromFeature(f: MapFeature): Array<{ lat: number; lng: number }> {
+  const poly = polygons.get(f.key)
+  if (poly) {
+    const path = poly.getPath()
+    const points: Array<{ lat: number; lng: number }> = []
+    for (let i = 0; i < path.getLength(); i += 1) {
+      const point = path.getAt(i)
+      points.push({ lat: point.lat(), lng: point.lng() })
+    }
+    if (points.length >= 3) return points
+  }
+  return geoJsonToLatLngPaths(f.geometria)[0] ?? []
+}
+
+function syncStructureImages(): void {
+  if (!map) return
+  const keep = new Set<string>()
+
+  for (const f of props.features) {
+    if (f.kind !== 'estructura' || !f.imagenUrl) {
+      clearStructureImageOverlay(f.key)
+      continue
+    }
+    const path = pathFromFeature(f)
+    if (path.length < 3) {
+      clearStructureImageOverlay(f.key)
+      continue
+    }
+    keep.add(f.key)
+    const fit = normalizeStructureImageFit(f.imagenFit)
+    const imageUrl = resolveFileUrl(f.imagenUrl) || f.imagenUrl
+    const adjustable = Boolean(props.canEdit && props.adjustImageKey === f.key)
+    let overlay = structureImageOverlays.get(f.key)
+    if (!overlay) {
+      overlay = createStructureImageOverlay(map, path, imageUrl, fit)
+      structureImageOverlays.set(f.key, overlay)
+    } else {
+      overlay.setPath(path)
+      overlay.setImage(imageUrl, fit)
+    }
+    overlay.setAdjustable(adjustable, (nextFit) => {
+      emit('imageFit', { feature: f, fit: nextFit })
+    })
+  }
+
+  for (const key of [...structureImageOverlays.keys()]) {
+    if (!keep.has(key)) clearStructureImageOverlay(key)
+  }
 }
 
 function createClubLogoOverlay(
@@ -668,6 +745,7 @@ function syncPolygons(): void {
       clearLoteActionListeners(key)
       clearLabelMarker(key)
       clearClubLogoOverlay(key)
+      clearStructureImageOverlay(key)
       google.maps.event.clearInstanceListeners(poly)
       poly.setMap(null)
       polygons.delete(key)
@@ -707,6 +785,7 @@ function syncPolygons(): void {
   }
 
   syncLabelMarkers()
+  syncStructureImages()
   applyEditableState()
   syncLoteActionMenus()
 }
@@ -1033,7 +1112,7 @@ function syncLayer(): void {
   }
   if (props.layer === 'imagen' && props.imagenUrl) {
     imageOverlay = document.createElement('img')
-    imageOverlay.src = props.imagenUrl
+    imageOverlay.src = resolveFileUrl(props.imagenUrl) || props.imagenUrl
     imageOverlay.alt = 'referencia'
     imageOverlay.className = 'terreno-map-canvas__image-overlay'
     div.appendChild(imageOverlay)
@@ -1070,6 +1149,7 @@ watch(() => props.features, () => {
   }
 }, { deep: true })
 watch(() => props.selectedKey, () => syncPolygons())
+watch(() => props.adjustImageKey, () => syncStructureImages())
 watch(() => props.tool, () => syncTool())
 watch(() => [props.editableKey, props.canEdit], () => applyEditableState())
 watch(() => [props.lockViewport, props.enableLoteActionsMenu], () => {
@@ -1106,6 +1186,7 @@ onBeforeUnmount(() => {
   for (const key of [...loteActionListeners.keys()]) clearLoteActionListeners(key)
   for (const key of [...labelMarkers.keys()]) clearLabelMarker(key)
   for (const key of [...clubLogoOverlays.keys()]) clearClubLogoOverlay(key)
+  for (const key of [...structureImageOverlays.keys()]) clearStructureImageOverlay(key)
   for (const poly of polygons.values()) {
     google.maps.event.clearInstanceListeners(poly)
     poly.setMap(null)
@@ -1298,6 +1379,31 @@ defineExpose({ fitAll, lockAndFit })
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+:global(.estructura-image-overlay) {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 3;
+}
+
+:global(.estructura-image-overlay.is-adjustable) {
+  cursor: grab;
+  outline: 2px dashed rgb(255 255 255 / 80%);
+  outline-offset: -2px;
+}
+
+:global(.estructura-image-overlay.is-adjustable:active) {
+  cursor: grabbing;
+}
+
+:global(.estructura-image-overlay img) {
+  position: absolute;
+  display: block;
+  max-width: none;
+  user-select: none;
+  pointer-events: none;
 }
 
 :global(.terreno-map-canvas__image-overlay) {

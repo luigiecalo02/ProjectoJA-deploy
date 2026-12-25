@@ -5,6 +5,13 @@ export type GeoJsonGeometry = {
   properties?: Record<string, unknown>
 }
 
+export type StructureImageFit = {
+  x: number
+  y: number
+  zoom: number
+  rotation: number
+}
+
 export type EstructuraTerreno = {
   id: number
   terreno_id: number
@@ -15,6 +22,8 @@ export type EstructuraTerreno = {
   area?: number | null
   perimetro?: number | null
   color?: string | null
+  imagen?: string | null
+  imagen_fit?: StructureImageFit | null
   orden: number
   estado: string
 }
@@ -188,6 +197,8 @@ export type EventoEstructura = {
   area?: number | null
   perimetro?: number | null
   color?: string | null
+  imagen?: string | null
+  imagen_fit?: StructureImageFit | null
   orden: number
   estado: string
 }

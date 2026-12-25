@@ -186,6 +186,8 @@ const features = computed<MapFeature[]>(() => {
       label: estructura.nombre,
       geometria: estructura.geometria,
       color: estructura.color,
+      imagenUrl: estructura.imagen,
+      imagenFit: estructura.imagen_fit,
     })
   }
   return list

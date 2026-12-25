@@ -150,4 +150,11 @@ final class TerrenoService
 
         return $this->find($terreno->id);
     }
+
+    public function clearImagen(Terreno $terreno): Terreno
+    {
+        $terreno->update(['imagen_referencia' => null]);
+
+        return $this->find($terreno->id);
+    }
 }

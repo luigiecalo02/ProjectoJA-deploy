@@ -10,6 +10,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('organizaciones/tree', [OrganizacionController::class, 'tree']);
     Route::get('organizaciones/approved-options', [OrganizacionController::class, 'approvedOptions']);
     Route::get('organizaciones/{organizacion}/approved-clubs', [OrganizacionController::class, 'approvedClubs']);
+    Route::get('organizaciones/{organizacion}/eliminar-preview', [OrganizacionController::class, 'deletePreview']);
     Route::post('organizaciones/{organizacion}/aprobar', [OrganizacionController::class, 'aprobar']);
     Route::post('organizaciones/{organizacion}/rechazar', [OrganizacionController::class, 'rechazar']);
     Route::post('organizaciones/{organizacion}/reubicar', [OrganizacionController::class, 'reubicar']);

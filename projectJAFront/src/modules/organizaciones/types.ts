@@ -100,6 +100,22 @@ export interface OrganizacionParentOption {
   ciudades?: CiudadOption[]
 }
 
+export interface OrganizacionDeletePreviewPersona {
+  id: number
+  nombre: string
+}
+
+export interface OrganizacionDeletePreview {
+  puede_eliminar: boolean
+  tiene_hijas: boolean
+  club: { id: number; nombre: string } | null
+  eliminara_club: boolean
+  integrantes: OrganizacionDeletePreviewPersona[]
+  personas: OrganizacionDeletePreviewPersona[]
+  usuarios: OrganizacionDeletePreviewPersona[]
+  mensaje: string | null
+}
+
 export interface OrganizacionFormPayload {
   organizacion_padre_id?: number | null
   tipo_organizacion_id: number
