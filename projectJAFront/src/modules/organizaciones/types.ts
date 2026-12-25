@@ -116,6 +116,22 @@ export interface OrganizacionDeletePreview {
   mensaje: string | null
 }
 
+export interface OrganizacionBulkDeleteItem extends OrganizacionDeletePreview {
+  id: number
+  nombre: string
+  hijas: Array<{ id: number; nombre: string }>
+}
+
+export interface OrganizacionBulkDeletePreview {
+  eliminables: OrganizacionBulkDeleteItem[]
+  bloqueadas: OrganizacionBulkDeleteItem[]
+}
+
+export interface OrganizacionBulkDeleteResult {
+  eliminadas: Array<{ id: number; nombre: string }>
+  bloqueadas: OrganizacionBulkDeleteItem[]
+}
+
 export interface OrganizacionFormPayload {
   organizacion_padre_id?: number | null
   tipo_organizacion_id: number

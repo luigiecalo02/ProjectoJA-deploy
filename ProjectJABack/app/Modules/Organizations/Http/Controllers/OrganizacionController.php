@@ -143,6 +143,23 @@ final class OrganizacionController
         return ApiResponse::success($this->organizacionService->deletePreview($organizacion));
     }
 
+    public function deletePreviewMany(Request $request): JsonResponse
+    {
+        $ids = $this->validatedDeleteIds($request);
+        $this->authorizeDeleteIds($request, $ids);
+
+        return ApiResponse::success($this->organizacionService->deletePreviewMany($ids));
+    }
+
+    public function destroyMany(Request $request): JsonResponse
+    {
+        $ids = $this->validatedDeleteIds($request);
+        $this->authorizeDeleteIds($request, $ids);
+        $result = $this->organizacionService->deleteMany($ids);
+
+        return ApiResponse::success($result, 'Organizaciones eliminadas');
+    }
+
     public function destroy(Request $request, Organizacion $organizacion): JsonResponse
     {
         abort_unless($request->user()->can('delete', $organizacion), Response::HTTP_FORBIDDEN);
@@ -280,5 +297,29 @@ final class OrganizacionController
         }
 
         return $data;
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function validatedDeleteIds(Request $request): array
+    {
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:200'],
+            'ids.*' => ['integer', 'distinct', 'exists:organizacion,id'],
+        ]);
+
+        return array_map('intval', $data['ids']);
+    }
+
+    /**
+     * @param  list<int>  $ids
+     */
+    private function authorizeDeleteIds(Request $request, array $ids): void
+    {
+        $organizaciones = Organizacion::query()->whereIn('id', $ids)->get();
+        foreach ($organizaciones as $organizacion) {
+            abort_unless($request->user()->can('delete', $organizacion), Response::HTTP_FORBIDDEN);
+        }
     }
 }

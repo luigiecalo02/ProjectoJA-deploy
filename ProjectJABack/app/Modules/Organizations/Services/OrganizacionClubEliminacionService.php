@@ -33,27 +33,115 @@ final class OrganizacionClubEliminacionService
     {
         $tieneHijas = $organizacion->hijas()->exists();
         $club = $this->relatedClub($organizacion);
-        $asignaciones = $club ? $this->asignaciones($organizacion, $club) : $this->emptyAsignaciones();
-        $bloqueadoPorClub = $club !== null && $this->tieneAsignaciones($asignaciones);
+        $asignaciones = $this->asignaciones($organizacion, $club);
+        $bloqueadoPorDatos = $this->tieneAsignaciones($asignaciones);
 
         $mensaje = null;
         if ($tieneHijas) {
             $mensaje = 'No se puede eliminar: tiene organizaciones hijas. Reasigna o elimina las hijas primero.';
-        } elseif ($bloqueadoPorClub) {
+        } elseif ($bloqueadoPorDatos) {
             $mensaje = $this->mensajeBloqueo($asignaciones);
         } elseif ($club !== null) {
             $mensaje = 'Esta organización está relacionada con el club '.$club->nombre.'. Si continúas, también se eliminará el club.';
         }
 
         return [
-            'puede_eliminar' => ! $tieneHijas && ! $bloqueadoPorClub,
+            'puede_eliminar' => ! $tieneHijas && ! $bloqueadoPorDatos,
             'tiene_hijas' => $tieneHijas,
             'club' => $club ? ['id' => (int) $club->id, 'nombre' => (string) $club->nombre] : null,
-            'eliminara_club' => $club !== null && ! $bloqueadoPorClub && ! $tieneHijas,
+            'eliminara_club' => $club !== null && ! $bloqueadoPorDatos && ! $tieneHijas,
             'integrantes' => $asignaciones['integrantes'],
             'personas' => $asignaciones['personas'],
             'usuarios' => $asignaciones['usuarios'],
             'mensaje' => $mensaje,
+        ];
+    }
+
+    /**
+     * @param  Collection<int, Organizacion>  $organizaciones
+     * @return array{
+     *     eliminables: list<array<string, mixed>>,
+     *     bloqueadas: list<array<string, mixed>>
+     * }
+     */
+    public function previewMany(Collection $organizaciones): array
+    {
+        $selectedIds = $organizaciones->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $byId = $organizaciones->keyBy(fn (Organizacion $org) => (int) $org->id);
+        $deletableIds = [];
+        $changed = true;
+
+        while ($changed) {
+            $changed = false;
+            foreach ($byId as $id => $organizacion) {
+                if (in_array($id, $deletableIds, true)) {
+                    continue;
+                }
+                if ($this->canDeleteInBatch($organizacion, $deletableIds)) {
+                    $deletableIds[] = $id;
+                    $changed = true;
+                }
+            }
+        }
+
+        $eliminables = [];
+        $bloqueadas = [];
+        foreach ($byId as $id => $organizacion) {
+            $item = $this->batchItem($organizacion, $deletableIds);
+            if (in_array($id, $deletableIds, true)) {
+                $eliminables[] = $item;
+            } else {
+                $bloqueadas[] = $item;
+            }
+        }
+
+        return [
+            'eliminables' => $eliminables,
+            'bloqueadas' => $bloqueadas,
+        ];
+    }
+
+    /**
+     * @param  Collection<int, Organizacion>  $organizaciones
+     * @return array{
+     *     eliminadas: list<array{id: int, nombre: string}>,
+     *     bloqueadas: list<array<string, mixed>>
+     * }
+     */
+    public function deleteMany(Collection $organizaciones, callable $deleteOne): array
+    {
+        $preview = $this->previewMany($organizaciones);
+        $eliminadas = [];
+
+        $pending = collect($preview['eliminables'])->pluck('id')->map(fn ($id) => (int) $id)->all();
+        while ($pending !== []) {
+            $progress = false;
+            foreach ($pending as $index => $id) {
+                $organizacion = $organizaciones->first(fn (Organizacion $org) => (int) $org->id === $id);
+                if (! $organizacion instanceof Organizacion) {
+                    unset($pending[$index]);
+                    continue;
+                }
+                if ($organizacion->hijas()->exists()) {
+                    continue;
+                }
+                $deleteOne($organizacion);
+                $eliminadas[] = [
+                    'id' => (int) $organizacion->id,
+                    'nombre' => (string) $organizacion->nombre,
+                ];
+                unset($pending[$index]);
+                $progress = true;
+            }
+            $pending = array_values($pending);
+            if (! $progress) {
+                break;
+            }
+        }
+
+        return [
+            'eliminadas' => $eliminadas,
+            'bloqueadas' => $preview['bloqueadas'],
         ];
     }
 
@@ -107,7 +195,7 @@ final class OrganizacionClubEliminacionService
      *     usuarios: list<array{id: int, nombre: string}>
      * }
      */
-    private function asignaciones(Organizacion $organizacion, Club $club): array
+    private function asignaciones(Organizacion $organizacion, ?Club $club): array
     {
         $membresias = PersonaOrganizacion::query()
             ->where('organizacion_id', $organizacion->id)
@@ -118,12 +206,86 @@ final class OrganizacionClubEliminacionService
             $membresias->filter(fn (PersonaOrganizacion $membresia) => (bool) $membresia->estado),
         );
         $personas = $this->personasDesdeMembresias($membresias);
-        $usuarios = $this->usuariosAsignados($organizacion, $club, $membresias);
+        $usuarios = $club
+            ? $this->usuariosAsignados($organizacion, $club, $membresias)
+            : $this->usuariosDeOrganizacion($organizacion, $membresias);
 
         return [
             'integrantes' => $integrantes,
             'personas' => $personas,
             'usuarios' => $usuarios,
+        ];
+    }
+
+    /**
+     * @param  list<int>  $selectedIds
+     * @param  list<int>  $deletableIds
+     */
+    private function canDeleteInBatch(Organizacion $organizacion, array $deletableIds): bool
+    {
+        $asignaciones = $this->asignaciones($organizacion, $this->relatedClub($organizacion));
+        if ($this->tieneAsignaciones($asignaciones)) {
+            return false;
+        }
+
+        $remainingChildren = $organizacion->hijas()
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->reject(fn (int $id) => in_array($id, $deletableIds, true))
+            ->values();
+
+        return $remainingChildren->isEmpty();
+    }
+
+    /**
+     * @param  list<int>  $selectedIds
+     * @param  list<int>  $deletableIds
+     * @return array<string, mixed>
+     */
+    private function batchItem(Organizacion $organizacion, array $deletableIds): array
+    {
+        $preview = $this->preview($organizacion);
+        $remainingChildren = $organizacion->hijas()
+            ->get(['id', 'nombre'])
+            ->filter(fn (Organizacion $hija) => ! in_array((int) $hija->id, $deletableIds, true))
+            ->values();
+        $tieneHijasPendientes = $remainingChildren->isNotEmpty();
+        $puedeEliminar = in_array((int) $organizacion->id, $deletableIds, true);
+
+        $mensaje = $preview['mensaje'];
+        if ($puedeEliminar) {
+            $mensaje = $preview['eliminara_club'] ? $preview['mensaje'] : null;
+        } elseif ($this->tieneAsignaciones([
+            'integrantes' => $preview['integrantes'],
+            'personas' => $preview['personas'],
+            'usuarios' => $preview['usuarios'],
+        ])) {
+            $mensaje = $this->mensajeBloqueo([
+                'integrantes' => $preview['integrantes'],
+                'personas' => $preview['personas'],
+                'usuarios' => $preview['usuarios'],
+            ]);
+        } elseif ($tieneHijasPendientes) {
+            $mensaje = 'No se puede eliminar: tiene organizaciones hijas. Reasigna o elimina las hijas primero.';
+        }
+
+        return [
+            'id' => (int) $organizacion->id,
+            'nombre' => (string) $organizacion->nombre,
+            'puede_eliminar' => $puedeEliminar,
+            'tiene_hijas' => $tieneHijasPendientes,
+            'club' => $preview['club'],
+            'eliminara_club' => $puedeEliminar && $preview['eliminara_club'],
+            'integrantes' => $preview['integrantes'],
+            'personas' => $preview['personas'],
+            'usuarios' => $preview['usuarios'],
+            'hijas' => $remainingChildren
+                ->map(fn (Organizacion $hija) => [
+                    'id' => (int) $hija->id,
+                    'nombre' => (string) $hija->nombre,
+                ])
+                ->all(),
+            'mensaje' => $mensaje,
         ];
     }
 
@@ -147,6 +309,33 @@ final class OrganizacionClubEliminacionService
             })
             ->filter()
             ->unique('id')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * @param  Collection<int, PersonaOrganizacion>  $membresias
+     * @return list<array{id: int, nombre: string}>
+     */
+    private function usuariosDeOrganizacion(Organizacion $organizacion, Collection $membresias): array
+    {
+        $personaIds = $membresias->pluck('persona_id')->filter()->unique()->all();
+
+        $usuarios = User::query()
+            ->where(function ($query) use ($organizacion, $personaIds) {
+                $query->where('active_organizacion_id', $organizacion->id);
+                if ($personaIds !== []) {
+                    $query->orWhereIn('persona_id', $personaIds);
+                }
+            })
+            ->orderBy('name')
+            ->get(['id', 'name', 'email']);
+
+        return $usuarios
+            ->map(fn (User $user) => [
+                'id' => (int) $user->id,
+                'nombre' => trim((string) $user->name) !== '' ? (string) $user->name : (string) $user->email,
+            ])
             ->values()
             ->all();
     }

@@ -491,6 +491,33 @@ final class OrganizacionService
         return $this->clubEliminacion->preview($organizacion);
     }
 
+    /**
+     * @param  list<int>  $ids
+     * @return array{eliminables: list<array<string, mixed>>, bloqueadas: list<array<string, mixed>>}
+     */
+    public function deletePreviewMany(array $ids): array
+    {
+        $organizaciones = Organizacion::query()->whereIn('id', $ids)->get();
+
+        return $this->clubEliminacion->previewMany($organizaciones);
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @return array{eliminadas: list<array{id: int, nombre: string}>, bloqueadas: list<array<string, mixed>>}
+     */
+    public function deleteMany(array $ids): array
+    {
+        $organizaciones = Organizacion::query()->whereIn('id', $ids)->get();
+
+        return $this->clubEliminacion->deleteMany(
+            $organizaciones,
+            function (Organizacion $organizacion): void {
+                $this->delete($organizacion);
+            },
+        );
+    }
+
     public function delete(Organizacion $organizacion): void
     {
         $this->clubEliminacion->assertCanDelete($organizacion);

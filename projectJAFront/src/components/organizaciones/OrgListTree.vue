@@ -11,6 +11,7 @@ const props = defineProps<{
   canDelete?: boolean
   canCreate?: boolean
   expandAll?: boolean
+  selectedIds?: number[]
 }>()
 
 const emit = defineEmits<{
@@ -20,6 +21,7 @@ const emit = defineEmits<{
   approve: [node: OrganizacionTreeNode]
   reject: [node: OrganizacionTreeNode]
   relocate: [node: OrganizacionTreeNode]
+  toggleSelect: [id: number]
 }>()
 
 const { t } = useI18n()
@@ -128,6 +130,7 @@ const hasExpandable = computed(() => collectExpandableIds(props.nodes).length > 
       <OrgListTreeNodes
         :nodes="nodes"
         :expanded="expanded"
+        :selected-ids="selectedIds ?? []"
         :can-edit="canEdit"
         :can-delete="canDelete"
         :can-create="canCreate"
@@ -139,6 +142,7 @@ const hasExpandable = computed(() => collectExpandableIds(props.nodes).length > 
         @approve="emit('approve', $event)"
         @reject="emit('reject', $event)"
         @relocate="emit('relocate', $event)"
+        @toggle-select="emit('toggleSelect', $event)"
       />
     </ul>
   </div>

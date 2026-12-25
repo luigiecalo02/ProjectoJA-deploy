@@ -4,6 +4,8 @@ import type {
   CiudadOption,
   DepartamentoOption,
   Organizacion,
+  OrganizacionBulkDeletePreview,
+  OrganizacionBulkDeleteResult,
   OrganizacionDeletePreview,
   OrganizacionFormPayload,
   OrganizacionParentOption,
@@ -67,6 +69,22 @@ export const organizacionesService = {
   async deletePreview(id: number): Promise<OrganizacionDeletePreview> {
     const { data } = await api.get<ApiEnvelope<OrganizacionDeletePreview>>(
       `/api/v1/organizaciones/${id}/eliminar-preview`,
+    )
+    return data.data
+  },
+
+  async deletePreviewMany(ids: number[]): Promise<OrganizacionBulkDeletePreview> {
+    const { data } = await api.post<ApiEnvelope<OrganizacionBulkDeletePreview>>(
+      '/api/v1/organizaciones/eliminar-preview',
+      { ids },
+    )
+    return data.data
+  },
+
+  async removeMany(ids: number[]): Promise<OrganizacionBulkDeleteResult> {
+    const { data } = await api.post<ApiEnvelope<OrganizacionBulkDeleteResult>>(
+      '/api/v1/organizaciones/eliminar-masivo',
+      { ids },
     )
     return data.data
   },

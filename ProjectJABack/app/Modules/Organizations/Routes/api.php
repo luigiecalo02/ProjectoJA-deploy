@@ -8,6 +8,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('organizaciones/tipos', [OrganizacionController::class, 'tipos']);
     Route::get('organizaciones/parent-options', [OrganizacionController::class, 'parentOptions']);
     Route::get('organizaciones/tree', [OrganizacionController::class, 'tree']);
+    Route::post('organizaciones/eliminar-preview', [OrganizacionController::class, 'deletePreviewMany']);
+    Route::post('organizaciones/eliminar-masivo', [OrganizacionController::class, 'destroyMany']);
     Route::get('organizaciones/approved-options', [OrganizacionController::class, 'approvedOptions']);
     Route::get('organizaciones/{organizacion}/approved-clubs', [OrganizacionController::class, 'approvedClubs']);
     Route::get('organizaciones/{organizacion}/eliminar-preview', [OrganizacionController::class, 'deletePreview']);

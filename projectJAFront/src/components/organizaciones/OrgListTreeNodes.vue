@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Button from 'primevue/button'
+import Checkbox from 'primevue/checkbox'
 import Tag from 'primevue/tag'
 import { useI18n } from 'vue-i18n'
 import OrgListTreeNodes from '@/components/organizaciones/OrgListTreeNodes.vue'
@@ -8,6 +9,7 @@ import type { OrganizacionTreeNode } from '@/modules/organizaciones/types'
 const props = defineProps<{
   nodes: OrganizacionTreeNode[]
   expanded: Set<number>
+  selectedIds: number[]
   canEdit?: boolean
   canDelete?: boolean
   canCreate?: boolean
@@ -22,6 +24,7 @@ const emit = defineEmits<{
   approve: [node: OrganizacionTreeNode]
   reject: [node: OrganizacionTreeNode]
   relocate: [node: OrganizacionTreeNode]
+  toggleSelect: [id: number]
 }>()
 
 const { t } = useI18n()
@@ -49,6 +52,10 @@ function locationLabel(node: OrganizacionTreeNode): string {
 function isExpanded(id: number): boolean {
   return props.expanded.has(id)
 }
+
+function isSelected(id: number): boolean {
+  return props.selectedIds.includes(id)
+}
 </script>
 
 <template>
@@ -64,6 +71,15 @@ function isExpanded(id: number): boolean {
         <i :class="isExpanded(node.id) ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" />
       </button>
       <span v-else class="org-ltn__toggle org-ltn__toggle--spacer" />
+
+      <Checkbox
+        v-if="canDelete"
+        :model-value="isSelected(node.id)"
+        binary
+        :aria-label="node.nombre"
+        @click.stop
+        @update:model-value="emit('toggleSelect', node.id)"
+      />
 
       <i class="org-ltn__icon" :class="iconFor(node)" />
 
@@ -153,6 +169,7 @@ function isExpanded(id: number): boolean {
       <OrgListTreeNodes
         :nodes="node.children"
         :expanded="expanded"
+        :selected-ids="selectedIds"
         :can-edit="canEdit"
         :can-delete="canDelete"
         :can-create="canCreate"
@@ -164,6 +181,7 @@ function isExpanded(id: number): boolean {
         @approve="emit('approve', $event)"
         @reject="emit('reject', $event)"
         @relocate="emit('relocate', $event)"
+        @toggle-select="emit('toggleSelect', $event)"
       />
     </ul>
   </li>

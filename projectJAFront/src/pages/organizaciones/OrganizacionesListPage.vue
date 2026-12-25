@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from 'primevue/usetoast'
 import Button from 'primevue/button'
+import Checkbox from 'primevue/checkbox'
 import Dialog from 'primevue/dialog'
 import Select from 'primevue/select'
 import PageLoader from '@/components/PageLoader.vue'
@@ -20,6 +21,7 @@ import {
   esTipoOrganizacionDeCatalogo,
   ordenarTiposCatalogo,
   type Organizacion,
+  type OrganizacionBulkDeletePreview,
   type OrganizacionDeletePreview,
   type OrganizacionTreeNode,
   type TipoOrganizacion,
@@ -39,6 +41,11 @@ const deletePreviewLoading = ref(false)
 const relocateTarget = ref<OrganizacionTreeNode | null>(null)
 const rejectTarget = ref<OrganizacionTreeNode | null>(null)
 const reviewing = ref(false)
+const selectedIds = ref<number[]>([])
+const bulkDeleteVisible = ref(false)
+const bulkPreview = ref<OrganizacionBulkDeletePreview | null>(null)
+const bulkPreviewLoading = ref(false)
+const bulkDeleting = ref(false)
 
 const drawerVisible = ref(false)
 const drawerMode = ref<OrgDrawerMode>('create')
@@ -97,6 +104,30 @@ const tipoFilterOptions = computed(() => [
 
 function canAddChild(node: OrganizacionTreeNode): boolean {
   return tipos.value.some((tipo) => tipo.tipo_organizacion_padre_id === node.tipo_organizacion_id)
+}
+
+function collectIds(nodes: OrganizacionTreeNode[]): number[] {
+  const ids: number[] = []
+  for (const node of nodes) {
+    ids.push(node.id)
+    ids.push(...collectIds(node.children ?? []))
+  }
+  return ids
+}
+
+const visibleIds = computed(() => collectIds(tree.value))
+const allVisibleSelected = computed(
+  () => visibleIds.value.length > 0 && visibleIds.value.every((id) => selectedIds.value.includes(id)),
+)
+
+function toggleSelect(id: number): void {
+  selectedIds.value = selectedIds.value.includes(id)
+    ? selectedIds.value.filter((item) => item !== id)
+    : [...selectedIds.value, id]
+}
+
+function toggleSelectAll(): void {
+  selectedIds.value = allVisibleSelected.value ? [] : [...visibleIds.value]
 }
 
 function findNode(
@@ -265,6 +296,8 @@ async function load(): Promise<void> {
       estado: filters.estado,
       estado_aprobacion: filters.estado_aprobacion,
     })
+    const visible = new Set(collectIds(tree.value))
+    selectedIds.value = selectedIds.value.filter((id) => visible.has(id))
   } catch (error) {
     toast.add({
       severity: 'error',
@@ -393,6 +426,57 @@ async function loadDeletePreview(node: OrganizacionTreeNode): Promise<void> {
   }
 }
 
+async function openBulkDelete(): Promise<void> {
+  if (!selectedIds.value.length) return
+  bulkDeleteVisible.value = true
+  bulkPreview.value = null
+  bulkPreviewLoading.value = true
+  try {
+    bulkPreview.value = await organizacionesService.deletePreviewMany(selectedIds.value)
+  } catch (error) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: getApiErrorMessage(error),
+      life: 4000,
+    })
+    bulkDeleteVisible.value = false
+  } finally {
+    bulkPreviewLoading.value = false
+  }
+}
+
+async function confirmBulkDelete(): Promise<void> {
+  if (!bulkPreview.value?.eliminables.length || bulkPreviewLoading.value) return
+  bulkDeleting.value = true
+  try {
+    const result = await organizacionesService.removeMany(selectedIds.value)
+    const deleted = result.eliminadas.length
+    const blocked = result.bloqueadas.length
+    toast.add({
+      severity: blocked ? 'warn' : 'success',
+      summary: t('common.success'),
+      detail: blocked
+        ? t('organizaciones.bulkDeletePartial', { deleted, blocked })
+        : t('organizaciones.bulkDeleteSuccess', { deleted }),
+      life: 3500,
+    })
+    bulkDeleteVisible.value = false
+    bulkPreview.value = null
+    selectedIds.value = result.bloqueadas.map((item) => item.id)
+    await load()
+  } catch (error) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: getApiErrorMessage(error),
+      life: 4000,
+    })
+  } finally {
+    bulkDeleting.value = false
+  }
+}
+
 async function confirmDelete(): Promise<void> {
   if (!deleteTarget.value || deletePreviewBlocked.value || deletePreviewLoading.value) return
   const removedId = deleteTarget.value.id
@@ -501,6 +585,19 @@ useOrganizacionesRealtime((payload) => {
           option-value="value"
           class="filter"
         />
+        <label v-if="can('organizaciones.delete') && tree.length" class="bulk-select">
+          <Checkbox :model-value="allVisibleSelected" binary @update:model-value="toggleSelectAll" />
+          <span>{{ t('organizaciones.selectAll') }}</span>
+        </label>
+        <Button
+          v-if="can('organizaciones.delete')"
+          :label="t('organizaciones.bulkDelete', { count: selectedIds.length })"
+          icon="pi pi-trash"
+          severity="danger"
+          outlined
+          :disabled="!selectedIds.length"
+          @click="openBulkDelete"
+        />
       </div>
 
       <PageLoader v-if="loading && !tree.length" :label="t('common.loading')" />
@@ -514,9 +611,11 @@ useOrganizacionesRealtime((payload) => {
           :can-delete="can('organizaciones.delete')"
           :can-create="can('organizaciones.create')"
           :expand-all="hasActiveFilters"
+          :selected-ids="selectedIds"
           @edit="openEdit"
           @add="openAddChild"
           @remove="deleteTarget = $event"
+          @toggle-select="toggleSelect"
           @approve="approveNode"
           @reject="rejectTarget = $event"
           @relocate="relocateTarget = $event"
@@ -605,6 +704,66 @@ useOrganizacionesRealtime((payload) => {
         />
       </template>
     </Dialog>
+
+    <Dialog
+      v-model:visible="bulkDeleteVisible"
+      modal
+      :header="t('organizaciones.bulkDeleteTitle')"
+      :style="{ width: 'min(92vw, 34rem)' }"
+    >
+      <p v-if="bulkPreviewLoading">{{ t('organizaciones.deletePreviewLoading') }}</p>
+      <template v-else-if="bulkPreview">
+        <p v-if="bulkPreview.eliminables.length">
+          {{ t('organizaciones.bulkDeleteReady', { count: bulkPreview.eliminables.length }) }}
+        </p>
+        <ul v-if="bulkPreview.eliminables.length" class="bulk-list">
+          <li v-for="item in bulkPreview.eliminables" :key="`ok-${item.id}`">{{ item.nombre }}</li>
+        </ul>
+        <div v-if="bulkPreview.bloqueadas.length" class="delete-blockers">
+          <p>{{ t('organizaciones.bulkDeleteBlocked') }}</p>
+          <div v-for="item in bulkPreview.bloqueadas" :key="`block-${item.id}`" class="bulk-blocked">
+            <strong>{{ item.nombre }}</strong>
+            <p v-if="item.mensaje" class="bulk-blocked__msg">{{ item.mensaje }}</p>
+            <div v-if="item.integrantes.length">
+              <p class="delete-blockers__title">{{ t('organizaciones.deleteBlockedIntegrantes') }}</p>
+              <ul>
+                <li v-for="persona in item.integrantes" :key="`int-${item.id}-${persona.id}`">{{ persona.nombre }}</li>
+              </ul>
+            </div>
+            <div v-if="item.usuarios.length">
+              <p class="delete-blockers__title">{{ t('organizaciones.deleteBlockedUsuarios') }}</p>
+              <ul>
+                <li v-for="usuario in item.usuarios" :key="`usr-${item.id}-${usuario.id}`">{{ usuario.nombre }}</li>
+              </ul>
+            </div>
+            <div v-if="item.personas.length">
+              <p class="delete-blockers__title">{{ t('organizaciones.deleteBlockedPersonas') }}</p>
+              <ul>
+                <li v-for="persona in item.personas" :key="`per-${item.id}-${persona.id}`">{{ persona.nombre }}</li>
+              </ul>
+            </div>
+            <div v-if="item.hijas.length">
+              <p class="delete-blockers__title">{{ t('organizaciones.deleteBlockedHijasList') }}</p>
+              <ul>
+                <li v-for="hija in item.hijas" :key="`hija-${item.id}-${hija.id}`">{{ hija.nombre }}</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+        <p v-if="!bulkPreview.eliminables.length">{{ t('organizaciones.bulkDeleteNone') }}</p>
+      </template>
+      <template #footer>
+        <Button :label="t('common.cancel')" text @click="bulkDeleteVisible = false" />
+        <Button
+          v-if="bulkPreview?.eliminables.length"
+          :label="t('organizaciones.bulkDeleteConfirm', { count: bulkPreview.eliminables.length })"
+          severity="danger"
+          :loading="bulkDeleting || bulkPreviewLoading"
+          :disabled="bulkPreviewLoading"
+          @click="confirmBulkDelete"
+        />
+      </template>
+    </Dialog>
   </section>
 </template>
 
@@ -640,6 +799,39 @@ useOrganizacionesRealtime((payload) => {
 
 .filter {
   min-width: 10rem;
+}
+
+.bulk-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: #071e48;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.bulk-list,
+.bulk-blocked ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.1rem;
+  color: #5b6b82;
+}
+
+.bulk-blocked {
+  margin-top: 0.7rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 8px;
+  background: #f4f7fb;
+}
+
+.bulk-blocked strong {
+  color: #071e48;
+}
+
+.bulk-blocked__msg {
+  margin: 0.25rem 0 0;
+  color: #5b6b82;
+  font-size: 0.85rem;
 }
 
 .empty {

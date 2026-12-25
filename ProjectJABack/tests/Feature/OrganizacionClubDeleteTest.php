@@ -121,6 +121,50 @@ class OrganizacionClubDeleteTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_bulk_preview_lists_blocked_organizations_and_allows_empty_ones(): void
+    {
+        $empty = $this->createOrg('Iglesia Vacia', Organizacion::TIPO_IGLESIA);
+        [$busy] = $this->createClubOrg('Club Con Datos');
+        $persona = $this->createPersona('Marta', 'Dato');
+        PersonaOrganizacion::query()->create([
+            'persona_id' => $persona->id,
+            'organizacion_id' => $busy->id,
+            'fecha_inicio' => now()->toDateString(),
+            'estado' => true,
+        ]);
+
+        $this->postJson('/api/v1/organizaciones/eliminar-preview', [
+            'ids' => [$empty->id, $busy->id],
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.eliminables.0.id', $empty->id)
+            ->assertJsonPath('data.bloqueadas.0.id', $busy->id)
+            ->assertJsonPath('data.bloqueadas.0.integrantes.0.nombre', 'Marta Dato');
+    }
+
+    public function test_bulk_delete_removes_empty_organizations_and_keeps_blocked_ones(): void
+    {
+        $empty = $this->createOrg('Distrito Vacio', Organizacion::TIPO_DISTRITO);
+        [$busy] = $this->createClubOrg('Club Conservado');
+        $persona = $this->createPersona('Pablo', 'Activo');
+        PersonaOrganizacion::query()->create([
+            'persona_id' => $persona->id,
+            'organizacion_id' => $busy->id,
+            'fecha_inicio' => now()->toDateString(),
+            'estado' => true,
+        ]);
+
+        $this->postJson('/api/v1/organizaciones/eliminar-masivo', [
+            'ids' => [$empty->id, $busy->id],
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.eliminadas.0.id', $empty->id)
+            ->assertJsonPath('data.bloqueadas.0.id', $busy->id);
+
+        $this->assertDatabaseMissing('organizacion', ['id' => $empty->id]);
+        $this->assertDatabaseHas('organizacion', ['id' => $busy->id]);
+    }
+
     public function test_deleting_non_club_organization_keeps_generic_flow(): void
     {
         $org = $this->createOrg('Union Libre', Organizacion::TIPO_UNION);
