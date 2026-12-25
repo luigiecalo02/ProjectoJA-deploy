@@ -986,9 +986,15 @@ async function submit(): Promise<void> {
           <InputText v-model="form.usuario.persona.apellido1" fluid required />
         </div>
       </div>
-      <div class="field">
-        <label>{{ t('auth.email') }}</label>
-        <InputText v-model="form.usuario.email" type="email" fluid required />
+      <div class="grid-2">
+        <div class="field">
+          <label>{{ t('auth.email') }}</label>
+          <InputText v-model="form.usuario.email" type="email" fluid required />
+        </div>
+        <div class="field">
+          <label>{{ t('clubInscripcion.telefonoUsuario') }}</label>
+          <InputText v-model="form.usuario.persona.telefono" type="tel" fluid />
+        </div>
       </div>
       <div class="grid-2">
         <div class="field">
@@ -1021,7 +1027,7 @@ async function submit(): Promise<void> {
         :loading="loading"
       />
     </footer>
-    <ClubInscripcionGuide :visible="guideVisible" @close="closeGuide" />
+    <ClubInscripcionGuide :visible="guideVisible" :form-step="step" @close="closeGuide" />
   </form>
 </template>
 

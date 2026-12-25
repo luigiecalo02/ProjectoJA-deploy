@@ -5,6 +5,7 @@ import Button from 'primevue/button'
 
 const props = defineProps<{
   visible: boolean
+  formStep?: number
 }>()
 
 const emit = defineEmits<{
@@ -62,6 +63,12 @@ function schedule(): void {
   }, STEP_MS)
 }
 
+function startIndex(): number {
+  if (props.formStep === 2) return 2
+  if (props.formStep === 3) return 4
+  return 0
+}
+
 function go(next: number): void {
   step.value = Math.min(STEP_COUNT - 1, Math.max(0, next))
   schedule()
@@ -79,7 +86,7 @@ watch(
       clearTimer()
       return
     }
-    step.value = 0
+    step.value = startIndex()
     schedule()
   },
   { immediate: true },
@@ -188,8 +195,12 @@ onBeforeUnmount(clearTimer)
               <em>{{ t('clubs.boardDirector') }}</em>
             </label>
             <label class="fake-field is-fill-2">
-              <small>{{ t('clubInscripcion.nombre1') }}</small>
-              <em>{{ t('clubInscripcion.guideDemoNombre') }}</em>
+              <small>{{ t('auth.email') }}</small>
+              <em>{{ t('clubInscripcion.guideDemoEmail') }}</em>
+            </label>
+            <label class="fake-field is-fill-3">
+              <small>{{ t('clubInscripcion.telefonoUsuario') }}</small>
+              <em>{{ t('clubInscripcion.guideDemoTelefono') }}</em>
             </label>
             <em class="fake-submit">{{ t('clubInscripcion.submit') }}</em>
             <svg class="pointer pointer--user" viewBox="0 0 24 24">
