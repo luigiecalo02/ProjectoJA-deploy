@@ -689,7 +689,7 @@ async function submit(): Promise<void> {
         type="button"
         class="inscripcion__guide"
         :label="t('clubInscripcion.guideOpen')"
-        icon="pi pi-question-circle"
+        icon="pi pi-play-circle"
         @click="openGuide"
       />
     </header>

@@ -1979,7 +1979,7 @@ export default {
     step2Error: 'Selecciona un club existente o solicita uno nuevo con nombre y tipo.',
     step2NoClubs: 'Esta iglesia no tiene clubes. Solicita uno nuevo o elige otra iglesia.',
     step3Error: 'Completa tu cargo, identificación, correo y una contraseña válida.',
-    guideOpen: 'Cómo llenarlo',
+    guideOpen: 'Ver cómo se hace',
     guideTitle: 'Cómo registrar tu club',
     guideSkip: 'Omitir',
     guideBack: 'Atrás',
