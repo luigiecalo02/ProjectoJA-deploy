@@ -63,6 +63,12 @@ final class BrandSettingsController
             'fit.x' => ['required', 'numeric', 'between:0,100'],
             'fit.y' => ['required', 'numeric', 'between:0,100'],
             'fit.zoom' => ['required', 'numeric', 'between:1,2.5'],
+            'copyX' => ['nullable', 'numeric', 'between:0,100'],
+            'copyY' => ['nullable', 'numeric', 'between:0,100'],
+            'copySize' => ['nullable', 'numeric', 'between:0.7,1.8'],
+            'featuresX' => ['nullable', 'numeric', 'between:0,100'],
+            'featuresY' => ['nullable', 'numeric', 'between:0,100'],
+            'featuresSize' => ['nullable', 'numeric', 'between:0.7,1.6'],
         ];
 
         $data = $request->validate([

@@ -37,11 +37,23 @@ class BrandSettingsLoginTest extends TestCase
         $copy = AppSetting::defaultHeroCopy();
         $copy['desktop']['line2'] = 'Mision JA';
         $copy['mobile']['line2'] = 'Mision JA';
+        $copy['desktop']['copyX'] = 42;
+        $copy['desktop']['copyY'] = 28;
+        $copy['desktop']['copySize'] = 1.25;
+        $copy['desktop']['featuresX'] = 8;
+        $copy['desktop']['featuresY'] = 70;
+        $copy['desktop']['featuresSize'] = 1.15;
 
         Sanctum::actingAs($admin);
         $this->putJson('/api/v1/settings/brand/hero-copy', $copy)
             ->assertOk()
-            ->assertJsonPath('data.login_hero_copy.desktop.line2', 'Mision JA');
+            ->assertJsonPath('data.login_hero_copy.desktop.line2', 'Mision JA')
+            ->assertJsonPath('data.login_hero_copy.desktop.copyX', 42)
+            ->assertJsonPath('data.login_hero_copy.desktop.copyY', 28)
+            ->assertJsonPath('data.login_hero_copy.desktop.copySize', 1.25)
+            ->assertJsonPath('data.login_hero_copy.desktop.featuresX', 8)
+            ->assertJsonPath('data.login_hero_copy.desktop.featuresY', 70)
+            ->assertJsonPath('data.login_hero_copy.desktop.featuresSize', 1.15);
 
         $this->assertSame(
             'Mision JA',

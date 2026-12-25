@@ -6,6 +6,7 @@ use App\Modules\Clubs\Models\Club;
 use App\Modules\Organizations\Models\Organizacion;
 use Database\Seeders\OrganizacionCatalogSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class UppercaseOrganizacionNombresCommandTest extends TestCase
@@ -18,9 +19,25 @@ class UppercaseOrganizacionNombresCommandTest extends TestCase
         $this->seed(OrganizacionCatalogSeeder::class);
     }
 
+    public function test_saving_organization_and_club_stores_uppercase_names(): void
+    {
+        $org = $this->createOrg('Unión Colombiana del Norte');
+        $club = Club::query()->create([
+            'organizacion_id' => $org->id,
+            'nombre' => 'Club Orión',
+            'nombre_corto' => 'Orión',
+            'is_active' => true,
+        ]);
+
+        $this->assertSame('UNIÓN COLOMBIANA DEL NORTE', $org->fresh()->nombre);
+        $this->assertSame('CLUB ORIÓN', $club->fresh()->nombre);
+        $this->assertSame('ORIÓN', $club->fresh()->nombre_corto);
+    }
+
     public function test_dry_run_does_not_persist_uppercase_names(): void
     {
         $org = $this->createOrg('Unión Colombiana del Norte');
+        DB::table('organizacion')->where('id', $org->id)->update(['nombre' => 'Unión Colombiana del Norte']);
 
         $this->artisan('organizaciones:nombres-mayusculas', ['--dry-run' => true])
             ->assertSuccessful();
@@ -34,7 +51,13 @@ class UppercaseOrganizacionNombresCommandTest extends TestCase
         $club = Club::query()->create([
             'organizacion_id' => $org->id,
             'nombre' => 'Club Orión',
+            'nombre_corto' => 'Orión',
             'is_active' => true,
+        ]);
+        DB::table('organizacion')->where('id', $org->id)->update(['nombre' => 'Club Orión']);
+        DB::table('clubes')->where('id', $club->id)->update([
+            'nombre' => 'Club Orión',
+            'nombre_corto' => 'Orión',
         ]);
 
         $this->artisan('organizaciones:nombres-mayusculas')
@@ -42,11 +65,13 @@ class UppercaseOrganizacionNombresCommandTest extends TestCase
 
         $this->assertSame('CLUB ORIÓN', $org->fresh()->nombre);
         $this->assertSame('CLUB ORIÓN', $club->fresh()->nombre);
+        $this->assertSame('ORIÓN', $club->fresh()->nombre_corto);
     }
 
     public function test_migration_uppercases_existing_names_on_deploy(): void
     {
         $org = $this->createOrg('Zona de Montería');
+        DB::table('organizacion')->where('id', $org->id)->update(['nombre' => 'Zona de Montería']);
 
         $migration = require database_path('migrations/2026_12_25_005800_uppercase_organizacion_y_club_nombres.php');
         $migration->up();

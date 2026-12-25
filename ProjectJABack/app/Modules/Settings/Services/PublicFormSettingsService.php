@@ -14,6 +14,13 @@ final class PublicFormSettingsService
      *     allow_request_distrito: bool,
      *     allow_request_iglesia: bool,
      *     allow_request_club: bool,
+     *     allow_role_director: bool,
+     *     allow_role_subdirector: bool,
+     *     allow_role_secretario: bool,
+     *     allow_role_tesorero: bool,
+     *     allow_tipo_conquistadores: bool,
+     *     allow_tipo_aventureros: bool,
+     *     allow_tipo_guias: bool,
      *     access_code: string
      * }
      */
@@ -25,6 +32,13 @@ final class PublicFormSettingsService
             'allow_request_distrito' => true,
             'allow_request_iglesia' => true,
             'allow_request_club' => true,
+            'allow_role_director' => true,
+            'allow_role_subdirector' => true,
+            'allow_role_secretario' => true,
+            'allow_role_tesorero' => true,
+            'allow_tipo_conquistadores' => true,
+            'allow_tipo_aventureros' => true,
+            'allow_tipo_guias' => true,
             'access_code' => '',
         ];
     }
@@ -86,12 +100,20 @@ final class PublicFormSettingsService
         }
 
         $settings = $this->settings();
+        $current = $this->flags();
         $settings->public_form = [
             'enabled' => (bool) ($data['enabled'] ?? false),
             'allow_request_asociacion' => (bool) ($data['allow_request_asociacion'] ?? false),
             'allow_request_distrito' => (bool) ($data['allow_request_distrito'] ?? false),
             'allow_request_iglesia' => (bool) ($data['allow_request_iglesia'] ?? false),
             'allow_request_club' => (bool) ($data['allow_request_club'] ?? false),
+            'allow_role_director' => $this->flagValue($data, 'allow_role_director', $current['allow_role_director']),
+            'allow_role_subdirector' => $this->flagValue($data, 'allow_role_subdirector', $current['allow_role_subdirector']),
+            'allow_role_secretario' => $this->flagValue($data, 'allow_role_secretario', $current['allow_role_secretario']),
+            'allow_role_tesorero' => $this->flagValue($data, 'allow_role_tesorero', $current['allow_role_tesorero']),
+            'allow_tipo_conquistadores' => $this->flagValue($data, 'allow_tipo_conquistadores', $current['allow_tipo_conquistadores']),
+            'allow_tipo_aventureros' => $this->flagValue($data, 'allow_tipo_aventureros', $current['allow_tipo_aventureros']),
+            'allow_tipo_guias' => $this->flagValue($data, 'allow_tipo_guias', $current['allow_tipo_guias']),
             'access_code' => $code,
         ];
         $settings->updated_by = $actor->id;
@@ -134,8 +156,61 @@ final class PublicFormSettingsService
             'allow_request_club' => array_key_exists('allow_request_club', $stored)
                 ? (bool) $stored['allow_request_club']
                 : $defaults['allow_request_club'],
+            'allow_role_director' => $this->storedFlag($stored, 'allow_role_director', $defaults),
+            'allow_role_subdirector' => $this->storedFlag($stored, 'allow_role_subdirector', $defaults),
+            'allow_role_secretario' => $this->storedFlag($stored, 'allow_role_secretario', $defaults),
+            'allow_role_tesorero' => $this->storedFlag($stored, 'allow_role_tesorero', $defaults),
+            'allow_tipo_conquistadores' => $this->storedFlag($stored, 'allow_tipo_conquistadores', $defaults),
+            'allow_tipo_aventureros' => $this->storedFlag($stored, 'allow_tipo_aventureros', $defaults),
+            'allow_tipo_guias' => $this->storedFlag($stored, 'allow_tipo_guias', $defaults),
             'access_code' => $this->normalizeAccessCode((string) ($stored['access_code'] ?? '')),
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function flagValue(array $data, string $key, bool $current): bool
+    {
+        return array_key_exists($key, $data) ? (bool) $data[$key] : $current;
+    }
+
+    /**
+     * @param  array<string, mixed>  $stored
+     * @param  array<string, bool|string>  $defaults
+     */
+    private function storedFlag(array $stored, string $key, array $defaults): bool
+    {
+        return array_key_exists($key, $stored) ? (bool) $stored[$key] : (bool) $defaults[$key];
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function allowedCargos(): array
+    {
+        $flags = $this->flags();
+
+        return array_values(array_filter([
+            $flags['allow_role_director'] ? 'director' : null,
+            $flags['allow_role_subdirector'] ? 'subdirector' : null,
+            $flags['allow_role_secretario'] ? 'secretaria' : null,
+            $flags['allow_role_tesorero'] ? 'tesorero' : null,
+        ]));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function allowedTipos(): array
+    {
+        $flags = $this->flags();
+
+        return array_values(array_filter([
+            $flags['allow_tipo_conquistadores'] ? 'conquistadores' : null,
+            $flags['allow_tipo_aventureros'] ? 'aventureros' : null,
+            $flags['allow_tipo_guias'] ? 'guias_mayores' : null,
+        ]));
     }
 
     private function persistAccessCode(string $code): string

@@ -52,7 +52,11 @@ final class OrganizacionNombreMayusculasService
                     ->each(function (Club $club) use ($dryRun, &$cambios, &$clubes): void {
                         $antes = (string) $club->nombre;
                         $despues = $this->toUpper($antes);
-                        if ($despues === $antes) {
+                        $cortoAntes = $club->nombre_corto !== null ? (string) $club->nombre_corto : null;
+                        $cortoDespues = $cortoAntes !== null && trim($cortoAntes) !== ''
+                            ? $this->toUpper($cortoAntes)
+                            : $cortoAntes;
+                        if ($despues === $antes && $cortoDespues === $cortoAntes) {
                             return;
                         }
 
@@ -65,7 +69,10 @@ final class OrganizacionNombreMayusculasService
                         $clubes++;
 
                         if (! $dryRun) {
-                            $club->forceFill(['nombre' => $despues])->save();
+                            $club->forceFill([
+                                'nombre' => $despues,
+                                'nombre_corto' => $cortoDespues,
+                            ])->save();
                         }
                     });
             }

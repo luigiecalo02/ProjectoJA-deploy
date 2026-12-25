@@ -32,6 +32,13 @@ export type PublicFormOptions = {
   allow_request_distrito: boolean
   allow_request_iglesia: boolean
   allow_request_club: boolean
+  allow_role_director: boolean
+  allow_role_subdirector: boolean
+  allow_role_secretario: boolean
+  allow_role_tesorero: boolean
+  allow_tipo_conquistadores: boolean
+  allow_tipo_aventureros: boolean
+  allow_tipo_guias: boolean
 }
 
 export type PublicFormSettings = PublicFormOptions & {

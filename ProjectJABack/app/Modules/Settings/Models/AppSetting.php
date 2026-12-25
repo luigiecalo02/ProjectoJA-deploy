@@ -140,8 +140,10 @@ class AppSetting extends Model
     /**
      * @return array<string, mixed>
      */
-    public static function defaultHeroVariant(): array
+    public static function defaultHeroVariant(string $device = 'desktop'): array
     {
+        $isMobile = $device === 'mobile';
+
         return [
             'line1' => 'Unidos para',
             'line2' => 'Servir y Salvar',
@@ -164,6 +166,12 @@ class AppSetting extends Model
                 ],
             ],
             'fit' => self::defaultHeroFit(),
+            'copyX' => $isMobile ? 5.0 : 6.0,
+            'copyY' => $isMobile ? 34.0 : 18.0,
+            'copySize' => 1.0,
+            'featuresX' => $isMobile ? 4.0 : 5.0,
+            'featuresY' => $isMobile ? 62.0 : 78.0,
+            'featuresSize' => 1.0,
         ];
     }
 
@@ -172,11 +180,9 @@ class AppSetting extends Model
      */
     public static function defaultHeroCopy(): array
     {
-        $variant = self::defaultHeroVariant();
-
         return [
-            'desktop' => $variant,
-            'mobile' => $variant,
+            'desktop' => self::defaultHeroVariant('desktop'),
+            'mobile' => self::defaultHeroVariant('mobile'),
         ];
     }
 
@@ -187,8 +193,8 @@ class AppSetting extends Model
     public static function normalizeHeroCopy(?array $copy): array
     {
         return [
-            'desktop' => self::normalizeHeroVariant(is_array($copy['desktop'] ?? null) ? $copy['desktop'] : null),
-            'mobile' => self::normalizeHeroVariant(is_array($copy['mobile'] ?? null) ? $copy['mobile'] : null),
+            'desktop' => self::normalizeHeroVariant(is_array($copy['desktop'] ?? null) ? $copy['desktop'] : null, 'desktop'),
+            'mobile' => self::normalizeHeroVariant(is_array($copy['mobile'] ?? null) ? $copy['mobile'] : null, 'mobile'),
         ];
     }
 
@@ -196,9 +202,9 @@ class AppSetting extends Model
      * @param  array<string, mixed>|null  $variant
      * @return array<string, mixed>
      */
-    public static function normalizeHeroVariant(?array $variant): array
+    public static function normalizeHeroVariant(?array $variant, string $device = 'desktop'): array
     {
-        $defaults = self::defaultHeroVariant();
+        $defaults = self::defaultHeroVariant($device);
         $features = is_array($variant['features'] ?? null) ? $variant['features'] : [];
 
         return [
@@ -211,6 +217,12 @@ class AppSetting extends Model
                 self::normalizeHeroFeature($features[2] ?? null, 2),
             ],
             'fit' => self::normalizeHeroFit(is_array($variant['fit'] ?? null) ? $variant['fit'] : null),
+            'copyX' => max(0.0, min(100.0, (float) ($variant['copyX'] ?? $defaults['copyX']))),
+            'copyY' => max(0.0, min(100.0, (float) ($variant['copyY'] ?? $defaults['copyY']))),
+            'copySize' => max(0.7, min(1.8, (float) ($variant['copySize'] ?? $defaults['copySize']))),
+            'featuresX' => max(0.0, min(100.0, (float) ($variant['featuresX'] ?? $defaults['featuresX']))),
+            'featuresY' => max(0.0, min(100.0, (float) ($variant['featuresY'] ?? $defaults['featuresY']))),
+            'featuresSize' => max(0.7, min(1.6, (float) ($variant['featuresSize'] ?? $defaults['featuresSize']))),
         ];
     }
 

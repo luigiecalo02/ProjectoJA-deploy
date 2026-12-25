@@ -14,6 +14,56 @@ class StoreClubInscripcionRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $upper = static function (mixed $value): mixed {
+            if (! is_string($value)) {
+                return $value;
+            }
+
+            $trimmed = trim($value);
+
+            return $trimmed === '' ? $trimmed : mb_strtoupper($trimmed, 'UTF-8');
+        };
+
+        $asociacion = $this->input('solicitud_asociacion');
+        if (is_array($asociacion) && array_key_exists('nombre', $asociacion)) {
+            $asociacion['nombre'] = $upper($asociacion['nombre']);
+        }
+
+        $distrito = $this->input('solicitud_distrito');
+        if (is_array($distrito) && array_key_exists('nombre', $distrito)) {
+            $distrito['nombre'] = $upper($distrito['nombre']);
+        }
+
+        $iglesia = $this->input('solicitud_iglesia');
+        if (is_array($iglesia)) {
+            if (array_key_exists('nombre', $iglesia)) {
+                $iglesia['nombre'] = $upper($iglesia['nombre']);
+            }
+            if (array_key_exists('direccion', $iglesia)) {
+                $iglesia['direccion'] = $upper($iglesia['direccion']);
+            }
+        }
+
+        $club = $this->input('club');
+        if (is_array($club)) {
+            if (array_key_exists('nombre', $club)) {
+                $club['nombre'] = $upper($club['nombre']);
+            }
+            if (array_key_exists('nombre_corto', $club) && $club['nombre_corto'] !== null) {
+                $club['nombre_corto'] = $upper($club['nombre_corto']);
+            }
+        }
+
+        $this->merge([
+            'solicitud_asociacion' => $asociacion,
+            'solicitud_distrito' => $distrito,
+            'solicitud_iglesia' => $iglesia,
+            'club' => $club,
+        ]);
+    }
+
     public function rules(): array
     {
         return [

@@ -8,6 +8,7 @@ use App\Modules\Clubs\Models\Persona;
 use App\Modules\Organizations\Models\Organizacion;
 use App\Modules\Organizations\Models\PersonaOrganizacion;
 use App\Modules\Organizations\Models\PersonaOrganizacionRol;
+use App\Modules\Organizations\Services\OrganizacionNombreMayusculasService;
 use App\Modules\Organizations\Services\OrganizacionRealtimeNotifier;
 use App\Modules\Organizations\Services\OrganizacionService;
 use App\Modules\Organizations\Services\OrganizationAccessService;
@@ -31,6 +32,7 @@ final class ClubService
         private readonly OrganizacionService $organizacionService,
         private readonly OrganizacionRealtimeNotifier $orgRealtime,
         private readonly ImageOptimizer $imageOptimizer,
+        private readonly OrganizacionNombreMayusculasService $nombresMayusculas,
     ) {}
 
     public function list(User $actor, array $filters = [], int $perPage = 15): LengthAwarePaginator
@@ -482,7 +484,7 @@ final class ClubService
 
             Organizacion::query()->where('id', $club->organizacion_id)->update([
                 'organizacion_padre_id' => $iglesiaId,
-                'nombre' => $nombre,
+                'nombre' => $this->nombresMayusculas->toUpper((string) $nombre),
                 'pais_id' => $iglesia->pais_id,
                 'departamento_id' => $iglesia->departamento_id,
                 'ciudad_id' => $iglesia->ciudad_id,
@@ -527,7 +529,7 @@ final class ClubService
 
             if ($freeOrgId) {
                 Organizacion::query()->where('id', $freeOrgId)->update([
-                    'nombre' => $clubNombre,
+                    'nombre' => $this->nombresMayusculas->toUpper($clubNombre),
                 ]);
                 $this->orgRealtime->notify('updated', (int) $freeOrgId);
 
@@ -655,7 +657,7 @@ final class ClubService
             // Mantener el nombre de la organización tipo Club alineado al club.
             if ($club->organizacion_id && ! empty($data['nombre'])) {
                 Organizacion::query()->where('id', $club->organizacion_id)->update([
-                    'nombre' => (string) $data['nombre'],
+                    'nombre' => $this->nombresMayusculas->toUpper((string) $data['nombre']),
                 ]);
                 $this->orgRealtime->notify('updated', (int) $club->organizacion_id);
             }

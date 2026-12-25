@@ -4,6 +4,8 @@ namespace App\Modules\Clubs\Models;
 
 use App\Models\User;
 use App\Modules\Organizations\Models\Organizacion;
+use App\Modules\Organizations\Services\OrganizacionNombreMayusculasService;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -95,6 +97,28 @@ class Club extends Model
             'tipos' => 'array',
             'fecha_fundacion' => 'date',
         ];
+    }
+
+    protected function nombre(): Attribute
+    {
+        return Attribute::make(
+            set: fn (?string $value) => $value === null
+                ? null
+                : app(OrganizacionNombreMayusculasService::class)->toUpper($value),
+        );
+    }
+
+    protected function nombreCorto(): Attribute
+    {
+        return Attribute::make(
+            set: function (?string $value) {
+                if ($value === null || trim($value) === '') {
+                    return $value === null ? null : '';
+                }
+
+                return app(OrganizacionNombreMayusculasService::class)->toUpper($value);
+            },
+        );
     }
 
     public function organizacion(): BelongsTo

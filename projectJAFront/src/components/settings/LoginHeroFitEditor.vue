@@ -23,6 +23,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   save: [fit: LoginHeroFit]
   'update:fit': [fit: LoginHeroFit]
+  'image-error': []
 }>()
 
 const { t } = useI18n()
@@ -32,6 +33,7 @@ const dragging = reactive({ active: false, x: 0, y: 0 })
 watch(
   () => props.fit,
   (next) => Object.assign(draft, normalizeLoginHeroFit(next)),
+  { deep: true },
 )
 
 watch(
@@ -102,7 +104,7 @@ function save(): void {
 </script>
 
 <template>
-  <div class="hero-fit">
+  <div class="hero-fit" :class="{ 'is-embedded': embedded }">
     <div
       class="hero-fit__stage"
       :class="{ 'is-dragging': dragging.active, 'is-readonly': !canUpdate }"
@@ -113,7 +115,7 @@ function save(): void {
       @pointercancel="onPointerUp"
       @wheel="onWheel"
     >
-      <img class="hero-fit__image" :src="imageUrl" alt="" draggable="false" />
+      <img class="hero-fit__image" :src="imageUrl" alt="" draggable="false" @error="emit('image-error')" />
       <div class="hero-fit__overlay" />
       <div v-if="!embedded" class="hero-fit__copy">
         <span>{{ t('auth.heroLine1') }}</span>
@@ -196,16 +198,25 @@ function save(): void {
   pointer-events: none;
 }
 
+.hero-fit.is-embedded,
+.hero-fit.is-embedded .hero-fit__stage {
+  height: 100%;
+  min-height: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+
+.hero-fit.is-embedded .hero-fit__controls {
+  display: none;
+}
+
 .hero-fit__overlay {
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: linear-gradient(
-    180deg,
-    rgba(7, 18, 42, 0.18) 0%,
-    rgba(7, 18, 42, 0.42) 55%,
-    rgba(7, 18, 42, 0.72) 100%
-  );
+  background:
+    linear-gradient(180deg, rgba(7, 18, 42, 0.18) 0%, rgba(7, 18, 42, 0.42) 55%, rgba(7, 18, 42, 0.72) 100%),
+    radial-gradient(circle at 18% 18%, rgba(245, 197, 24, 0.12), transparent 42%);
 }
 
 .hero-fit__copy {

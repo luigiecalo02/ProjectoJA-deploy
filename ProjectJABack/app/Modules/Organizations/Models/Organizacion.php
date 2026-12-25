@@ -3,7 +3,9 @@
 namespace App\Modules\Organizations\Models;
 
 use App\Modules\Clubs\Models\Club;
+use App\Modules\Organizations\Services\OrganizacionNombreMayusculasService;
 use App\Modules\Settings\Models\AppSetting;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -108,6 +110,15 @@ class Organizacion extends Model
             'fecha_creacion' => 'datetime',
             'fecha_actualizacion' => 'datetime',
         ];
+    }
+
+    protected function nombre(): Attribute
+    {
+        return Attribute::make(
+            set: fn (?string $value) => $value === null
+                ? null
+                : app(OrganizacionNombreMayusculasService::class)->toUpper($value),
+        );
     }
 
     public function isAprobada(): bool

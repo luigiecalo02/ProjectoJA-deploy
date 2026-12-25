@@ -6,6 +6,7 @@ import { useThemeStore } from '@/stores/theme'
 import Button from 'primevue/button'
 import { brandConfig } from '@/config/brand'
 import { toCssImageUrl } from '@/modules/settings/assetUrl'
+import { loginHeroCopyVars } from '@/modules/settings/loginHeroCopy'
 import { loginHeroFitVars } from '@/modules/settings/loginHeroFit'
 import { useBrandStore } from '@/stores/brand'
 import PwaInstallButton from '@/components/pwa/PwaInstallButton.vue'
@@ -44,6 +45,7 @@ const heroCopy = computed(() =>
 const heroStyle = computed(() => ({
   backgroundImage: heroCss.value,
   ...loginHeroFitVars(heroCopy.value.fit),
+  ...loginHeroCopyVars(heroCopy.value),
 }))
 const shellStyle = computed(() => ({
   '--pj-pattern': brand.patternCss,
@@ -192,15 +194,17 @@ const shellStyle = computed(() => ({
 }
 
 .login-hero__content {
-  position: relative;
+  position: absolute;
+  inset: 0;
   z-index: 2;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 1.5rem;
-  padding: 1.5rem 1.25rem 4.5rem;
-  max-width: 760px;
+}
+
+.login-hero__copy {
+  position: absolute;
+  left: var(--hero-copy-x, 6%);
+  top: var(--hero-copy-y, 18%);
+  z-index: 2;
+  max-width: min(36rem, 82%);
 }
 
 .login-hero__title {
@@ -210,7 +214,7 @@ const shellStyle = computed(() => ({
   gap: 0.1rem;
   font-family: var(--pj-font-display);
   font-weight: 800;
-  font-size: clamp(1.85rem, 4.5vw, 3rem);
+  font-size: calc(clamp(1.85rem, 4.5vw, 3rem) * var(--hero-copy-size, 1));
   line-height: 1.05;
 }
 
@@ -227,17 +231,23 @@ const shellStyle = computed(() => ({
   margin: 0.9rem 0 0;
   max-width: 34rem;
   color: rgba(255, 255, 255, 0.9);
-  font-size: 0.96rem;
+  font-size: calc(0.96rem * var(--hero-copy-size, 1));
   line-height: 1.55;
 }
 
 .login-hero__features {
+  position: absolute;
+  left: var(--hero-features-x, 4%);
+  top: var(--hero-features-y, 62%);
+  right: auto;
+  bottom: auto;
+  width: min(92%, calc(100% - var(--hero-features-x, 4%) - 4%));
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
   grid-template-columns: 1fr;
-  gap: 0.5rem;
+  gap: calc(0.5rem * var(--hero-features-size, 1));
 }
 
 .login-hero__features li {
@@ -247,27 +257,28 @@ const shellStyle = computed(() => ({
 }
 
 .feature-icon {
-  width: 2.45rem;
-  height: 2.45rem;
+  width: calc(2.45rem * var(--hero-features-size, 1));
+  height: calc(2.45rem * var(--hero-features-size, 1));
   border-radius: 999px;
   border: 1.5px solid var(--pj-gold);
   display: grid;
   place-items: center;
   color: var(--pj-gold);
   flex-shrink: 0;
+  font-size: calc(1rem * var(--hero-features-size, 1));
 }
 
 .login-hero__features strong {
   display: block;
   color: var(--pj-gold);
-  font-size: 0.9rem;
+  font-size: calc(0.9rem * var(--hero-features-size, 1));
   margin-bottom: 0.2rem;
 }
 
 .login-hero__features p {
   margin: 0;
   color: rgba(255, 255, 255, 0.82);
-  font-size: 0.82rem;
+  font-size: calc(0.82rem * var(--hero-features-size, 1));
   line-height: 1.4;
 }
 
@@ -277,16 +288,16 @@ const shellStyle = computed(() => ({
   }
 
   .feature-icon {
-    width: 1.85rem;
-    height: 1.85rem;
+    width: calc(1.85rem * var(--hero-features-size, 1));
+    height: calc(1.85rem * var(--hero-features-size, 1));
   }
 
   .login-hero__features strong {
-    font-size: 0.8rem;
+    font-size: calc(0.8rem * var(--hero-features-size, 1));
   }
 
   .login-hero__features p {
-    font-size: 0.74rem;
+    font-size: calc(0.74rem * var(--hero-features-size, 1));
   }
 }
 
@@ -345,17 +356,17 @@ const shellStyle = computed(() => ({
   }
 
   .login-hero__content {
-    justify-content: space-between;
-    padding: 4.5rem 5.5rem 2.5rem 2.75rem;
-    max-width: none;
     height: 100%;
   }
 
   .login-hero__copy {
-    margin-top: clamp(3rem, 12vh, 8rem);
+    max-width: min(36rem, 70%);
   }
 
   .login-hero__features {
+    left: var(--hero-features-x, 5%);
+    top: var(--hero-features-y, 78%);
+    width: min(88%, calc(100% - var(--hero-features-x, 5%) - 6%));
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

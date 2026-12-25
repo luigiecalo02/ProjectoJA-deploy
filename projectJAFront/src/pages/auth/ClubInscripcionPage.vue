@@ -38,6 +38,13 @@ const flags = ref<PublicFormOptions>({
   allow_request_distrito: true,
   allow_request_iglesia: true,
   allow_request_club: true,
+  allow_role_director: true,
+  allow_role_subdirector: true,
+  allow_role_secretario: true,
+  allow_role_tesorero: true,
+  allow_tipo_conquistadores: true,
+  allow_tipo_aventureros: true,
+  allow_tipo_guias: true,
 })
 const optionsReady = ref(false)
 const linkInvalid = ref(false)
@@ -102,18 +109,26 @@ const form = reactive({
   },
 })
 
-const clubTipos = computed(() => [
-  { value: 'conquistadores' as ClubTipo, label: t('clubs.typeConquistadores') },
-  { value: 'aventureros' as ClubTipo, label: t('clubs.typeAventureros') },
-  { value: 'guias_mayores' as ClubTipo, label: t('clubs.typeGuias') },
-])
+const clubTipos = computed(() =>
+  (
+    [
+      { value: 'conquistadores' as ClubTipo, label: t('clubs.typeConquistadores'), enabled: flags.value.allow_tipo_conquistadores },
+      { value: 'aventureros' as ClubTipo, label: t('clubs.typeAventureros'), enabled: flags.value.allow_tipo_aventureros },
+      { value: 'guias_mayores' as ClubTipo, label: t('clubs.typeGuias'), enabled: flags.value.allow_tipo_guias },
+    ] as const
+  ).filter((item) => item.enabled),
+)
 
-const cargos = computed(() => [
-  { value: 'director' as Cargo, label: t('clubs.boardDirector') },
-  { value: 'subdirector' as Cargo, label: t('clubs.boardSubdirector') },
-  { value: 'secretaria' as Cargo, label: t('clubs.boardSecretaria') },
-  { value: 'tesorero' as Cargo, label: t('clubs.boardTesorero') },
-])
+const cargos = computed(() =>
+  (
+    [
+      { value: 'director' as Cargo, label: t('clubs.boardDirector'), enabled: flags.value.allow_role_director },
+      { value: 'subdirector' as Cargo, label: t('clubs.boardSubdirector'), enabled: flags.value.allow_role_subdirector },
+      { value: 'secretaria' as Cargo, label: t('clubs.boardSecretaria'), enabled: flags.value.allow_role_secretario },
+      { value: 'tesorero' as Cargo, label: t('clubs.boardTesorero'), enabled: flags.value.allow_role_tesorero },
+    ] as const
+  ).filter((item) => item.enabled),
+)
 
 const passwordStrength = computed(() => evaluatePasswordStrength(form.usuario.password))
 const passwordLevelLabel = computed(() => {
@@ -190,6 +205,10 @@ const cargosOcupadosIds = computed(() => cargosOcupados.value.map((item) => item
 
 function nombreCargoOcupado(cargo: Cargo): string {
   return cargosOcupados.value.find((item) => item.cargo === cargo)?.nombre?.trim() || ''
+}
+
+function toOrgUpper(value: string | undefined): string {
+  return (value ?? '').toLocaleUpperCase('es')
 }
 
 const asociacionOk = computed(() =>
@@ -317,7 +336,9 @@ onMounted(async () => {
   }
   clubInscripcionService.useAccess(acceso)
   try {
-    flags.value = await clubInscripcionService.options()
+    flags.value = { ...flags.value, ...(await clubInscripcionService.options()) }
+    if (clubTipos.value.length === 1) form.club.tipo = clubTipos.value[0].value
+    if (cargos.value.length === 1) form.usuario.cargo = cargos.value[0].value
     optionsReady.value = true
     if (!flags.value.enabled) {
       return
@@ -548,21 +569,21 @@ async function submit(): Promise<void> {
       solicitud_asociacion: form.solicitarAsociacion
         ? {
             union_id: form.solicitud_asociacion.union_id,
-            nombre: form.solicitud_asociacion.nombre.trim(),
+            nombre: toOrgUpper(form.solicitud_asociacion.nombre.trim()),
             departamento_ids: form.solicitud_asociacion.departamento_ids,
           }
         : null,
       solicitud_distrito: form.solicitarDistrito
         ? {
-            nombre: form.solicitud_distrito.nombre.trim(),
+            nombre: toOrgUpper(form.solicitud_distrito.nombre.trim()),
             departamento_ids: form.solicitud_distrito.departamento_ids,
             ciudad_ids: form.solicitud_distrito.ciudad_ids,
           }
         : null,
       solicitud_iglesia: form.solicitarIglesia
         ? {
-            nombre: form.solicitud_iglesia.nombre.trim(),
-            direccion: form.solicitud_iglesia.direccion.trim(),
+            nombre: toOrgUpper(form.solicitud_iglesia.nombre.trim()),
+            direccion: toOrgUpper(form.solicitud_iglesia.direccion.trim()),
             departamento_id: form.solicitud_iglesia.departamento_id
               ?? (coberturaDistritoIds.value.length === 1 ? coberturaDistritoIds.value[0] : null),
             ciudad_id: form.solicitud_iglesia.ciudad_id
@@ -573,8 +594,8 @@ async function submit(): Promise<void> {
         : null,
       club: form.solicitarClub && form.club.tipo
         ? {
-            nombre: form.club.nombre.trim(),
-            nombre_corto: form.club.nombre_corto.trim() || null,
+            nombre: toOrgUpper(form.club.nombre.trim()),
+            nombre_corto: form.club.nombre_corto.trim() ? toOrgUpper(form.club.nombre_corto.trim()) : null,
             tipo: form.club.tipo,
           }
         : null,
@@ -684,7 +705,13 @@ async function submit(): Promise<void> {
             fluid
             :placeholder="t('clubInscripcion.unionPlaceholder')"
           />
-          <InputText v-model="form.solicitud_asociacion.nombre" :placeholder="t('clubInscripcion.asociacionNombre')" fluid />
+          <InputText
+            :model-value="form.solicitud_asociacion.nombre"
+            :placeholder="t('clubInscripcion.asociacionNombre')"
+            class="org-upper"
+            fluid
+            @update:model-value="form.solicitud_asociacion.nombre = toOrgUpper($event)"
+          />
           <MultiSelect
             v-model="form.solicitud_asociacion.departamento_ids"
             :options="departamentosUnion"
@@ -739,7 +766,13 @@ async function submit(): Promise<void> {
         />
         <div v-else class="solicitud">
           <p class="pj-muted">{{ t('clubInscripcion.requestDistritoHint') }}</p>
-          <InputText v-model="form.solicitud_distrito.nombre" :placeholder="t('clubInscripcion.distritoNombre')" fluid />
+          <InputText
+            :model-value="form.solicitud_distrito.nombre"
+            :placeholder="t('clubInscripcion.distritoNombre')"
+            class="org-upper"
+            fluid
+            @update:model-value="form.solicitud_distrito.nombre = toOrgUpper($event)"
+          />
           <MultiSelect
             v-model="form.solicitud_distrito.departamento_ids"
             :options="departamentosParaDistrito"
@@ -790,7 +823,13 @@ async function submit(): Promise<void> {
         />
         <div v-else class="solicitud">
           <p class="pj-muted">{{ t('clubInscripcion.requestIglesiaHint') }}</p>
-          <InputText v-model="form.solicitud_iglesia.nombre" :placeholder="t('clubInscripcion.iglesiaNombre')" fluid />
+          <InputText
+            :model-value="form.solicitud_iglesia.nombre"
+            :placeholder="t('clubInscripcion.iglesiaNombre')"
+            class="org-upper"
+            fluid
+            @update:model-value="form.solicitud_iglesia.nombre = toOrgUpper($event)"
+          />
           <Select
             v-if="showIglesiaDepartamento"
             v-model="form.solicitud_iglesia.departamento_id"
@@ -811,7 +850,14 @@ async function submit(): Promise<void> {
             :disabled="!form.solicitud_iglesia.departamento_id && showIglesiaDepartamento"
             :placeholder="t('clubInscripcion.ciudad')"
           />
-          <InputText v-model="form.solicitud_iglesia.direccion" :placeholder="t('clubInscripcion.direccion')" fluid required />
+          <InputText
+            :model-value="form.solicitud_iglesia.direccion"
+            :placeholder="t('clubInscripcion.direccion')"
+            class="org-upper"
+            fluid
+            required
+            @update:model-value="form.solicitud_iglesia.direccion = toOrgUpper($event)"
+          />
           <InputText v-model="form.solicitud_iglesia.telefono" :placeholder="t('clubInscripcion.telefono')" fluid />
         </div>
       </div>
@@ -842,8 +888,21 @@ async function submit(): Promise<void> {
           :placeholder="clubes.length ? t('clubInscripcion.clubPlaceholder') : t('clubInscripcion.step2NoClubs')"
         />
         <div v-else class="solicitud">
-          <InputText v-model="form.club.nombre" :placeholder="t('clubs.name')" fluid required />
-          <InputText v-model="form.club.nombre_corto" :placeholder="t('clubs.nombreCorto')" fluid />
+          <InputText
+            :model-value="form.club.nombre"
+            :placeholder="t('clubs.name')"
+            class="org-upper"
+            fluid
+            required
+            @update:model-value="form.club.nombre = toOrgUpper($event)"
+          />
+          <InputText
+            :model-value="form.club.nombre_corto"
+            :placeholder="t('clubs.nombreCorto')"
+            class="org-upper"
+            fluid
+            @update:model-value="form.club.nombre_corto = toOrgUpper($event)"
+          />
           <label>{{ t('clubs.types') }}</label>
           <div class="tipos">
             <label v-for="opt in clubTipos" :key="opt.value" class="tipo">
@@ -966,6 +1025,7 @@ async function submit(): Promise<void> {
 .inscripcion__steps li.is-done { color: var(--pj-success); }
 .inscripcion__block,
 .solicitud { display: flex; flex-direction: column; gap: 0.75rem; }
+.org-upper { text-transform: uppercase; }
 .field { display: flex; flex-direction: column; gap: 0.35rem; }
 .field__head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
 .field label { font-weight: 600; font-size: 0.82rem; }

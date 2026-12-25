@@ -50,6 +50,13 @@ const publicForm = reactive({
   allow_request_distrito: true,
   allow_request_iglesia: true,
   allow_request_club: true,
+  allow_role_director: true,
+  allow_role_subdirector: true,
+  allow_role_secretario: true,
+  allow_role_tesorero: true,
+  allow_tipo_conquistadores: true,
+  allow_tipo_aventureros: true,
+  allow_tipo_guias: true,
   access_code: '',
 })
 const mail = reactive({
@@ -274,6 +281,38 @@ async function sendTest(): Promise<void> {
               <Checkbox v-model="publicForm.allow_request_club" binary :disabled="!canUpdate || !publicForm.enabled" />
               <span>{{ t('settings.allowRequestClub') }}</span>
             </label>
+            <h3 class="form-group">{{ t('settings.publicFormRolesTitle') }}</h3>
+            <p class="pj-muted">{{ t('settings.publicFormRolesHint') }}</p>
+            <label class="check">
+              <Checkbox v-model="publicForm.allow_role_director" binary :disabled="!canUpdate || !publicForm.enabled" />
+              <span>{{ t('settings.allowRoleDirector') }}</span>
+            </label>
+            <label class="check">
+              <Checkbox v-model="publicForm.allow_role_subdirector" binary :disabled="!canUpdate || !publicForm.enabled" />
+              <span>{{ t('settings.allowRoleSubdirector') }}</span>
+            </label>
+            <label class="check">
+              <Checkbox v-model="publicForm.allow_role_secretario" binary :disabled="!canUpdate || !publicForm.enabled" />
+              <span>{{ t('settings.allowRoleSecretario') }}</span>
+            </label>
+            <label class="check">
+              <Checkbox v-model="publicForm.allow_role_tesorero" binary :disabled="!canUpdate || !publicForm.enabled" />
+              <span>{{ t('settings.allowRoleTesorero') }}</span>
+            </label>
+            <h3 class="form-group">{{ t('settings.publicFormTypesTitle') }}</h3>
+            <p class="pj-muted">{{ t('settings.publicFormTypesHint') }}</p>
+            <label class="check">
+              <Checkbox v-model="publicForm.allow_tipo_conquistadores" binary :disabled="!canUpdate || !publicForm.enabled" />
+              <span>{{ t('settings.allowTipoConquistadores') }}</span>
+            </label>
+            <label class="check">
+              <Checkbox v-model="publicForm.allow_tipo_aventureros" binary :disabled="!canUpdate || !publicForm.enabled" />
+              <span>{{ t('settings.allowTipoAventureros') }}</span>
+            </label>
+            <label class="check">
+              <Checkbox v-model="publicForm.allow_tipo_guias" binary :disabled="!canUpdate || !publicForm.enabled" />
+              <span>{{ t('settings.allowTipoGuias') }}</span>
+            </label>
             <div v-if="canUpdate">
               <Button type="submit" :label="t('settings.publicFormSave')" :loading="savingForm" />
             </div>
@@ -307,7 +346,8 @@ async function sendTest(): Promise<void> {
 .mail-actions { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; }
 .link-row { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; }
 .link-row :deep(.p-inputtext) { flex: 1; min-width: 16rem; color: #071e48; }
-.check { display: flex; align-items: center; gap: 0.55rem; font-weight: 600; }
+.form-group { margin: 0.6rem 0 0; font-size: 0.95rem; color: #071e48; }
+.check { display: flex; align-items: center; gap: 0.55rem; font-weight: 600; color: #071e48; }
 .check--main { font-size: 1rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--pj-border); margin-bottom: 0.25rem; }
 .pj-muted { color: var(--pj-text-muted); font-size: 0.85rem; }
 @media (max-width: 700px) {

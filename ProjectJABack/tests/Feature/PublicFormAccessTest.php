@@ -69,11 +69,32 @@ class PublicFormAccessTest extends TestCase
             AppSetting::platform()->fresh()->public_form['access_code'] ?? null,
         );
 
+        $this->putJson('/api/v1/settings/public-form', [
+            'enabled' => true,
+            'allow_request_asociacion' => true,
+            'allow_request_distrito' => true,
+            'allow_request_iglesia' => true,
+            'allow_request_club' => true,
+            'allow_role_director' => false,
+            'allow_role_secretario' => true,
+            'allow_role_tesorero' => false,
+            'allow_tipo_conquistadores' => true,
+            'allow_tipo_aventureros' => false,
+            'allow_tipo_guias' => true,
+            'access_code' => 'registro-clubes',
+        ])->assertOk();
+
         auth()->forgetGuards();
 
         $this->getJson('/api/v1/public/club-inscripcion/opciones?acceso=registro-clubes')
             ->assertOk()
-            ->assertJsonPath('data.enabled', true);
+            ->assertJsonPath('data.enabled', true)
+            ->assertJsonPath('data.allow_role_director', false)
+            ->assertJsonPath('data.allow_role_secretario', true)
+            ->assertJsonPath('data.allow_role_tesorero', false)
+            ->assertJsonPath('data.allow_tipo_conquistadores', true)
+            ->assertJsonPath('data.allow_tipo_aventureros', false)
+            ->assertJsonPath('data.allow_tipo_guias', true);
     }
 
     public function test_recovers_access_code_saved_on_tenant_settings(): void

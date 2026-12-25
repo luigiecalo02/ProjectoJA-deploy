@@ -109,11 +109,21 @@ final class ClubInscripcionService
             return [];
         }
 
+        $allowedTipos = $this->publicForm->allowedTipos();
+
         return Club::query()
             ->whereIn('organizacion_id', $orgIds)
             ->where('is_active', true)
             ->orderBy('nombre')
-            ->get(['id', 'organizacion_id', 'nombre', 'nombre_corto'])
+            ->get(['id', 'organizacion_id', 'nombre', 'nombre_corto', 'tipos'])
+            ->filter(function (Club $club) use ($allowedTipos) {
+                $tipos = is_array($club->tipos) ? $club->tipos : [];
+                if ($tipos === []) {
+                    return true;
+                }
+
+                return array_intersect($tipos, $allowedTipos) !== [];
+            })
             ->map(function (Club $club) {
                 $ocupados = collect($this->clubService->boardAssignments($club))
                     ->map(function (array $assignment) {
@@ -299,6 +309,22 @@ final class ClubInscripcionService
             throw ValidationException::withMessages([
                 'club_id' => ['Debes seleccionar un club existente.'],
             ]);
+        }
+
+        $cargo = (string) ($data['usuario']['cargo'] ?? '');
+        if (! in_array($cargo, $this->publicForm->allowedCargos(), true)) {
+            throw ValidationException::withMessages([
+                'usuario.cargo' => ['Ese cargo no está habilitado en el formulario público.'],
+            ]);
+        }
+
+        if (empty($data['club_id'])) {
+            $tipo = (string) ($data['club']['tipo'] ?? '');
+            if (! in_array($tipo, $this->publicForm->allowedTipos(), true)) {
+                throw ValidationException::withMessages([
+                    'club.tipo' => ['Ese tipo de club no está habilitado en el formulario público.'],
+                ]);
+            }
         }
     }
 

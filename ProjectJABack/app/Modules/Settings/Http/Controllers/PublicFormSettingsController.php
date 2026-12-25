@@ -29,6 +29,13 @@ final class PublicFormSettingsController
             'allow_request_distrito' => ['required', 'boolean'],
             'allow_request_iglesia' => ['required', 'boolean'],
             'allow_request_club' => ['required', 'boolean'],
+            'allow_role_director' => ['sometimes', 'boolean'],
+            'allow_role_subdirector' => ['sometimes', 'boolean'],
+            'allow_role_secretario' => ['sometimes', 'boolean'],
+            'allow_role_tesorero' => ['sometimes', 'boolean'],
+            'allow_tipo_conquistadores' => ['sometimes', 'boolean'],
+            'allow_tipo_aventureros' => ['sometimes', 'boolean'],
+            'allow_tipo_guias' => ['sometimes', 'boolean'],
             'access_code' => ['required', 'string', 'regex:/^[A-Za-z0-9-]{6,64}$/'],
         ]);
 
