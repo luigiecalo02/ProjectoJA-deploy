@@ -44,6 +44,16 @@ class UppercaseOrganizacionNombresCommandTest extends TestCase
         $this->assertSame('CLUB ORIÓN', $club->fresh()->nombre);
     }
 
+    public function test_migration_uppercases_existing_names_on_deploy(): void
+    {
+        $org = $this->createOrg('Zona de Montería');
+
+        $migration = require database_path('migrations/2026_12_25_005800_uppercase_organizacion_y_club_nombres.php');
+        $migration->up();
+
+        $this->assertSame('ZONA DE MONTERÍA', $org->fresh()->nombre);
+    }
+
     private function createOrg(string $nombre, int $tipoId = Organizacion::TIPO_UNION): Organizacion
     {
         return Organizacion::query()->create([

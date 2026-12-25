@@ -5,6 +5,7 @@ namespace App\Modules\Organizations\Services;
 use App\Modules\Clubs\Models\Club;
 use App\Modules\Organizations\Models\Organizacion;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 final class OrganizacionNombreMayusculasService
 {
@@ -44,27 +45,30 @@ final class OrganizacionNombreMayusculasService
                     }
                 });
 
-            Club::query()
-                ->orderBy('id')
-                ->each(function (Club $club) use ($dryRun, &$cambios, &$clubes): void {
-                    $antes = (string) $club->nombre;
-                    $despues = $this->toUpper($antes);
-                    if ($despues === $antes) {
-                        return;
-                    }
+            if (Schema::hasTable('clubes')) {
+                Club::query()
+                    ->withTrashed()
+                    ->orderBy('id')
+                    ->each(function (Club $club) use ($dryRun, &$cambios, &$clubes): void {
+                        $antes = (string) $club->nombre;
+                        $despues = $this->toUpper($antes);
+                        if ($despues === $antes) {
+                            return;
+                        }
 
-                    $cambios[] = [
-                        'tipo' => 'club',
-                        'id' => (int) $club->id,
-                        'antes' => $antes,
-                        'despues' => $despues,
-                    ];
-                    $clubes++;
+                        $cambios[] = [
+                            'tipo' => 'club',
+                            'id' => (int) $club->id,
+                            'antes' => $antes,
+                            'despues' => $despues,
+                        ];
+                        $clubes++;
 
-                    if (! $dryRun) {
-                        $club->forceFill(['nombre' => $despues])->save();
-                    }
-                });
+                        if (! $dryRun) {
+                            $club->forceFill(['nombre' => $despues])->save();
+                        }
+                    });
+            }
         };
 
         if ($dryRun) {

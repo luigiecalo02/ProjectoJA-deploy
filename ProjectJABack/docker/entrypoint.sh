@@ -28,6 +28,7 @@ fi
 
 if [ "${RUN_MIGRATIONS:-false}" = "true" ]; then
   php artisan migrate --force
+  php artisan organizaciones:nombres-mayusculas --no-interaction
 fi
 
 if [ "$(id -u)" = "0" ]; then
