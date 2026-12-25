@@ -17,6 +17,7 @@ use App\Modules\Shared\Services\ImageOptimizer;
 use App\Modules\Users\Models\Role;
 use App\Modules\Users\Repositories\UserRepository;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -39,6 +40,19 @@ final class UserService
         }
 
         return $this->users->paginate($filters, $perPage);
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return Collection<int, User>
+     */
+    public function matching(array $filters = [], ?User $actor = null): Collection
+    {
+        if ($actor) {
+            $filters = $this->constrainOrganizationFilter($actor, $filters);
+        }
+
+        return $this->users->matching($filters);
     }
 
     public function find(int $id): User

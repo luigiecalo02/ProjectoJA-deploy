@@ -412,4 +412,79 @@ class UsersApiTest extends TestCase
             ],
         ])->assertOk();
     }
+
+    public function test_admin_can_export_filtered_users_to_excel(): void
+    {
+        Sanctum::actingAs($this->admin());
+        User::factory()->create(['name' => 'Ana Exportable', 'email' => 'ana.export@test.local']);
+        User::factory()->create(['name' => 'Bruno Fuera', 'email' => 'bruno.fuera@test.local']);
+
+        $response = $this->get('/api/v1/users/export?q=Ana');
+
+        $response->assertOk();
+        $this->assertStringContainsString(
+            'spreadsheetml.sheet',
+            (string) $response->headers->get('content-type'),
+        );
+        $shared = $this->xlsxSharedStrings($response->getContent());
+        $this->assertStringContainsString('Ana Exportable', $shared);
+        $this->assertStringContainsString('ana.export@test.local', $shared);
+        $this->assertStringNotContainsString('Bruno Fuera', $shared);
+        $this->assertStringNotContainsString('bruno.fuera@test.local', $shared);
+    }
+
+    public function test_user_without_permission_cannot_export_users(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->getJson('/api/v1/users/export')->assertForbidden();
+    }
+
+    public function test_scoped_admin_export_excludes_users_outside_organization(): void
+    {
+        $this->seed(OrganizacionCatalogSeeder::class);
+
+        $distrito = Organizacion::query()->create([
+            'tipo_organizacion_id' => Organizacion::TIPO_DISTRITO,
+            'nombre' => 'Distrito Export',
+            'codigo' => 'DIS-EXP-'.uniqid(),
+            'estado' => true,
+        ]);
+        $iglesiaLocal = Organizacion::query()->create([
+            'organizacion_padre_id' => $distrito->id,
+            'tipo_organizacion_id' => Organizacion::TIPO_IGLESIA,
+            'nombre' => 'Iglesia Export Local',
+            'codigo' => 'IGL-EXP-L-'.uniqid(),
+            'estado' => true,
+        ]);
+        $iglesiaAjena = Organizacion::query()->create([
+            'tipo_organizacion_id' => Organizacion::TIPO_IGLESIA,
+            'nombre' => 'Iglesia Export Ajena',
+            'codigo' => 'IGL-EXP-A-'.uniqid(),
+            'estado' => true,
+        ]);
+
+        $this->userInOrganization($iglesiaLocal->id, 'local.export@test.local');
+        $this->userInOrganization($iglesiaAjena->id, 'ajeno.export@test.local');
+        Sanctum::actingAs($this->scopedAdmin($distrito->id));
+
+        $shared = $this->xlsxSharedStrings(
+            $this->get('/api/v1/users/export')->assertOk()->getContent(),
+        );
+        $this->assertStringContainsString('local.export@test.local', $shared);
+        $this->assertStringNotContainsString('ajeno.export@test.local', $shared);
+    }
+
+    private function xlsxSharedStrings(string $binary): string
+    {
+        $tmp = sys_get_temp_dir().DIRECTORY_SEPARATOR.'usuarios-read-'.uniqid().'.xlsx';
+        file_put_contents($tmp, $binary);
+        $zip = new \ZipArchive;
+        $zip->open($tmp);
+        $xml = (string) $zip->getFromName('xl/sharedStrings.xml');
+        $zip->close();
+        @unlink($tmp);
+
+        return html_entity_decode(strip_tags($xml));
+    }
 }

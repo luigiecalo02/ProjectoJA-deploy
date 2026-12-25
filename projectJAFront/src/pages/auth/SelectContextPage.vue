@@ -88,8 +88,17 @@ async function logout(): Promise<void> {
     errorMessage.value = t('fieldMode.logoutBlocked')
     return
   }
-  await auth.logout()
-  await router.replace({ name: 'login' })
+  try {
+    await auth.logout()
+  } catch {
+    auth.clearSession()
+  }
+  if (!auth.isAuthenticated) {
+    await router.replace({ name: 'login' })
+    if (!window.location.pathname.startsWith('/login')) {
+      window.location.replace('/login')
+    }
+  }
 }
 
 onMounted(async () => {

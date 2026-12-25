@@ -36,6 +36,9 @@ api.interceptors.response.use(
       localStorage.removeItem('projectja_impersonator_token')
       localStorage.removeItem('projectja_impersonator_user')
       void clearAllFieldData()
+      void import('@/stores/auth').then(({ useAuthStore }) => {
+        useAuthStore().clearSession()
+      }).catch(() => undefined)
       const path = window.location.pathname
       if (
         !path.startsWith('/login')

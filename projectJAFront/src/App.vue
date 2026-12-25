@@ -1,13 +1,27 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import Toast from 'primevue/toast'
 import PageLoader from '@/components/PageLoader.vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
 const router = useRouter()
+const auth = useAuthStore()
 const navigating = ref(true)
+
+watch(
+  () => auth.isAuthenticated,
+  (authenticated) => {
+    if (authenticated) return
+    const needsAuth = router.currentRoute.value.matched.some((record) => record.meta.requiresAuth)
+    if (!needsAuth) return
+    void router.replace({ name: 'login' }).catch(() => {
+      window.location.replace('/login')
+    })
+  },
+)
 let hideTimer: number | undefined
 let failsafeTimer: number | undefined
 

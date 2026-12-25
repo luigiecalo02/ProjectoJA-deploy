@@ -60,21 +60,6 @@ function readViewMode(): 'search' | 'table' {
   }
 }
 
-usePageChrome(() => ({
-  title: t('users.title'),
-  subtitle: t('users.subtitle'),
-  actions: can('users.create')
-    ? [
-        {
-          key: 'new',
-          label: t('users.new'),
-          icon: 'pi pi-plus',
-          onClick: () => void router.push({ name: 'users.create' }),
-        },
-      ]
-    : [],
-}))
-
 const query = ref('')
 const statusFilter = ref<boolean | null>(null)
 const filterTab = ref<'organizacion' | 'clubes'>('organizacion')
@@ -94,7 +79,35 @@ const users = ref<User[]>([])
 const failedPhotos = ref(new Set<number>())
 const totalUsers = ref(0)
 const loading = ref(false)
+const exporting = ref(false)
 const loadingTotal = ref(true)
+
+usePageChrome(() => {
+  const actions = [
+    {
+      key: 'export',
+      label: t('users.exportExcel'),
+      icon: 'pi pi-file-excel',
+      class: 'page-chrome__excel',
+      loading: exporting.value,
+      disabled: exporting.value,
+      onClick: () => void exportExcel(),
+    },
+  ]
+  if (can('users.create')) {
+    actions.push({
+      key: 'new',
+      label: t('users.new'),
+      icon: 'pi pi-plus',
+      onClick: () => void router.push({ name: 'users.create' }),
+    })
+  }
+  return {
+    title: t('users.title'),
+    subtitle: t('users.subtitle'),
+    actions,
+  }
+})
 const searched = ref(false)
 const pagination = ref<PaginationMeta | null>(null)
 const deleteTarget = ref<User | null>(null)
@@ -522,6 +535,46 @@ function scheduleSearch(): void {
 
 function onPage(event: { page: number }): void {
   void search(event.page + 1)
+}
+
+function currentListParams(): {
+  search?: string
+  is_active: boolean | null
+  organizacion_id: number | null
+  tipo_club: ClubMinistry | null
+  role: string | null
+} {
+  const term = query.value.trim()
+  return {
+    search: term || undefined,
+    is_active: statusFilter.value,
+    organizacion_id: selectedOrganizacionId.value,
+    tipo_club: activeTipoClub.value,
+    role: activeRole.value,
+  }
+}
+
+async function exportExcel(): Promise<void> {
+  if (!canRefreshUsers() || exporting.value) return
+  exporting.value = true
+  try {
+    await usersService.exportExcel(currentListParams())
+    toast.add({
+      severity: 'success',
+      summary: t('common.success'),
+      detail: t('users.exportExcelSuccess'),
+      life: 2500,
+    })
+  } catch (error) {
+    toast.add({
+      severity: 'error',
+      summary: t('common.error'),
+      detail: getApiErrorMessage(error, t('users.exportExcelError')),
+      life: 4000,
+    })
+  } finally {
+    exporting.value = false
+  }
 }
 
 async function onToggleActive(user: User, value: boolean): Promise<void> {

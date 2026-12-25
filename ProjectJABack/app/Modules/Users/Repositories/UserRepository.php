@@ -9,12 +9,31 @@ use App\Modules\Organizations\Models\TipoOrganizacion;
 use App\Modules\Organizations\Services\OrganizationAccessService;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 
 final class UserRepository
 {
     public function __construct(private readonly OrganizationAccessService $orgAccess) {}
 
     public function paginate(array $filters = [], int $perPage = 15): LengthAwarePaginator
+    {
+        return $this->filteredQuery($filters)->latest()->paginate($perPage);
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return Collection<int, User>
+     */
+    public function matching(array $filters = []): Collection
+    {
+        return $this->filteredQuery($filters)->latest()->get();
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return Builder<User>
+     */
+    private function filteredQuery(array $filters): Builder
     {
         $query = User::query()->with([
             'clubs',
@@ -47,7 +66,7 @@ final class UserRepository
             $this->constrainToOrganizations($query, $scopeIds === [] ? [-1] : $scopeIds);
         }
 
-        return $query->latest()->paginate($perPage);
+        return $query;
     }
 
     public function findOrFail(int $id): User

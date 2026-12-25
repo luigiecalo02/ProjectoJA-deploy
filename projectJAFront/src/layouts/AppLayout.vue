@@ -278,18 +278,32 @@ const pageIcon = computed(() => {
 
 const canLogout = computed(() => fieldMode.online)
 
+async function goToLogin(): Promise<void> {
+  try {
+    await router.replace({ name: 'login' })
+  } catch {
+    window.location.replace('/login')
+    return
+  }
+  if (!window.location.pathname.startsWith('/login')) {
+    window.location.replace('/login')
+  }
+}
+
 async function logout(): Promise<void> {
   if (!canLogout.value) return
   loggingOut.value = true
   try {
     await auth.logout()
-    if (auth.isAuthenticated) {
-      await router.push({ name: 'dashboard' })
-      return
-    }
-    await router.push({ name: 'login' })
+  } catch {
+    auth.clearSession()
   } finally {
     loggingOut.value = false
+    if (auth.isAuthenticated) {
+      await router.push({ name: 'dashboard' })
+    } else {
+      await goToLogin()
+    }
   }
 }
 
@@ -350,6 +364,13 @@ watch(
   ],
   () => {
     void loadProjectMenu()
+  },
+)
+
+watch(
+  () => auth.isAuthenticated,
+  (authenticated) => {
+    if (!authenticated) void goToLogin()
   },
 )
 
@@ -554,6 +575,7 @@ onBeforeUnmount(() => {
             <Button
               v-for="action in desktopActions"
               :key="action.key"
+              :class="action.class"
               :label="action.label"
               :icon="action.icon"
               :severity="action.severity"
@@ -577,6 +599,7 @@ onBeforeUnmount(() => {
       <Button
         v-for="action in floatingActions"
         :key="action.key"
+        :class="action.class"
         :label="action.label"
         :icon="action.icon"
         :severity="action.severity"
@@ -1071,6 +1094,16 @@ html.dark .user-menu__item--danger {
   justify-content: flex-end;
   gap: 0.4rem;
   flex-shrink: 0;
+}
+.page-chrome__excel.p-button {
+  background: #217346;
+  border-color: #185c37;
+  color: #fff;
+}
+.page-chrome__excel.p-button:not(:disabled):hover {
+  background: #185c37;
+  border-color: #0f4a2a;
+  color: #fff;
 }
 
 .app-topbar__right {

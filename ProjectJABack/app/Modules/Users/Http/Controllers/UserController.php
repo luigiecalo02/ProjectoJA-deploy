@@ -4,6 +4,7 @@ namespace App\Modules\Users\Http\Controllers;
 
 use App\Models\User;
 use App\Modules\Shared\Http\Responses\ApiResponse;
+use App\Modules\Users\Excel\UsersListExportService;
 use App\Modules\Users\Http\Requests\StoreUserRequest;
 use App\Modules\Users\Http\Requests\UpdateUserRequest;
 use App\Modules\Users\Http\Requests\UploadAvatarRequest;
@@ -15,7 +16,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class UserController
 {
-    public function __construct(private readonly UserService $userService) {}
+    public function __construct(
+        private readonly UserService $userService,
+        private readonly UsersListExportService $usersExport,
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -30,6 +34,16 @@ final class UserController
         $paginator->getCollection()->transform(fn (User $user) => $this->payload($user));
 
         return ApiResponse::fromPaginator($paginator);
+    }
+
+    public function export(Request $request): Response
+    {
+        $this->authorizeViewAny($request);
+
+        return $this->usersExport->download(
+            $request->user(),
+            $request->only(['q', 'role', 'is_active', 'organizacion_id', 'tipo_club']),
+        );
     }
 
     public function store(StoreUserRequest $request): JsonResponse

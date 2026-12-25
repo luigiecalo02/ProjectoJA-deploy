@@ -6,6 +6,7 @@ import { hasUsableNetwork } from '@/utils/network'
 import { clearAllFieldData, clearFieldDataForUser } from '@/modules/fieldMode/db'
 import type { AuthContextOption, AuthUser, LoginPayload } from '@/modules/auth/types'
 import { clubLoaderKeyFromContext, persistClubLoader } from '@/modules/auth/clubLogin'
+import { disconnectEcho } from '@/services/echo'
 
 const USER_KEY = 'projectja_user'
 const IMPERSONATOR_TOKEN_KEY = 'projectja_impersonator_token'
@@ -86,6 +87,7 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem(USER_KEY)
     clearImpersonatorBackup()
+    disconnectEcho()
   }
 
   function backupCurrentSession(): void {
