@@ -147,6 +147,7 @@ final class ClubInscripcionService
                     'organizacion_id' => (int) $club->organizacion_id,
                     'nombre' => $club->nombre,
                     'nombre_corto' => $club->nombre_corto,
+                    'tipos' => array_values(is_array($club->tipos) ? $club->tipos : []),
                     'cargos_ocupados' => $ocupados,
                 ];
             })

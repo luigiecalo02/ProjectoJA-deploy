@@ -20,6 +20,7 @@ export type CatalogClub = {
   organizacion_id: number
   nombre: string
   nombre_corto?: string | null
+  tipos?: string[]
   cargos_ocupados: Array<{
     cargo: 'director' | 'subdirector' | 'secretaria' | 'tesorero'
     nombre?: string | null

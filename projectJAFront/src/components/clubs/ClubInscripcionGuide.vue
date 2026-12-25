@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Button from 'primevue/button'
+import { DEFAULT_LOADER_LOGOS } from '@/modules/auth/clubLogin'
 
 const props = defineProps<{
   visible: boolean
@@ -175,8 +176,18 @@ onBeforeUnmount(clearTimer)
             <div class="fake-request is-club">
               <em>{{ t('clubInscripcion.guideDemoClubNuevo') }}</em>
               <span class="fake-types">
-                <i class="is-on">{{ t('clubs.typeConquistadores') }}</i>
-                <i>{{ t('clubs.typeAventureros') }}</i>
+                <i class="is-on">
+                  <img :src="DEFAULT_LOADER_LOGOS.conquistadores" alt="" />
+                  {{ t('clubs.typeConquistadores') }}
+                </i>
+                <i>
+                  <img :src="DEFAULT_LOADER_LOGOS.aventureros" alt="" />
+                  {{ t('clubs.typeAventureros') }}
+                </i>
+                <i>
+                  <img :src="DEFAULT_LOADER_LOGOS.guias_mayores" alt="" />
+                  {{ t('clubs.typeGuias') }}
+                </i>
               </span>
             </div>
             <svg class="pointer pointer--new-club" viewBox="0 0 24 24">
@@ -445,24 +456,36 @@ onBeforeUnmount(clearTimer)
 }
 
 .fake-types {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0.35rem;
 }
 
 .fake-types i {
-  padding: 0.28rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.35rem 0.2rem;
   border: 1px solid #d5deea;
-  border-radius: 999px;
+  border-radius: 8px;
   background: #fff;
   color: #5b6b82;
-  font-size: 0.68rem;
+  font-size: 0.58rem;
   font-style: normal;
   font-weight: 700;
+  text-align: center;
+}
+
+.fake-types img {
+  width: 1.7rem;
+  height: 1.7rem;
+  object-fit: contain;
 }
 
 .fake-types i.is-on {
-  border-color: #1d4ed8;
-  background: #dbe7ff;
+  border-color: #0b2f6b;
+  background: #f4f7fb;
   color: #071e48;
   animation: press 2s ease-in-out infinite;
 }

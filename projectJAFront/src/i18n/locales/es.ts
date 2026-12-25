@@ -1978,7 +1978,7 @@ export default {
     step1IglesiaCiudadError: 'Selecciona el municipio de la iglesia.',
     step1IglesiaDireccionError: 'La iglesia debe tener dirección.',
     step2Error: 'Selecciona un club existente o solicita uno nuevo con nombre y tipo.',
-    step2NoClubs: 'Esta iglesia no tiene clubes. Solicita uno nuevo o elige otra iglesia.',
+    step2NoClubs: 'Esta iglesia no tiene un club registrado. No puedes elegir uno existente. Solicita uno nuevo o elige otra iglesia.',
     step3Error: 'Completa tu cargo, identificación, correo y una contraseña válida.',
     guideOpen: 'Ver cómo se hace',
     guideTitle: 'Cómo registrar tu club',

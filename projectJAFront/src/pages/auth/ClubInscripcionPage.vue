@@ -19,6 +19,11 @@ import {
 } from '@/services/clubInscripcionService'
 import { TIPO_ASOCIACION, TIPO_DISTRITO, TIPO_IGLESIA, TIPO_UNION, TIPO_ZONA } from '@/modules/organizaciones/types'
 import { evaluatePasswordStrength, PASSWORD_MAX_LENGTH } from '@/utils/passwordStrength'
+import {
+  clubLoaderKeyFromClubTipos,
+  clubLoaderKeyFromName,
+  DEFAULT_LOADER_LOGOS,
+} from '@/modules/auth/clubLogin'
 import ClubInscripcionGuide from '@/components/clubs/ClubInscripcionGuide.vue'
 
 type Cargo = 'director' | 'subdirector' | 'secretaria' | 'tesorero'
@@ -115,9 +120,9 @@ const form = reactive({
 const clubTipos = computed(() =>
   (
     [
-      { value: 'conquistadores' as ClubTipo, label: t('clubs.typeConquistadores'), enabled: flags.value.allow_tipo_conquistadores },
-      { value: 'aventureros' as ClubTipo, label: t('clubs.typeAventureros'), enabled: flags.value.allow_tipo_aventureros },
-      { value: 'guias_mayores' as ClubTipo, label: t('clubs.typeGuias'), enabled: flags.value.allow_tipo_guias },
+      { value: 'conquistadores' as ClubTipo, label: t('clubs.typeConquistadores'), logo: DEFAULT_LOADER_LOGOS.conquistadores, enabled: flags.value.allow_tipo_conquistadores },
+      { value: 'aventureros' as ClubTipo, label: t('clubs.typeAventureros'), logo: DEFAULT_LOADER_LOGOS.aventureros, enabled: flags.value.allow_tipo_aventureros },
+      { value: 'guias_mayores' as ClubTipo, label: t('clubs.typeGuias'), logo: DEFAULT_LOADER_LOGOS.guias_mayores, enabled: flags.value.allow_tipo_guias },
     ] as const
   ).filter((item) => item.enabled),
 )
@@ -317,6 +322,17 @@ async function loadIglesias(padreId: number): Promise<void> {
 
 async function loadClubes(iglesiaId: number): Promise<void> {
   clubes.value = await clubInscripcionService.catalogClubes(iglesiaId)
+}
+
+function clubTipoLogos(club: CatalogClub): string[] {
+  const keys = (club.tipos ?? [])
+    .map((tipo) => clubLoaderKeyFromClubTipos([tipo]) ?? clubLoaderKeyFromName(tipo))
+    .filter((key): key is 'conquistadores' | 'aventureros' | 'guias_mayores' => Boolean(key))
+  if (!keys.length) {
+    const fromName = clubLoaderKeyFromName(club.nombre)
+    if (fromName) keys.push(fromName)
+  }
+  return [...new Set(keys)].map((key) => DEFAULT_LOADER_LOGOS[key])
 }
 
 function routeAccessCode(): string {
@@ -677,7 +693,16 @@ async function submit(): Promise<void> {
   </div>
   <form v-else-if="optionsReady" class="inscripcion" @submit.prevent="step === 3 ? submit() : goNext()">
     <header class="inscripcion__head">
-      <p class="inscripcion__kicker">{{ t('clubInscripcion.kicker') }}</p>
+      <div class="inscripcion__head-top">
+        <p class="inscripcion__kicker">{{ t('clubInscripcion.kicker') }}</p>
+        <Button
+          type="button"
+          class="inscripcion__guide"
+          :label="t('clubInscripcion.guideOpen')"
+          icon="pi pi-play-circle"
+          @click="openGuide"
+        />
+      </div>
       <h1>{{ t('clubInscripcion.title') }}</h1>
       <p>{{ t('clubInscripcion.subtitle') }}</p>
       <ol class="inscripcion__steps">
@@ -685,13 +710,6 @@ async function submit(): Promise<void> {
         <li :class="{ 'is-active': step === 2, 'is-done': step > 2 }">{{ t('clubInscripcion.stepClub') }}</li>
         <li :class="{ 'is-active': step === 3 }">{{ t('clubInscripcion.stepUser') }}</li>
       </ol>
-      <Button
-        type="button"
-        class="inscripcion__guide"
-        :label="t('clubInscripcion.guideOpen')"
-        icon="pi pi-play-circle"
-        @click="openGuide"
-      />
     </header>
 
     <Message v-if="errorMessage" severity="error" :closable="false">{{ errorMessage }}</Message>
@@ -893,7 +911,7 @@ async function submit(): Promise<void> {
         <div class="field__head">
           <label>{{ t('clubs.name') }}</label>
           <Button
-            v-if="flags.allow_request_club && !form.solicitarIglesia && (clubes.length > 0 || form.solicitarClub)"
+            v-if="flags.allow_request_club && !form.solicitarIglesia"
             type="button"
             text
             size="small"
@@ -902,16 +920,43 @@ async function submit(): Promise<void> {
           />
         </div>
         <Select
-          v-if="!form.solicitarClub"
+          v-if="!form.solicitarClub && clubes.length"
           v-model="form.club_id"
           :options="clubes"
           option-label="nombre"
           option-value="id"
           filter
           fluid
-          :disabled="!form.iglesia_id || !clubes.length"
-          :placeholder="clubes.length ? t('clubInscripcion.clubPlaceholder') : t('clubInscripcion.step2NoClubs')"
-        />
+          :disabled="!form.iglesia_id"
+          :placeholder="t('clubInscripcion.clubPlaceholder')"
+        >
+          <template #value>
+            <span v-if="selectedClub" class="club-option">
+              <img
+                v-for="logo in clubTipoLogos(selectedClub)"
+                :key="logo"
+                :src="logo"
+                alt=""
+              />
+              <span>{{ selectedClub.nombre }}</span>
+            </span>
+            <span v-else>{{ t('clubInscripcion.clubPlaceholder') }}</span>
+          </template>
+          <template #option="{ option }">
+            <span class="club-option">
+              <img
+                v-for="logo in clubTipoLogos(option)"
+                :key="logo"
+                :src="logo"
+                alt=""
+              />
+              <span>{{ option.nombre }}</span>
+            </span>
+          </template>
+        </Select>
+        <Message v-else-if="!form.solicitarClub" severity="warn" :closable="false">
+          {{ t('clubInscripcion.step2NoClubs') }}
+        </Message>
         <div v-else class="solicitud">
           <InputText
             :model-value="form.club.nombre"
@@ -929,9 +974,15 @@ async function submit(): Promise<void> {
             @update:model-value="form.club.nombre_corto = toOrgUpper($event)"
           />
           <label>{{ t('clubs.types') }}</label>
-          <div class="tipos">
-            <label v-for="opt in clubTipos" :key="opt.value" class="tipo">
-              <RadioButton v-model="form.club.tipo" :value="opt.value" :input-id="`tipo-${opt.value}`" />
+          <div class="tipo-logos" role="radiogroup" :aria-label="t('clubs.types')">
+            <label
+              v-for="opt in clubTipos"
+              :key="opt.value"
+              class="tipo-logo"
+              :class="{ 'is-on': form.club.tipo === opt.value }"
+            >
+              <input v-model="form.club.tipo" type="radio" name="club-tipo" :value="opt.value" />
+              <img :src="opt.logo" :alt="opt.label" />
               <span>{{ opt.label }}</span>
             </label>
           </div>
@@ -1034,6 +1085,12 @@ async function submit(): Promise<void> {
 <style scoped>
 .inscripcion { display: flex; flex-direction: column; gap: 1rem; }
 .inscripcion__head { display: flex; flex-direction: column; }
+.inscripcion__head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
 .inscripcion__head h1 { margin: 0.15rem 0; font-size: 1.45rem; }
 .inscripcion__head p { margin: 0; color: var(--pj-text-muted); font-size: 0.88rem; }
 .inscripcion__kicker { font-weight: 700; color: var(--pj-navy); font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; }
@@ -1057,10 +1114,11 @@ async function submit(): Promise<void> {
 .inscripcion__steps li.is-active { background: var(--pj-primary-soft); color: var(--pj-navy); }
 .inscripcion__steps li.is-done { color: var(--pj-success); }
 .inscripcion__guide {
-  width: 100%;
+  flex: 0 0 auto;
+  width: auto;
   justify-content: center;
-  margin-top: 0.85rem;
-  min-height: 2.65rem;
+  min-height: 2.15rem;
+  padding: 0.35rem 0.75rem;
   border-color: #e0b400;
   background: #ffcc00;
   color: #071e48;
@@ -1083,6 +1141,64 @@ async function submit(): Promise<void> {
 .field label { font-weight: 600; font-size: 0.82rem; }
 .tipos { display: flex; flex-direction: column; gap: 0.4rem; }
 .tipo { display: flex; align-items: center; gap: 0.5rem; }
+.tipo-logos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+.tipo-logo {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 7.4rem;
+  padding: 0.7rem 0.4rem 0.6rem;
+  border: 2px solid #d5deea;
+  border-radius: 12px;
+  background: #fff;
+  color: #071e48;
+  cursor: pointer;
+}
+.tipo-logo input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.tipo-logo img {
+  width: 4.4rem;
+  height: 4.4rem;
+  object-fit: contain;
+}
+.tipo-logo span {
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  color: #071e48;
+}
+.tipo-logo.is-on {
+  border-color: #0b2f6b;
+  background: #f4f7fb;
+  box-shadow: 0 0 0 3px rgb(11 47 107 / 16%);
+}
+.tipo-logo:focus-within {
+  outline: 2px solid #0b2f6b;
+  outline-offset: 2px;
+}
+.club-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: #071e48;
+}
+.club-option img {
+  width: 1.45rem;
+  height: 1.45rem;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
 .taken { color: var(--pj-danger, #ed1c24); margin-left: 0.35rem; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; }
 .native-select {
@@ -1115,5 +1231,10 @@ async function submit(): Promise<void> {
 .inscripcion__actions { display: flex; justify-content: space-between; gap: 0.6rem; }
 @media (max-width: 640px) {
   .grid-2 { grid-template-columns: 1fr; }
+  .tipo-logo { min-height: 6.4rem; padding: 0.55rem 0.25rem; }
+  .tipo-logo img { width: 3.3rem; height: 3.3rem; }
+  .tipo-logo span { font-size: 0.68rem; }
+  .inscripcion__head-top { align-items: flex-start; }
+  .inscripcion__guide { padding: 0.3rem 0.55rem; font-size: 0.78rem; }
 }
 </style>
