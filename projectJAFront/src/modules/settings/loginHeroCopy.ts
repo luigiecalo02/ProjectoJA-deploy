@@ -10,6 +10,9 @@ export interface LoginHeroFeature {
   icon: string
   title: string
   desc: string
+  x: number
+  y: number
+  size: number
 }
 
 export interface LoginHeroVariant {
@@ -54,7 +57,7 @@ export const LOGIN_HERO_ICONS = [
   'pi pi-sitemap',
 ] as const
 
-const DEFAULT_FEATURES: LoginHeroFeature[] = [
+const DEFAULT_FEATURE_COPY: Array<Pick<LoginHeroFeature, 'icon' | 'title' | 'desc'>> = [
   {
     icon: 'pi pi-users',
     title: 'Gestión de Clubes',
@@ -99,6 +102,35 @@ function clampSize(value: unknown, fallback: number, min: number, max: number): 
   return Math.min(max, Math.max(min, Number(numeric.toFixed(2))))
 }
 
+export function defaultLoginHeroFeatureLayout(
+  device: LoginHeroDevice,
+  index: number,
+  groupX = DEFAULT_LOGIN_HERO_FEATURES_POS[device].featuresX,
+  groupY = DEFAULT_LOGIN_HERO_FEATURES_POS[device].featuresY,
+): { x: number; y: number } {
+  if (device === 'desktop') {
+    return {
+      x: clampCopyPos(groupX + index * 29, groupX),
+      y: clampCopyPos(groupY, DEFAULT_LOGIN_HERO_FEATURES_POS.desktop.featuresY),
+    }
+  }
+  return {
+    x: clampCopyPos(groupX, DEFAULT_LOGIN_HERO_FEATURES_POS.mobile.featuresX),
+    y: clampCopyPos(groupY + index * 11, groupY),
+  }
+}
+
+function defaultFeature(device: LoginHeroDevice, index: number): LoginHeroFeature {
+  const copy = DEFAULT_FEATURE_COPY[index] ?? DEFAULT_FEATURE_COPY[0]
+  const layout = defaultLoginHeroFeatureLayout(device, index)
+  return {
+    ...copy,
+    x: layout.x,
+    y: layout.y,
+    size: 1,
+  }
+}
+
 function defaultVariant(device: LoginHeroDevice = 'desktop'): LoginHeroVariant {
   const pos = DEFAULT_LOGIN_HERO_COPY_POS[device]
   const featuresPos = DEFAULT_LOGIN_HERO_FEATURES_POS[device]
@@ -107,7 +139,7 @@ function defaultVariant(device: LoginHeroDevice = 'desktop'): LoginHeroVariant {
     line2: 'Servir y Salvar',
     subtitle:
       'Plataforma oficial para la gestión de clubes de Conquistadores, Aventureros y Jóvenes Adventistas.',
-    features: DEFAULT_FEATURES.map((item) => ({ ...item })),
+    features: [0, 1, 2].map((index) => defaultFeature(device, index)),
     fit: { ...DEFAULT_LOGIN_HERO_FIT },
     copyX: pos.copyX,
     copyY: pos.copyY,
@@ -126,9 +158,9 @@ export function defaultLoginHeroCopy(): LoginHeroCopy {
 }
 
 export function loginHeroCopyVars(
-  variant: Pick<LoginHeroVariant, 'copyX' | 'copyY' | 'copySize' | 'featuresX' | 'featuresY' | 'featuresSize'>,
+  variant: Pick<LoginHeroVariant, 'copyX' | 'copyY' | 'copySize' | 'featuresX' | 'featuresY' | 'featuresSize' | 'features'>,
 ): Record<string, string> {
-  return {
+  const vars: Record<string, string> = {
     '--hero-copy-x': `${clampCopyPos(variant.copyX, 6)}%`,
     '--hero-copy-y': `${clampCopyPos(variant.copyY, 18)}%`,
     '--hero-copy-size': String(clampSize(variant.copySize, 1, LOGIN_HERO_COPY_SIZE_MIN, LOGIN_HERO_COPY_SIZE_MAX)),
@@ -138,15 +170,43 @@ export function loginHeroCopyVars(
       clampSize(variant.featuresSize, 1, LOGIN_HERO_FEATURES_SIZE_MIN, LOGIN_HERO_FEATURES_SIZE_MAX),
     ),
   }
+  variant.features.forEach((feature, index) => {
+    vars[`--hero-feature-${index}-x`] = `${clampCopyPos(feature.x, 5)}%`
+    vars[`--hero-feature-${index}-y`] = `${clampCopyPos(feature.y, 78)}%`
+    vars[`--hero-feature-${index}-size`] = String(
+      clampSize(feature.size, 1, LOGIN_HERO_FEATURES_SIZE_MIN, LOGIN_HERO_FEATURES_SIZE_MAX),
+    )
+  })
+  return vars
 }
 
-function normalizeFeature(item?: Partial<LoginHeroFeature> | null, index = 0): LoginHeroFeature {
-  const fallback = DEFAULT_FEATURES[index] ?? DEFAULT_FEATURES[0]
+function hasOwnNumber(item: Partial<LoginHeroFeature> | null | undefined, key: 'x' | 'y' | 'size'): boolean {
+  return item != null && item[key] !== undefined && item[key] !== null && Number.isFinite(Number(item[key]))
+}
+
+function normalizeFeature(
+  item: Partial<LoginHeroFeature> | null | undefined,
+  index: number,
+  device: LoginHeroDevice,
+  groupX: number,
+  groupY: number,
+  groupSize: number,
+): LoginHeroFeature {
+  const fallback = defaultFeature(device, index)
+  const layout = defaultLoginHeroFeatureLayout(device, index, groupX, groupY)
   const icon = String(item?.icon ?? fallback.icon)
   return {
     icon: (LOGIN_HERO_ICONS as readonly string[]).includes(icon) ? icon : fallback.icon,
     title: String(item?.title ?? fallback.title).slice(0, 60),
     desc: String(item?.desc ?? fallback.desc).slice(0, 160),
+    x: clampCopyPos(hasOwnNumber(item, 'x') ? item?.x : layout.x, layout.x),
+    y: clampCopyPos(hasOwnNumber(item, 'y') ? item?.y : layout.y, layout.y),
+    size: clampSize(
+      hasOwnNumber(item, 'size') ? item?.size : groupSize,
+      groupSize,
+      LOGIN_HERO_FEATURES_SIZE_MIN,
+      LOGIN_HERO_FEATURES_SIZE_MAX,
+    ),
   }
 }
 
@@ -156,23 +216,29 @@ export function normalizeLoginHeroVariant(
 ): LoginHeroVariant {
   const defaults = defaultVariant(device)
   const features = Array.isArray(value?.features) ? value.features : []
+  const featuresX = clampCopyPos(value?.featuresX, defaults.featuresX)
+  const featuresY = clampCopyPos(value?.featuresY, defaults.featuresY)
+  const featuresSize = clampSize(
+    value?.featuresSize,
+    defaults.featuresSize,
+    LOGIN_HERO_FEATURES_SIZE_MIN,
+    LOGIN_HERO_FEATURES_SIZE_MAX,
+  )
+  const normalizedFeatures = [0, 1, 2].map((index) =>
+    normalizeFeature(features[index], index, device, featuresX, featuresY, featuresSize),
+  )
   return {
     line1: String(value?.line1 ?? defaults.line1).slice(0, 80),
     line2: String(value?.line2 ?? defaults.line2).slice(0, 80),
     subtitle: String(value?.subtitle ?? defaults.subtitle).slice(0, 240),
-    features: [0, 1, 2].map((index) => normalizeFeature(features[index], index)),
+    features: normalizedFeatures,
     fit: normalizeLoginHeroFit(value?.fit),
     copyX: clampCopyPos(value?.copyX, defaults.copyX),
     copyY: clampCopyPos(value?.copyY, defaults.copyY),
     copySize: clampSize(value?.copySize, defaults.copySize, LOGIN_HERO_COPY_SIZE_MIN, LOGIN_HERO_COPY_SIZE_MAX),
-    featuresX: clampCopyPos(value?.featuresX, defaults.featuresX),
-    featuresY: clampCopyPos(value?.featuresY, defaults.featuresY),
-    featuresSize: clampSize(
-      value?.featuresSize,
-      defaults.featuresSize,
-      LOGIN_HERO_FEATURES_SIZE_MIN,
-      LOGIN_HERO_FEATURES_SIZE_MAX,
-    ),
+    featuresX: normalizedFeatures[0]?.x ?? featuresX,
+    featuresY: normalizedFeatures[0]?.y ?? featuresY,
+    featuresSize: normalizedFeatures[0]?.size ?? featuresSize,
   }
 }
 

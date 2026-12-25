@@ -149,21 +149,9 @@ class AppSetting extends Model
             'line2' => 'Servir y Salvar',
             'subtitle' => 'Plataforma oficial para la gestión de clubes de Conquistadores, Aventureros y Jóvenes Adventistas.',
             'features' => [
-                [
-                    'icon' => 'pi pi-users',
-                    'title' => 'Gestión de Clubes',
-                    'desc' => 'Organiza y administra tus clubes de forma eficiente.',
-                ],
-                [
-                    'icon' => 'pi pi-shield',
-                    'title' => 'Crecimiento Espiritual',
-                    'desc' => 'Herramientas para el desarrollo espiritual y personal.',
-                ],
-                [
-                    'icon' => 'pi pi-heart',
-                    'title' => 'Servicio y Amistad',
-                    'desc' => 'Juntos para hacer la diferencia en nuestra comunidad.',
-                ],
+                self::defaultHeroFeature(0, $device),
+                self::defaultHeroFeature(1, $device),
+                self::defaultHeroFeature(2, $device),
             ],
             'fit' => self::defaultHeroFit(),
             'copyX' => $isMobile ? 5.0 : 6.0,
@@ -206,42 +194,116 @@ class AppSetting extends Model
     {
         $defaults = self::defaultHeroVariant($device);
         $features = is_array($variant['features'] ?? null) ? $variant['features'] : [];
+        $featuresX = max(0.0, min(100.0, (float) ($variant['featuresX'] ?? $defaults['featuresX'])));
+        $featuresY = max(0.0, min(100.0, (float) ($variant['featuresY'] ?? $defaults['featuresY'])));
+        $featuresSize = max(0.7, min(1.6, (float) ($variant['featuresSize'] ?? $defaults['featuresSize'])));
+        $normalizedFeatures = [
+            self::normalizeHeroFeature($features[0] ?? null, 0, $device, $featuresX, $featuresY, $featuresSize),
+            self::normalizeHeroFeature($features[1] ?? null, 1, $device, $featuresX, $featuresY, $featuresSize),
+            self::normalizeHeroFeature($features[2] ?? null, 2, $device, $featuresX, $featuresY, $featuresSize),
+        ];
 
         return [
             'line1' => mb_substr(trim((string) ($variant['line1'] ?? $defaults['line1'])), 0, 80),
             'line2' => mb_substr(trim((string) ($variant['line2'] ?? $defaults['line2'])), 0, 80),
             'subtitle' => mb_substr(trim((string) ($variant['subtitle'] ?? $defaults['subtitle'])), 0, 240),
-            'features' => [
-                self::normalizeHeroFeature($features[0] ?? null, 0),
-                self::normalizeHeroFeature($features[1] ?? null, 1),
-                self::normalizeHeroFeature($features[2] ?? null, 2),
-            ],
+            'features' => $normalizedFeatures,
             'fit' => self::normalizeHeroFit(is_array($variant['fit'] ?? null) ? $variant['fit'] : null),
             'copyX' => max(0.0, min(100.0, (float) ($variant['copyX'] ?? $defaults['copyX']))),
             'copyY' => max(0.0, min(100.0, (float) ($variant['copyY'] ?? $defaults['copyY']))),
             'copySize' => max(0.7, min(1.8, (float) ($variant['copySize'] ?? $defaults['copySize']))),
-            'featuresX' => max(0.0, min(100.0, (float) ($variant['featuresX'] ?? $defaults['featuresX']))),
-            'featuresY' => max(0.0, min(100.0, (float) ($variant['featuresY'] ?? $defaults['featuresY']))),
-            'featuresSize' => max(0.7, min(1.6, (float) ($variant['featuresSize'] ?? $defaults['featuresSize']))),
+            'featuresX' => $normalizedFeatures[0]['x'],
+            'featuresY' => $normalizedFeatures[0]['y'],
+            'featuresSize' => $normalizedFeatures[0]['size'],
+        ];
+    }
+
+    /**
+     * @return array{icon: string, title: string, desc: string, x: float, y: float, size: float}
+     */
+    public static function defaultHeroFeature(int $index, string $device = 'desktop'): array
+    {
+        $copy = [
+            [
+                'icon' => 'pi pi-users',
+                'title' => 'Gestión de Clubes',
+                'desc' => 'Organiza y administra tus clubes de forma eficiente.',
+            ],
+            [
+                'icon' => 'pi pi-shield',
+                'title' => 'Crecimiento Espiritual',
+                'desc' => 'Herramientas para el desarrollo espiritual y personal.',
+            ],
+            [
+                'icon' => 'pi pi-heart',
+                'title' => 'Servicio y Amistad',
+                'desc' => 'Juntos para hacer la diferencia en nuestra comunidad.',
+            ],
+        ];
+        $item = $copy[$index] ?? $copy[0];
+        $layout = self::defaultHeroFeatureLayout($device, $index);
+
+        return [
+            ...$item,
+            'x' => $layout['x'],
+            'y' => $layout['y'],
+            'size' => 1.0,
+        ];
+    }
+
+    /**
+     * @return array{x: float, y: float}
+     */
+    public static function defaultHeroFeatureLayout(string $device, int $index, ?float $groupX = null, ?float $groupY = null): array
+    {
+        $isMobile = $device === 'mobile';
+        $originX = $groupX ?? ($isMobile ? 4.0 : 5.0);
+        $originY = $groupY ?? ($isMobile ? 62.0 : 78.0);
+
+        if ($isMobile) {
+            return [
+                'x' => max(0.0, min(100.0, $originX)),
+                'y' => max(0.0, min(100.0, $originY + ($index * 11.0))),
+            ];
+        }
+
+        return [
+            'x' => max(0.0, min(100.0, $originX + ($index * 29.0))),
+            'y' => max(0.0, min(100.0, $originY)),
         ];
     }
 
     /**
      * @param  array<string, mixed>|null  $feature
-     * @return array{icon: string, title: string, desc: string}
+     * @return array{icon: string, title: string, desc: string, x: float, y: float, size: float}
      */
-    public static function normalizeHeroFeature(?array $feature, int $index): array
-    {
-        $defaults = self::defaultHeroVariant()['features'][$index] ?? self::defaultHeroVariant()['features'][0];
+    public static function normalizeHeroFeature(
+        ?array $feature,
+        int $index,
+        string $device = 'desktop',
+        ?float $groupX = null,
+        ?float $groupY = null,
+        ?float $groupSize = null,
+    ): array {
+        $defaults = self::defaultHeroFeature($index, $device);
+        $layout = self::defaultHeroFeatureLayout($device, $index, $groupX, $groupY);
         $icon = (string) ($feature['icon'] ?? $defaults['icon']);
         if (! in_array($icon, self::HERO_ICONS, true)) {
             $icon = $defaults['icon'];
         }
 
+        $hasX = is_array($feature) && array_key_exists('x', $feature) && is_numeric($feature['x']);
+        $hasY = is_array($feature) && array_key_exists('y', $feature) && is_numeric($feature['y']);
+        $hasSize = is_array($feature) && array_key_exists('size', $feature) && is_numeric($feature['size']);
+        $fallbackSize = $groupSize ?? 1.0;
+
         return [
             'icon' => $icon,
             'title' => mb_substr(trim((string) ($feature['title'] ?? $defaults['title'])), 0, 60),
             'desc' => mb_substr(trim((string) ($feature['desc'] ?? $defaults['desc'])), 0, 160),
+            'x' => max(0.0, min(100.0, (float) ($hasX ? $feature['x'] : $layout['x']))),
+            'y' => max(0.0, min(100.0, (float) ($hasY ? $feature['y'] : $layout['y']))),
+            'size' => max(0.7, min(1.6, (float) ($hasSize ? $feature['size'] : $fallbackSize))),
         ];
     }
 

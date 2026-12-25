@@ -105,7 +105,16 @@ const shellStyle = computed(() => ({
         </div>
 
         <ul class="login-hero__features">
-          <li v-for="(item, index) in heroCopy.features" :key="`${item.title}-${index}`">
+          <li
+            v-for="(item, index) in heroCopy.features"
+            :key="`${item.title}-${index}`"
+            class="login-hero__feature"
+            :style="{
+              left: `var(--hero-feature-${index}-x)`,
+              top: `var(--hero-feature-${index}-y)`,
+              '--hero-feature-size': `var(--hero-feature-${index}-size)`,
+            }"
+          >
             <span class="feature-icon" aria-hidden="true">
               <i :class="item.icon" />
             </span>
@@ -237,48 +246,44 @@ const shellStyle = computed(() => ({
 
 .login-hero__features {
   position: absolute;
-  left: var(--hero-features-x, 4%);
-  top: var(--hero-features-y, 62%);
-  right: auto;
-  bottom: auto;
-  width: min(92%, calc(100% - var(--hero-features-x, 4%) - 4%));
+  inset: 0;
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: calc(0.5rem * var(--hero-features-size, 1));
+  pointer-events: none;
 }
 
-.login-hero__features li {
+.login-hero__feature {
+  position: absolute;
   display: flex;
   gap: 0.75rem;
   align-items: flex-start;
+  max-width: min(86%, 18rem);
 }
 
 .feature-icon {
-  width: calc(2.45rem * var(--hero-features-size, 1));
-  height: calc(2.45rem * var(--hero-features-size, 1));
+  width: calc(2.45rem * var(--hero-feature-size, 1));
+  height: calc(2.45rem * var(--hero-feature-size, 1));
   border-radius: 999px;
   border: 1.5px solid var(--pj-gold);
   display: grid;
   place-items: center;
   color: var(--pj-gold);
   flex-shrink: 0;
-  font-size: calc(1rem * var(--hero-features-size, 1));
+  font-size: calc(1rem * var(--hero-feature-size, 1));
 }
 
-.login-hero__features strong {
+.login-hero__feature strong {
   display: block;
   color: var(--pj-gold);
-  font-size: calc(0.9rem * var(--hero-features-size, 1));
+  font-size: calc(0.9rem * var(--hero-feature-size, 1));
   margin-bottom: 0.2rem;
 }
 
-.login-hero__features p {
+.login-hero__feature p {
   margin: 0;
   color: rgba(255, 255, 255, 0.82);
-  font-size: calc(0.82rem * var(--hero-features-size, 1));
+  font-size: calc(0.82rem * var(--hero-feature-size, 1));
   line-height: 1.4;
 }
 
@@ -288,16 +293,16 @@ const shellStyle = computed(() => ({
   }
 
   .feature-icon {
-    width: calc(1.85rem * var(--hero-features-size, 1));
-    height: calc(1.85rem * var(--hero-features-size, 1));
+    width: calc(1.85rem * var(--hero-feature-size, 1));
+    height: calc(1.85rem * var(--hero-feature-size, 1));
   }
 
-  .login-hero__features strong {
-    font-size: calc(0.8rem * var(--hero-features-size, 1));
+  .login-hero__feature strong {
+    font-size: calc(0.8rem * var(--hero-feature-size, 1));
   }
 
-  .login-hero__features p {
-    font-size: calc(0.74rem * var(--hero-features-size, 1));
+  .login-hero__feature p {
+    font-size: calc(0.74rem * var(--hero-feature-size, 1));
   }
 }
 
@@ -363,12 +368,8 @@ const shellStyle = computed(() => ({
     max-width: min(36rem, 70%);
   }
 
-  .login-hero__features {
-    left: var(--hero-features-x, 5%);
-    top: var(--hero-features-y, 78%);
-    width: min(88%, calc(100% - var(--hero-features-x, 5%) - 6%));
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .login-hero__feature {
+    max-width: min(28%, 16rem);
   }
 
   .login-panel__pwa {

@@ -45,12 +45,12 @@ const device = ref<LoginHeroDevice>('desktop')
 const draft = reactive<LoginHeroCopy>(normalizeLoginHeroCopy(props.copy))
 const heroRef = ref<HTMLElement | null>(null)
 const copyRef = ref<HTMLElement | null>(null)
-const featuresRef = ref<HTMLElement | null>(null)
+const featureRefs = ref<(HTMLElement | null)[]>([null, null, null])
 const copyDragging = ref(false)
-const featuresDragging = ref(false)
+const featureDragging = ref<number | null>(null)
 const copyDrag = reactive({ offsetX: 0, offsetY: 0 })
-const featuresDrag = reactive({ offsetX: 0, offsetY: 0 })
-const resizing = ref<'copy' | 'features' | null>(null)
+const featureDrag = reactive({ offsetX: 0, offsetY: 0, index: 0 })
+const resizing = ref<'copy' | number | null>(null)
 const resizeHandleEl = ref<HTMLElement | null>(null)
 const resizeDrag = reactive({ startSize: 1, startDist: 1, originX: 0, originY: 0 })
 const heroBroken = ref(false)
@@ -77,7 +77,11 @@ const previewStyle = computed(() => ({
 }))
 const zoomPercent = computed(() => Math.round(current.value.fit.zoom * 100))
 const copySizePercent = computed(() => Math.round(current.value.copySize * 100))
-const featuresSizePercent = computed(() => Math.round(current.value.featuresSize * 100))
+const featuresSizePercent = computed(() => {
+  const sizes = current.value.features.map((item) => item.size)
+  const average = sizes.reduce((sum, size) => sum + size, 0) / Math.max(sizes.length, 1)
+  return Math.round(average * 100)
+})
 const iconOptions = LOGIN_HERO_ICONS.map((icon) => ({
   value: icon,
   label: icon.replace('pi pi-', ''),
@@ -137,19 +141,56 @@ function applyCopyPosition(x: number, y: number): void {
   })
 }
 
-function applyFeaturesPosition(x: number, y: number): void {
-  applyBlockPosition(featuresRef.value, x, y, (nextX, nextY) => {
-    draft[device.value].featuresX = nextX
-    draft[device.value].featuresY = nextY
+function featureEl(index: number): HTMLElement | null {
+  return featureRefs.value[index] ?? null
+}
+
+function setFeatureRef(index: number, el: unknown): void {
+  featureRefs.value[index] = el instanceof HTMLElement ? el : null
+}
+
+function applyFeaturePosition(index: number, x: number, y: number): void {
+  applyBlockPosition(featureEl(index), x, y, (nextX, nextY) => {
+    draft[device.value].features[index].x = nextX
+    draft[device.value].features[index].y = nextY
+    if (index === 0) {
+      draft[device.value].featuresX = nextX
+      draft[device.value].featuresY = nextY
+    }
   })
+}
+
+function applyAllFeaturesSize(size: number): void {
+  const next = clamp(size, LOGIN_HERO_FEATURES_SIZE_MIN, LOGIN_HERO_FEATURES_SIZE_MAX)
+  draft[device.value].features.forEach((item) => {
+    item.size = next
+  })
+  draft[device.value].featuresSize = next
 }
 
 async function placeFeaturesBottom(): Promise<void> {
   if (!props.canUpdate) return
   await nextTick()
-  const metrics = blockMetrics(featuresRef.value)
-  if (!metrics) return
-  applyFeaturesPosition(device.value === 'desktop' ? 5 : 4, Math.max(8, 100 - metrics.blockH - 6))
+  const hero = heroRef.value
+  if (!hero) return
+  const heroRect = hero.getBoundingClientRect()
+  if (heroRect.height === 0) return
+  if (device.value === 'desktop') {
+    draft[device.value].features.forEach((_, index) => {
+      const metrics = blockMetrics(featureEl(index))
+      const y = metrics ? Math.max(8, 100 - metrics.blockH - 6) : 78
+      applyFeaturePosition(index, 5 + index * 29, y)
+    })
+    return
+  }
+  let cursor = 92
+  for (let index = 2; index >= 0; index -= 1) {
+    const metrics = blockMetrics(featureEl(index))
+    const blockH = metrics?.blockH ?? 10
+    cursor -= blockH
+    applyFeaturePosition(index, 4, Math.max(8, cursor))
+    cursor -= 2
+  }
 }
 
 async function placeCopy(kind: 'topLeft' | 'center' | 'bottom'): Promise<void> {
@@ -165,12 +206,15 @@ async function placeCopy(kind: 'topLeft' | 'center' | 'bottom'): Promise<void> {
     applyCopyPosition((100 - metrics.blockW) / 2, (100 - metrics.blockH) / 2)
     return
   }
-  const features = featuresRef.value
   const hero = heroRef.value
-  const featureH =
-    features && hero
-      ? (features.getBoundingClientRect().height / hero.getBoundingClientRect().height) * 100
-      : 18
+  const featureBottoms = featureRefs.value.map((block) => {
+    if (!block || !hero) return 0
+    const heroRect = hero.getBoundingClientRect()
+    const blockRect = block.getBoundingClientRect()
+    return ((blockRect.bottom - heroRect.top) / heroRect.height) * 100
+  })
+  const featureBottom = Math.max(0, ...featureBottoms)
+  const featureH = featureBottom > 0 ? Math.max(12, 100 - featureBottom + 8) : 18
   applyCopyPosition(6, Math.max(8, 100 - featureH - metrics.blockH - 5))
 }
 
@@ -180,10 +224,10 @@ function stopCopyDragListeners(): void {
   window.removeEventListener('pointercancel', onCopyPointerUp)
 }
 
-function stopFeaturesDragListeners(): void {
-  window.removeEventListener('pointermove', onFeaturesPointerMove)
-  window.removeEventListener('pointerup', onFeaturesPointerUp)
-  window.removeEventListener('pointercancel', onFeaturesPointerUp)
+function stopFeatureDragListeners(): void {
+  window.removeEventListener('pointermove', onFeaturePointerMove)
+  window.removeEventListener('pointerup', onFeaturePointerUp)
+  window.removeEventListener('pointercancel', onFeaturePointerUp)
 }
 
 function isResizeHandle(event: PointerEvent): boolean {
@@ -196,20 +240,20 @@ function stopResizeListeners(): void {
   window.removeEventListener('pointercancel', onResizePointerUp)
 }
 
-function startResize(kind: 'copy' | 'features', handle: HTMLElement, clientX: number, clientY: number): void {
-  const block = kind === 'copy' ? copyRef.value : featuresRef.value
+function startResize(kind: 'copy' | number, handle: HTMLElement, clientX: number, clientY: number): void {
+  const block = kind === 'copy' ? copyRef.value : featureEl(kind)
   if (!block) return
   const rect = block.getBoundingClientRect()
   resizeHandleEl.value = handle
   resizeDrag.originX = rect.left
   resizeDrag.originY = rect.top
   resizeDrag.startDist = Math.max(24, Math.hypot(clientX - rect.left, clientY - rect.top))
-  resizeDrag.startSize = kind === 'copy' ? draft[device.value].copySize : draft[device.value].featuresSize
+  resizeDrag.startSize = kind === 'copy' ? draft[device.value].copySize : draft[device.value].features[kind].size
   resizing.value = kind
 }
 
 function applyResizeFromPoint(clientX: number, clientY: number): void {
-  if (!resizing.value) return
+  if (resizing.value === null) return
   const dist = Math.hypot(clientX - resizeDrag.originX, clientY - resizeDrag.originY)
   const next = Number((resizeDrag.startSize * (dist / resizeDrag.startDist)).toFixed(2))
   if (resizing.value === 'copy') {
@@ -217,11 +261,13 @@ function applyResizeFromPoint(clientX: number, clientY: number): void {
     applyCopyPosition(draft[device.value].copyX, draft[device.value].copyY)
     return
   }
-  draft[device.value].featuresSize = clamp(next, LOGIN_HERO_FEATURES_SIZE_MIN, LOGIN_HERO_FEATURES_SIZE_MAX)
-  applyFeaturesPosition(draft[device.value].featuresX, draft[device.value].featuresY)
+  const index = resizing.value
+  draft[device.value].features[index].size = clamp(next, LOGIN_HERO_FEATURES_SIZE_MIN, LOGIN_HERO_FEATURES_SIZE_MAX)
+  if (index === 0) draft[device.value].featuresSize = draft[device.value].features[index].size
+  applyFeaturePosition(index, draft[device.value].features[index].x, draft[device.value].features[index].y)
 }
 
-function onResizePointerDown(kind: 'copy' | 'features', event: PointerEvent): void {
+function onResizePointerDown(kind: 'copy' | number, event: PointerEvent): void {
   if (!props.canUpdate || event.button !== 0) return
   event.preventDefault()
   event.stopPropagation()
@@ -241,7 +287,7 @@ function onResizePointerMove(event: PointerEvent): void {
   applyResizeFromPoint(event.clientX, event.clientY)
 }
 
-function onResizeDragStart(kind: 'copy' | 'features', event: DragEvent): void {
+function onResizeDragStart(kind: 'copy' | number, event: DragEvent): void {
   if (!props.canUpdate) return
   event.stopPropagation()
   const handle = event.currentTarget as HTMLElement
@@ -251,7 +297,7 @@ function onResizeDragStart(kind: 'copy' | 'features', event: DragEvent): void {
 }
 
 function onResizeDragOver(event: DragEvent): void {
-  if (!resizing.value) return
+  if (resizing.value === null) return
   event.preventDefault()
   if (event.clientX === 0 && event.clientY === 0) return
   applyResizeFromPoint(event.clientX, event.clientY)
@@ -318,7 +364,7 @@ function onCopyPointerUp(event: PointerEvent): void {
   stopCopyDragListeners()
 }
 
-function onFeaturesPointerDown(event: PointerEvent): void {
+function onFeaturePointerDown(index: number, event: PointerEvent): void {
   if (!props.canUpdate || event.button !== 0 || isResizeHandle(event)) return
   const block = event.currentTarget as HTMLElement
   const hero = heroRef.value
@@ -331,37 +377,38 @@ function onFeaturesPointerDown(event: PointerEvent): void {
     /* el arrastre sigue con listeners de ventana */
   }
   const blockRect = block.getBoundingClientRect()
-  featuresDragging.value = true
-  featuresDrag.offsetX = event.clientX - blockRect.left
-  featuresDrag.offsetY = event.clientY - blockRect.top
-  window.addEventListener('pointermove', onFeaturesPointerMove)
-  window.addEventListener('pointerup', onFeaturesPointerUp)
-  window.addEventListener('pointercancel', onFeaturesPointerUp)
+  featureDragging.value = index
+  featureDrag.index = index
+  featureDrag.offsetX = event.clientX - blockRect.left
+  featureDrag.offsetY = event.clientY - blockRect.top
+  window.addEventListener('pointermove', onFeaturePointerMove)
+  window.addEventListener('pointerup', onFeaturePointerUp)
+  window.addEventListener('pointercancel', onFeaturePointerUp)
 }
 
-function onFeaturesPointerMove(event: PointerEvent): void {
-  if (!featuresDragging.value) return
+function onFeaturePointerMove(event: PointerEvent): void {
+  if (featureDragging.value === null) return
   const hero = heroRef.value
   if (!hero) return
   const heroRect = hero.getBoundingClientRect()
   if (heroRect.width === 0 || heroRect.height === 0) return
-  const x = ((event.clientX - featuresDrag.offsetX - heroRect.left) / heroRect.width) * 100
-  const y = ((event.clientY - featuresDrag.offsetY - heroRect.top) / heroRect.height) * 100
-  applyFeaturesPosition(x, y)
+  const x = ((event.clientX - featureDrag.offsetX - heroRect.left) / heroRect.width) * 100
+  const y = ((event.clientY - featureDrag.offsetY - heroRect.top) / heroRect.height) * 100
+  applyFeaturePosition(featureDrag.index, x, y)
 }
 
-function onFeaturesPointerUp(event: PointerEvent): void {
-  const block = featuresRef.value
+function onFeaturePointerUp(event: PointerEvent): void {
+  const block = featureEl(featureDrag.index)
   if (block?.hasPointerCapture(event.pointerId)) {
     block.releasePointerCapture(event.pointerId)
   }
-  featuresDragging.value = false
-  stopFeaturesDragListeners()
+  featureDragging.value = null
+  stopFeatureDragListeners()
 }
 
 onBeforeUnmount(() => {
   stopCopyDragListeners()
-  stopFeaturesDragListeners()
+  stopFeatureDragListeners()
   stopResizeListeners()
   window.removeEventListener('dragover', onResizeDragOver)
   window.removeEventListener('dragend', onResizeDragEnd)
@@ -453,30 +500,35 @@ function resetFrame(): void {
                 @dragstart="onResizeDragStart('copy', $event)"
               />
             </div>
-            <ul
-              ref="featuresRef"
-              class="hero-studio__features"
-              :class="{ 'is-dragging': featuresDragging, 'is-readonly': !canUpdate }"
-              @pointerdown="onFeaturesPointerDown"
+            <div
+              v-for="(item, index) in current.features"
+              :key="index"
+              :ref="(el) => setFeatureRef(index, el)"
+              class="hero-studio__feature"
+              :class="{ 'is-dragging': featureDragging === index, 'is-readonly': !canUpdate }"
+              :style="{
+                left: `${item.x}%`,
+                top: `${item.y}%`,
+                '--hero-feature-size': String(item.size),
+              }"
+              @pointerdown="onFeaturePointerDown(index, $event)"
             >
-              <li v-for="(item, index) in current.features" :key="index">
-                <span class="hero-studio__icon"><i :class="item.icon" /></span>
-                <div>
-                  <strong>{{ item.title }}</strong>
-                  <small>{{ item.desc }}</small>
-                </div>
-              </li>
+              <span class="hero-studio__icon"><i :class="item.icon" /></span>
+              <div>
+                <strong>{{ item.title }}</strong>
+                <small>{{ item.desc }}</small>
+              </div>
               <span
                 v-if="canUpdate"
                 class="hero-studio__resize"
                 role="button"
                 tabindex="0"
                 draggable="true"
-                :aria-label="t('settings.heroFeaturesResize')"
-                @pointerdown="onResizePointerDown('features', $event)"
-                @dragstart="onResizeDragStart('features', $event)"
+                :aria-label="`${t('settings.heroFeaturesResize')} ${index + 1}`"
+                @pointerdown="onResizePointerDown(index, $event)"
+                @dragstart="onResizeDragStart(index, $event)"
               />
-            </ul>
+            </div>
           </div>
         </div>
 
@@ -552,12 +604,13 @@ function resetFrame(): void {
       <label class="hero-studio__zoom">
         <span>{{ t('settings.heroFeaturesSize') }} · {{ featuresSizePercent }}%</span>
         <input
-          v-model.number="draft[device].featuresSize"
+          :value="featuresSizePercent / 100"
           type="range"
           :min="LOGIN_HERO_FEATURES_SIZE_MIN"
           :max="LOGIN_HERO_FEATURES_SIZE_MAX"
           step="0.05"
           :disabled="!canUpdate"
+          @input="applyAllFeaturesSize(Number(($event.target as HTMLInputElement).value))"
         />
       </label>
       <label class="hero-studio__zoom">
@@ -766,9 +819,9 @@ function resetFrame(): void {
 }
 
 .hero-studio__copy:hover,
-.hero-studio__features:hover,
+.hero-studio__feature:hover,
 .hero-studio__copy.is-dragging,
-.hero-studio__features.is-dragging {
+.hero-studio__feature.is-dragging {
   outline: 1px dashed rgba(255, 255, 255, 0.7);
 }
 
@@ -790,7 +843,7 @@ function resetFrame(): void {
 }
 
 .hero-studio__copy.is-readonly .hero-studio__resize,
-.hero-studio__features.is-readonly .hero-studio__resize {
+.hero-studio__feature.is-readonly .hero-studio__resize {
   display: none;
 }
 
@@ -822,16 +875,14 @@ function resetFrame(): void {
   line-height: 1.45;
 }
 
-.hero-studio__features {
+.hero-studio__feature {
   position: absolute;
-  left: var(--hero-features-x, 5%);
-  top: var(--hero-features-y, 78%);
-  width: min(90%, calc(100% - var(--hero-features-x, 5%) - 4%));
+  display: flex;
+  gap: 0.4rem;
+  align-items: flex-start;
+  max-width: min(28%, 14rem);
   margin: 0;
   padding: 0.2rem;
-  list-style: none;
-  display: grid;
-  gap: calc(0.4rem * var(--hero-features-size, 1));
   color: #fff;
   pointer-events: auto;
   cursor: grab;
@@ -840,25 +891,19 @@ function resetFrame(): void {
   border-radius: 0.45rem;
 }
 
-.hero-studio__features.is-dragging {
+.hero-studio__feature.is-dragging {
   cursor: grabbing;
   outline: 1px dashed rgba(255, 255, 255, 0.7);
 }
 
-.hero-studio__features.is-readonly {
+.hero-studio__feature.is-readonly {
   cursor: default;
 }
 
-.hero-studio__preview.is-desktop .hero-studio__features {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: min(88%, calc(100% - var(--hero-features-x, 5%) - 6%));
+.hero-studio__preview.is-mobile .hero-studio__feature {
+  max-width: min(86%, 16rem);
 }
 
-.hero-studio__preview.is-mobile .hero-studio__features {
-  top: var(--hero-features-y, 62%);
-}
-
-.hero-studio__features li,
 .hero-studio__option {
   display: flex;
   gap: 0.4rem;
@@ -877,25 +922,25 @@ function resetFrame(): void {
   font-size: 0.72rem;
 }
 
-.hero-studio__features .hero-studio__icon {
-  width: calc(1.55rem * var(--hero-features-size, 1));
-  height: calc(1.55rem * var(--hero-features-size, 1));
-  font-size: calc(0.72rem * var(--hero-features-size, 1));
+.hero-studio__feature .hero-studio__icon {
+  width: calc(1.55rem * var(--hero-feature-size, 1));
+  height: calc(1.55rem * var(--hero-feature-size, 1));
+  font-size: calc(0.72rem * var(--hero-feature-size, 1));
 }
 
-.hero-studio__features strong,
-.hero-studio__features small {
+.hero-studio__feature strong,
+.hero-studio__feature small {
   display: block;
 }
 
-.hero-studio__features strong {
+.hero-studio__feature strong {
   color: var(--pj-gold, #ffcc00);
-  font-size: calc(0.68rem * var(--hero-features-size, 1));
+  font-size: calc(0.68rem * var(--hero-feature-size, 1));
 }
 
-.hero-studio__features small {
+.hero-studio__feature small {
   color: rgba(255, 255, 255, 0.78);
-  font-size: calc(0.62rem * var(--hero-features-size, 1));
+  font-size: calc(0.62rem * var(--hero-feature-size, 1));
   line-height: 1.3;
 }
 

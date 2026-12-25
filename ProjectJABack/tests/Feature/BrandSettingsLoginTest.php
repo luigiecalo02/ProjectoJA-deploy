@@ -43,6 +43,15 @@ class BrandSettingsLoginTest extends TestCase
         $copy['desktop']['featuresX'] = 8;
         $copy['desktop']['featuresY'] = 70;
         $copy['desktop']['featuresSize'] = 1.15;
+        $copy['desktop']['features'][0]['x'] = 8;
+        $copy['desktop']['features'][0]['y'] = 70;
+        $copy['desktop']['features'][0]['size'] = 1.15;
+        $copy['desktop']['features'][1]['x'] = 36;
+        $copy['desktop']['features'][1]['y'] = 68;
+        $copy['desktop']['features'][1]['size'] = 1.2;
+        $copy['desktop']['features'][2]['x'] = 62;
+        $copy['desktop']['features'][2]['y'] = 72;
+        $copy['desktop']['features'][2]['size'] = 0.9;
 
         Sanctum::actingAs($admin);
         $this->putJson('/api/v1/settings/brand/hero-copy', $copy)
@@ -53,7 +62,12 @@ class BrandSettingsLoginTest extends TestCase
             ->assertJsonPath('data.login_hero_copy.desktop.copySize', 1.25)
             ->assertJsonPath('data.login_hero_copy.desktop.featuresX', 8)
             ->assertJsonPath('data.login_hero_copy.desktop.featuresY', 70)
-            ->assertJsonPath('data.login_hero_copy.desktop.featuresSize', 1.15);
+            ->assertJsonPath('data.login_hero_copy.desktop.featuresSize', 1.15)
+            ->assertJsonPath('data.login_hero_copy.desktop.features.0.x', 8)
+            ->assertJsonPath('data.login_hero_copy.desktop.features.1.x', 36)
+            ->assertJsonPath('data.login_hero_copy.desktop.features.1.size', 1.2)
+            ->assertJsonPath('data.login_hero_copy.desktop.features.2.y', 72)
+            ->assertJsonPath('data.login_hero_copy.desktop.features.2.size', 0.9);
 
         $this->assertSame(
             'Mision JA',
