@@ -19,6 +19,7 @@ import {
 } from '@/services/clubInscripcionService'
 import { TIPO_ASOCIACION, TIPO_DISTRITO, TIPO_IGLESIA, TIPO_UNION, TIPO_ZONA } from '@/modules/organizaciones/types'
 import { evaluatePasswordStrength, PASSWORD_MAX_LENGTH } from '@/utils/passwordStrength'
+import ClubInscripcionGuide from '@/components/clubs/ClubInscripcionGuide.vue'
 
 type Cargo = 'director' | 'subdirector' | 'secretaria' | 'tesorero'
 type ClubTipo = 'conquistadores' | 'aventureros' | 'guias_mayores'
@@ -31,6 +32,8 @@ const step = ref(1)
 const submitted = ref(false)
 const loading = ref(false)
 const errorMessage = ref('')
+const guideVisible = ref(false)
+const GUIDE_STORAGE_KEY = 'pj-club-inscripcion-guide'
 
 const flags = ref<PublicFormOptions>({
   enabled: true,
@@ -350,6 +353,7 @@ onMounted(async () => {
     await loadDepartamentosUnion(selectedUnion.value?.pais_id)
     await loadAsociaciones()
     form.solicitarClub = false
+    maybeOpenGuide()
   } catch (error) {
     if (isNotFoundError(error)) {
       linkInvalid.value = true
@@ -544,6 +548,20 @@ function goNext(): void {
   step.value += 1
 }
 
+function openGuide(): void {
+  guideVisible.value = true
+}
+
+function closeGuide(): void {
+  guideVisible.value = false
+  sessionStorage.setItem(GUIDE_STORAGE_KEY, '1')
+}
+
+function maybeOpenGuide(): void {
+  if (sessionStorage.getItem(GUIDE_STORAGE_KEY) === '1') return
+  guideVisible.value = true
+}
+
 async function submit(): Promise<void> {
   if (passwordError.value) {
     errorMessage.value = passwordError.value
@@ -667,6 +685,13 @@ async function submit(): Promise<void> {
         <li :class="{ 'is-active': step === 2, 'is-done': step > 2 }">{{ t('clubInscripcion.stepClub') }}</li>
         <li :class="{ 'is-active': step === 3 }">{{ t('clubInscripcion.stepUser') }}</li>
       </ol>
+      <Button
+        type="button"
+        class="inscripcion__guide"
+        :label="t('clubInscripcion.guideOpen')"
+        icon="pi pi-question-circle"
+        @click="openGuide"
+      />
     </header>
 
     <Message v-if="errorMessage" severity="error" :closable="false">{{ errorMessage }}</Message>
@@ -996,11 +1021,13 @@ async function submit(): Promise<void> {
         :loading="loading"
       />
     </footer>
+    <ClubInscripcionGuide :visible="guideVisible" @close="closeGuide" />
   </form>
 </template>
 
 <style scoped>
 .inscripcion { display: flex; flex-direction: column; gap: 1rem; }
+.inscripcion__head { display: flex; flex-direction: column; }
 .inscripcion__head h1 { margin: 0.15rem 0; font-size: 1.45rem; }
 .inscripcion__head p { margin: 0; color: var(--pj-text-muted); font-size: 0.88rem; }
 .inscripcion__kicker { font-weight: 700; color: var(--pj-navy); font-size: 0.75rem; letter-spacing: 0.04em; text-transform: uppercase; }
@@ -1023,6 +1050,25 @@ async function submit(): Promise<void> {
 }
 .inscripcion__steps li.is-active { background: var(--pj-primary-soft); color: var(--pj-navy); }
 .inscripcion__steps li.is-done { color: var(--pj-success); }
+.inscripcion__guide {
+  width: 100%;
+  justify-content: center;
+  margin-top: 0.85rem;
+  min-height: 2.65rem;
+  border-color: #e0b400;
+  background: #ffcc00;
+  color: #071e48;
+  font-weight: 700;
+  box-shadow: 0 6px 16px rgb(224 180 0 / 28%);
+}
+.inscripcion__guide:hover {
+  border-color: #c9a000;
+  background: #f0be00;
+  color: #071e48;
+}
+.inscripcion__guide :deep(.p-button-icon) {
+  color: #071e48;
+}
 .inscripcion__block,
 .solicitud { display: flex; flex-direction: column; gap: 0.75rem; }
 .org-upper { text-transform: uppercase; }
