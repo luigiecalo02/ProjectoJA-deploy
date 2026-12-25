@@ -59,6 +59,10 @@ const drawerOpen = ref(false)
 const isMobile = useMediaQuery('(max-width: 900px)')
 const lotesPanelOpen = ref(false)
 const mapRef = ref<InstanceType<typeof TerrenoMapCanvas> | null>(null)
+const mapWrapRef = ref<HTMLElement | null>(null)
+const nativeMapFullscreen = ref(false)
+const mapExpanded = ref(false)
+const isMapFullscreen = computed(() => nativeMapFullscreen.value || mapExpanded.value)
 const loteMenu = ref<{ x: number; y: number; lote: EventoLote } | null>(null)
 let loteMenuCloser: ((e: Event) => void) | null = null
 let distributionPollTimer: number | null = null
@@ -107,6 +111,62 @@ watch(lotesPanelOpen, async () => {
   // El ancho del mapa cambia al mostrar/ocultar el panel: reencuadrar al terreno
   window.setTimeout(() => mapRef.value?.lockAndFit?.(), 80)
 })
+
+function currentFullscreenElement(): Element | null {
+  const doc = document as Document & { webkitFullscreenElement?: Element | null }
+  return document.fullscreenElement ?? doc.webkitFullscreenElement ?? null
+}
+
+function refitMapAfterResize(): void {
+  window.setTimeout(() => mapRef.value?.lockAndFit?.(), 80)
+}
+
+function syncMapFullscreen(): void {
+  nativeMapFullscreen.value = currentFullscreenElement() === mapWrapRef.value
+  refitMapAfterResize()
+}
+
+async function exitNativeMapFullscreen(): Promise<void> {
+  const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> | void }
+  if (document.exitFullscreen) await document.exitFullscreen()
+  else await doc.webkitExitFullscreen?.()
+}
+
+async function enterNativeMapFullscreen(wrap: HTMLElement): Promise<boolean> {
+  const target = wrap as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void }
+  try {
+    if (wrap.requestFullscreen) await wrap.requestFullscreen()
+    else if (target.webkitRequestFullscreen) await target.webkitRequestFullscreen()
+    else return false
+    await nextTick()
+    return currentFullscreenElement() === wrap
+  } catch {
+    return false
+  }
+}
+
+async function toggleMapFullscreen(): Promise<void> {
+  const wrap = mapWrapRef.value
+  if (!wrap) return
+  if (mapExpanded.value) {
+    mapExpanded.value = false
+    refitMapAfterResize()
+    return
+  }
+  if (currentFullscreenElement() === wrap) {
+    await exitNativeMapFullscreen()
+    return
+  }
+  const entered = await enterNativeMapFullscreen(wrap)
+  if (!entered) mapExpanded.value = true
+  refitMapAfterResize()
+}
+
+function onMapFullscreenKey(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || !mapExpanded.value) return
+  mapExpanded.value = false
+  refitMapAfterResize()
+}
 
 const layerOptions = computed(() => [
   { label: t('terrenos.layer.map'), value: 'roadmap' as MapLayerMode },
@@ -580,6 +640,9 @@ function estadoLabel(estado: string): string {
 
 onMounted(() => {
   void load()
+  document.addEventListener('fullscreenchange', syncMapFullscreen)
+  document.addEventListener('webkitfullscreenchange', syncMapFullscreen)
+  document.addEventListener('keydown', onMapFullscreenKey)
   distributionPollTimer = window.setInterval(() => {
     if (document.visibilityState === 'visible') {
       void syncDistributionSilently()
@@ -588,6 +651,13 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   closeLoteMenu()
+  document.removeEventListener('fullscreenchange', syncMapFullscreen)
+  document.removeEventListener('webkitfullscreenchange', syncMapFullscreen)
+  document.removeEventListener('keydown', onMapFullscreenKey)
+  mapExpanded.value = false
+  if (currentFullscreenElement() === mapWrapRef.value) {
+    void document.exitFullscreen?.()
+  }
   if (distributionPollTimer !== null) {
     window.clearInterval(distributionPollTimer)
     distributionPollTimer = null
@@ -598,12 +668,6 @@ onBeforeUnmount(() => {
 <template>
   <section class="distribucion-page">
     <header v-if="distribucion" class="distribucion-page__toolbar">
-      <div class="legend toolbar-legend">
-        <span><i class="dot disponible" /> {{ t('terrenos.estado.disponible') }}</span>
-        <span><i class="dot asignado" /> {{ t('terrenos.estado.asignado') }}</span>
-        <span><i class="dot reservado" /> {{ t('terrenos.estado.reservado') }}</span>
-        <span><i class="dot no_disponible" /> {{ t('terrenos.estado.no_disponible') }}</span>
-      </div>
       <span class="toolbar-spacer" />
       <Button
         v-if="canOfferLotGuide"
@@ -718,7 +782,7 @@ onBeforeUnmount(() => {
     />
 
     <div v-if="distribucion" class="distribucion-page__body" :class="{ 'is-panel-hidden': !lotesPanelOpen || isMobile }">
-      <div class="map-wrap">
+      <div ref="mapWrapRef" class="map-wrap" :class="{ 'is-fullscreen': isMapFullscreen }">
         <TerrenoMapCanvas
           ref="mapRef"
           :features="features"
@@ -737,6 +801,22 @@ onBeforeUnmount(() => {
           @select="onSelectFeature"
           @lote-context-menu="onLoteContextMenu"
         />
+        <div class="legend map-legend">
+          <span><i class="dot disponible" /> {{ t('terrenos.estado.disponible') }}</span>
+          <span><i class="dot asignado" /> {{ t('terrenos.estado.asignado') }}</span>
+          <span><i class="dot reservado" /> {{ t('terrenos.estado.reservado') }}</span>
+          <span><i class="dot no_disponible" /> {{ t('terrenos.estado.no_disponible') }}</span>
+        </div>
+        <div class="map-fullscreen-btn">
+          <Button
+            :icon="isMapFullscreen ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"
+            :aria-label="isMapFullscreen ? t('terrenos.mapExitFullscreen') : t('terrenos.mapFullscreen')"
+            :title="isMapFullscreen ? t('terrenos.mapExitFullscreen') : t('terrenos.mapFullscreen')"
+            rounded
+            severity="secondary"
+            @click="toggleMapFullscreen"
+          />
+        </div>
         <div
           v-if="loteMenu"
           class="lote-ctx-menu"
@@ -1122,8 +1202,51 @@ onBeforeUnmount(() => {
   border: 1px solid color-mix(in srgb, var(--pj-border, #ddd) 70%, transparent);
 }
 
-.toolbar-legend {
-  margin-top: 0;
+.map-wrap:fullscreen,
+.map-wrap:-webkit-full-screen {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: #102027;
+}
+
+.map-wrap.is-fullscreen:not(:fullscreen):not(:-webkit-full-screen) {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  width: 100vw;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  background: #102027;
+}
+
+.map-legend {
+  position: absolute;
+  z-index: 4;
+  top: 0.75rem;
+  left: 0.75rem;
+  max-width: calc(100% - 4.5rem);
+  padding: 0.45rem 0.7rem;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 94%);
+  color: #071e48;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 18%);
+}
+
+.map-fullscreen-btn {
+  position: absolute;
+  z-index: 4;
+  top: 0.75rem;
+  right: 0.75rem;
+}
+
+.map-fullscreen-btn :deep(.p-button) {
+  background: rgb(255 255 255 / 94%);
+  color: #071e48;
+  border-color: transparent;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 18%);
 }
 
 .layer-tabs {

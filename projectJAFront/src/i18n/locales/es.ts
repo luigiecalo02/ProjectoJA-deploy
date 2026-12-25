@@ -2579,6 +2579,8 @@ export default {
       'Mantén presionado un lote para ver las opciones. Un toque abre el detalle. El mapa se mantiene en el área del terreno.',
     hideLotesList: 'Ocultar listado',
     showLotesList: 'Mostrar listado',
+    mapFullscreen: 'Pantalla completa',
+    mapExitFullscreen: 'Salir de pantalla completa',
     loteContextAssign: 'Asignar club',
     loteContextEditAssign: 'Editar asignación',
     loteContextLiberar: 'Liberar asignación',
