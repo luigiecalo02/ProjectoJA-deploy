@@ -751,6 +751,7 @@ final class EventService
             $data['usar_lotes'] = $data['usar_lotes'] ?? false;
             $data['usar_cabanas'] = $data['usar_cabanas'] ?? false;
             $this->applyLugarSnapshot($data);
+            $this->normalizeEvidenceLimits($data);
             [$data, $cuentaIds, $syncCuentas] = $this->extractCuentasBancarias($data);
             $this->applyDirectorInfoVisibility($data);
 
@@ -885,6 +886,7 @@ final class EventService
         return DB::transaction(function () use ($event, $data, $hasOrgs, $orgIds, $hasTipos, $tipoIds, $hasJueces, $juezIds, $hasSupervisores, $supervisorIds, $hasCoordinadores, $coordinadorIds, $hasCriterios, $criterios) {
             $old = $event->load(['organizaciones', 'tiposOrganizacion', 'jueces', 'supervisores', 'coordinadores', 'criterios'])->toArray();
             [$data, $cuentaIds, $syncCuentas] = $this->extractCuentasBancarias($data);
+            $this->normalizeEvidenceLimits($data, $event);
             if (array_key_exists('visibilidad_director', $data)) {
                 $data['visibilidad_director'] = EventDirectorInfoVisibility::normalize($data['visibilidad_director']);
             }
@@ -1782,6 +1784,40 @@ final class EventService
         }
 
         $event->cuentasBancarias()->sync($sync);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function normalizeEvidenceLimits(array &$data, ?Event $existing = null): void
+    {
+        $touched = array_key_exists('requiere_evidencia', $data)
+            || array_key_exists('permite_varias_evidencias', $data)
+            || array_key_exists('max_evidencias', $data);
+
+        if (! $touched && $existing !== null) {
+            return;
+        }
+
+        $requiere = array_key_exists('requiere_evidencia', $data)
+            ? (bool) $data['requiere_evidencia']
+            : (bool) ($existing?->requiere_evidencia);
+        $permite = array_key_exists('permite_varias_evidencias', $data)
+            ? (bool) $data['permite_varias_evidencias']
+            : (bool) ($existing?->permite_varias_evidencias);
+
+        if (! $requiere || ! $permite) {
+            $data['permite_varias_evidencias'] = false;
+            $data['max_evidencias'] = null;
+
+            return;
+        }
+
+        $max = array_key_exists('max_evidencias', $data)
+            ? $data['max_evidencias']
+            : $existing?->max_evidencias;
+        $data['permite_varias_evidencias'] = true;
+        $data['max_evidencias'] = max(2, min(Event::MAX_EVIDENCIAS_CAP, (int) ($max ?: 2)));
     }
 
     private function rootEvent(Event $event): Event

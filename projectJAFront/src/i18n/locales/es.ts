@@ -1424,6 +1424,8 @@ export default {
     evalListTreeHint: 'Abre cada evento padre para ver sus subeventos.',
     evalInfoTitle: 'Información de la evaluación',
     clubEvidenceTitle: 'Evidencia del club',
+    clubEvidenceCount: '{count} de {max} evidencias',
+    clubEvidenceLimitReached: 'Ya montaste el máximo de evidencias de este evento.',
     participateDetails: 'Detalles del evento',
     requirementsTitle: 'Requisitos',
     criteriaCount: '{count} criterios',
@@ -1819,6 +1821,13 @@ export default {
       subOptEvidence: 'Requiere evidencia',
       subEvidenceLead:
         'Al calificar, el club podrá adjuntar evidencia. Elige qué tipos se permiten.',
+      subAllowMultipleEvidence: 'Permitir varias evidencias',
+      subAllowMultipleEvidenceHint:
+        'El club podrá montar más de un archivo o enlace en este evento.',
+      subMaxEvidence: 'Máximo de evidencias',
+      subMaxEvidenceHint: 'Cantidad máxima que el club puede montar en este evento (2 a 20).',
+      subMaxEvidenceInvalid: 'Indica un máximo de evidencias entre 2 y 20',
+      subEvidenceMultiple: 'Hasta {count} evidencias',
       subEvidenceLink: 'Link',
       subEvidencePdf: 'PDF',
       subEvidenceImage: 'Imagen',

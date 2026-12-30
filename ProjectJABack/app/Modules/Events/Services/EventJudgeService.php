@@ -1379,6 +1379,8 @@ final class EventJudgeService
             'ends_at' => $sub->ends_at?->toIso8601String(),
             'puntaje_maximo' => $sub->puntaje_maximo !== null ? (float) $sub->puntaje_maximo : null,
             'requiere_evidencia' => (bool) $sub->requiere_evidencia,
+            'permite_varias_evidencias' => (bool) $sub->permite_varias_evidencias,
+            'max_evidencias' => $sub->evidenceLimit(),
             'tipos_evidencia' => array_values($sub->tipos_evidencia ?? []),
             'es_calificable' => (bool) $sub->es_calificable,
             'puntaje_desde_hijos' => (bool) $sub->puntaje_desde_hijos,

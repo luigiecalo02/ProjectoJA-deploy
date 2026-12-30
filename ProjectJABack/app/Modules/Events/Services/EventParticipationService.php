@@ -364,9 +364,6 @@ final class EventParticipationService
         } else {
             if ($archivo) {
                 $this->assertArchivoMatchesTipo($archivo, $tipo);
-                $stored = $this->storeEvidenciaArchivo($subevento, $archivo, $actor);
-                $fileId = (int) $stored->id;
-                $url = url('storage/'.$stored->path);
             } elseif ($fileId) {
                 StoredFile::query()->findOrFail($fileId);
             } elseif (! $url) {
@@ -374,6 +371,14 @@ final class EventParticipationService
                     'archivo' => ['Adjunta un archivo o indica una URL para esta evidencia.'],
                 ]);
             }
+        }
+
+        $this->assertClubEvidenceQuota($subevento, $ctx['organizacion_id']);
+
+        if ($tipo !== 'link' && $archivo) {
+            $stored = $this->storeEvidenciaArchivo($subevento, $archivo, $actor);
+            $fileId = (int) $stored->id;
+            $url = url('storage/'.$stored->path);
         }
 
         return EventoEvidencia::query()->create([
@@ -516,6 +521,41 @@ final class EventParticipationService
         }
 
         $evidencia->delete();
+    }
+
+    private function clubEvidenceQuery(int $eventoId, int $organizacionId)
+    {
+        return EventoEvidencia::query()
+            ->where('evento_id', $eventoId)
+            ->where('organizacion_id', $organizacionId)
+            ->where(function ($query) {
+                $query->whereNull('titulo')
+                    ->orWhere('titulo', '!=', EventoEvidencia::TITULO_FOTO_JUEZ);
+            });
+    }
+
+    private function assertClubEvidenceQuota(Event $subevento, int $organizacionId): void
+    {
+        $limit = $subevento->evidenceLimit();
+        $existing = $this->clubEvidenceQuery((int) $subevento->id, $organizacionId)
+            ->orderBy('id')
+            ->get();
+
+        if ($existing->count() < $limit) {
+            return;
+        }
+
+        if ($limit === 1) {
+            foreach ($existing as $row) {
+                $row->delete();
+            }
+
+            return;
+        }
+
+        throw ValidationException::withMessages([
+            'evidencia' => ["Este evento admite como máximo {$limit} evidencias."],
+        ]);
     }
 
     /**
@@ -681,6 +721,8 @@ final class EventParticipationService
             'puntaje_por_participar' => (bool) $event->puntaje_por_participar,
             'criterios_compartidos' => $event->criterios_compartidos !== false,
             'requiere_evidencia' => (bool) $event->requiere_evidencia,
+            'permite_varias_evidencias' => (bool) $event->permite_varias_evidencias,
+            'max_evidencias' => $event->evidenceLimit(),
             'requiere_inscripcion' => $this->controlsParticipants($event),
             'inscrito' => (int) ($inscritos[(int) $event->id] ?? $inscritos[(string) $event->id] ?? 0) > 0,
             'tipos_evidencia' => array_values($event->tipos_evidencia ?? []),

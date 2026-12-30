@@ -206,6 +206,8 @@ export interface ParticipationNode {
   puntaje_por_participar?: boolean
   criterios_compartidos?: boolean
   requiere_evidencia: boolean
+  permite_varias_evidencias?: boolean
+  max_evidencias?: number | null
   requiere_inscripcion?: boolean
   inscrito?: boolean
   tipos_evidencia: string[]
@@ -428,6 +430,8 @@ export interface JudgeSubevento {
   ends_at?: string | null
   puntaje_maximo?: number | null
   requiere_evidencia?: boolean
+  permite_varias_evidencias?: boolean
+  max_evidencias?: number | null
   tipos_evidencia?: string[]
   es_calificable?: boolean
   puntaje_desde_hijos?: boolean
@@ -803,6 +807,8 @@ export interface ClubEvent {
   puntos_puesto_2?: number | null
   puntos_puesto_3?: number | null
   requiere_evidencia?: boolean
+  permite_varias_evidencias?: boolean
+  max_evidencias?: number | null
   tipos_evidencia?: Array<'link' | 'pdf' | 'imagen' | 'audio' | 'video' | string>
   requiere_pago: boolean
   precio?: number | null
@@ -988,6 +994,8 @@ export interface EventFormPayload {
   puntos_puesto_2?: number | null
   puntos_puesto_3?: number | null
   requiere_evidencia?: boolean
+  permite_varias_evidencias?: boolean
+  max_evidencias?: number | null
   tipos_evidencia?: Array<'link' | 'pdf' | 'imagen' | 'audio' | 'video' | string> | null
   reglas?: string | null
   requiere_pago?: boolean

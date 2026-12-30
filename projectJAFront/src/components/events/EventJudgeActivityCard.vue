@@ -766,7 +766,12 @@ const subeventoRows = computed(() =>
         <li v-if="actividad.requiere_evidencia">
           <i class="pi pi-paperclip" />
           <span>{{ t('events.wizard.subOptEvidence') }}</span>
-          <strong>{{ evidenciaTiposLabel(actividad.tipos_evidencia) }}</strong>
+          <strong>
+            {{ evidenciaTiposLabel(actividad.tipos_evidencia) }}
+            <template v-if="actividad.permite_varias_evidencias">
+              · {{ t('events.wizard.subEvidenceMultiple', { count: actividad.max_evidencias || 2 }) }}
+            </template>
+          </strong>
         </li>
         <li v-if="directorSees('jueces') && (!compactJudge || (actividad.jueces?.length ?? 0) > 0)">
           <i class="pi pi-user" />

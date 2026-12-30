@@ -1904,6 +1904,108 @@ class EventsApiTest extends TestCase
         ])->assertCreated();
     }
 
+    public function test_event_can_allow_multiple_evidencias_with_limit(): void
+    {
+        Sanctum::actingAs($this->admin());
+        $union = $this->createOrg('Unión Evidencias');
+
+        $created = $this->postJson('/api/v1/events', [
+            'name' => 'Evento varias evidencias',
+            'starts_at' => now()->addDay()->toDateTimeString(),
+            'ends_at' => now()->addDays(2)->toDateTimeString(),
+            'organizacion_id' => $union->id,
+            'organizacion_ids' => [$union->id],
+            'estado' => 'publicado',
+            'requiere_evidencia' => true,
+            'tipos_evidencia' => ['link'],
+            'permite_varias_evidencias' => true,
+            'max_evidencias' => 2,
+        ])->assertCreated();
+
+        $created->assertJsonPath('data.permite_varias_evidencias', true)
+            ->assertJsonPath('data.max_evidencias', 2);
+
+        $this->putJson('/api/v1/events/'.$created->json('data.id'), [
+            'permite_varias_evidencias' => true,
+            'max_evidencias' => 3,
+            'requiere_evidencia' => true,
+            'tipos_evidencia' => ['link'],
+        ])->assertOk()
+            ->assertJsonPath('data.max_evidencias', 3);
+    }
+
+    public function test_director_cannot_exceed_configured_evidence_limit(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('LimiteEvidencias');
+        Sanctum::actingAs($admin);
+
+        $activity = Event::query()->create([
+            'name' => 'Varias evidencias',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addDay(),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_PUBLICADO,
+            'es_calificable' => true,
+            'puntaje_maximo' => 100,
+            'requiere_evidencia' => true,
+            'tipos_evidencia' => ['link'],
+            'permite_varias_evidencias' => true,
+            'max_evidencias' => 2,
+        ]);
+
+        $this->postJson("/api/v1/events/{$activity->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/uno',
+        ])->assertCreated();
+        $this->postJson("/api/v1/events/{$activity->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/dos',
+        ])->assertCreated();
+        $this->postJson("/api/v1/events/{$activity->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/tres',
+        ])->assertStatus(422)->assertJsonValidationErrors(['evidencia']);
+
+        $participation = $this->getJson('/api/v1/events/'.$root->id.'/participation')->assertOk()->json('data');
+        $node = collect($participation['evento']['hijos'])->firstWhere('id', $activity->id);
+        $this->assertTrue($node['permite_varias_evidencias']);
+        $this->assertSame(2, $node['max_evidencias']);
+        $this->assertCount(2, $node['evidencias']);
+    }
+
+    public function test_single_evidence_event_replaces_previous_club_evidence(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('UnaEvidencia');
+        $orgId = (int) $admin->active_organizacion_id;
+        Sanctum::actingAs($admin);
+
+        $activity = $this->makeScoreableChild($root, $admin, 'Una evidencia', Event::ESTADO_PUBLICADO);
+
+        $this->postJson("/api/v1/events/{$activity->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/primera',
+        ])->assertCreated();
+        $this->postJson("/api/v1/events/{$activity->id}/evidencias", [
+            'tipo' => 'link',
+            'url' => 'https://example.com/segunda',
+        ])->assertCreated();
+
+        $this->assertSame(
+            1,
+            EventoEvidencia::query()
+                ->where('evento_id', $activity->id)
+                ->where('organizacion_id', $orgId)
+                ->count(),
+        );
+        $this->assertDatabaseHas('evento_evidencia', [
+            'evento_id' => $activity->id,
+            'organizacion_id' => $orgId,
+            'url' => 'https://example.com/segunda',
+        ]);
+    }
+
     public function test_judge_cannot_save_or_notify_without_required_club_evidence(): void
     {
         [$admin, $root] = $this->clubEnrollmentContext('SinEvidencia');

@@ -85,6 +85,8 @@ export type SubeventEditorForm = {
   precio: number | null
   cuenta_bancaria_ids: number[]
   tipos_evidencia: Array<'link' | 'pdf' | 'imagen' | 'audio' | 'video'>
+  permite_varias_evidencias: boolean
+  max_evidencias: number | null
   juez_ids: number[]
   supervisor_ids: number[]
 }
@@ -792,6 +794,22 @@ const recursosHasConfig = computed(
             >
               {{ opt.label }}
             </button>
+          </div>
+          <label class="sub-option__nested">
+            <ToggleSwitch v-model="form.permite_varias_evidencias" />
+            <span>{{ t('events.wizard.subAllowMultipleEvidence') }}</span>
+          </label>
+          <small class="pj-muted">{{ t('events.wizard.subAllowMultipleEvidenceHint') }}</small>
+          <div v-if="form.permite_varias_evidencias" class="field">
+            <label>{{ t('events.wizard.subMaxEvidence') }}</label>
+            <InputNumber
+              v-model="form.max_evidencias"
+              :min="2"
+              :max="20"
+              :use-grouping="false"
+              class="w-full"
+            />
+            <small class="pj-muted">{{ t('events.wizard.subMaxEvidenceHint') }}</small>
           </div>
         </div>
       </div>

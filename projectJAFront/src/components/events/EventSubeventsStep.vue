@@ -202,6 +202,8 @@ const form = reactive({
   precio: null as number | null,
   cuenta_bancaria_ids: [] as number[],
   tipos_evidencia: [] as Array<'link' | 'pdf' | 'imagen' | 'audio' | 'video'>,
+  permite_varias_evidencias: false,
+  max_evidencias: 2 as number | null,
   estado: 'publicado' as string,
   visibilidad: 'organizacion' as EventoVisibilidad,
   juez_ids: [] as number[],
@@ -795,6 +797,8 @@ const childForm = reactive({
   precio: null as number | null,
   cuenta_bancaria_ids: [] as number[],
   tipos_evidencia: [] as Array<'link' | 'pdf' | 'imagen' | 'audio' | 'video'>,
+  permite_varias_evidencias: false,
+  max_evidencias: 2 as number | null,
   estado: 'publicado' as string,
   juez_ids: [] as number[],
   supervisor_ids: [] as number[],
@@ -934,6 +938,8 @@ function resetChildForm(): void {
     ? [...form.cuenta_bancaria_ids]
     : inheritedCuentaBancariaIds()
   childForm.tipos_evidencia = ['link', 'pdf', 'imagen', 'audio', 'video']
+  childForm.permite_varias_evidencias = false
+  childForm.max_evidencias = 2
   childForm.estado = 'publicado'
   childForm.juez_ids = [...form.juez_ids]
   childForm.supervisor_ids = [...form.supervisor_ids]
@@ -1020,6 +1026,10 @@ function fillChildFromEvent(item: ClubEvent): void {
       tipo === 'audio' ||
       tipo === 'video',
   )
+  childForm.permite_varias_evidencias = !!item.permite_varias_evidencias
+  childForm.max_evidencias = item.permite_varias_evidencias
+    ? Math.max(2, Number(item.max_evidencias || 2))
+    : 2
   childForm.estado = item.estado || 'publicado'
   childForm.juez_ids = [...(item.juez_ids ?? item.jueces?.map((j) => j.id) ?? [])]
   childForm.supervisor_ids = [...(item.supervisor_ids ?? item.supervisores?.map((s) => s.id) ?? [])]
@@ -1123,6 +1133,14 @@ async function saveChildSubevent(): Promise<void> {
   }
   if (childOpts.requiereEvidencia && !childForm.tipos_evidencia.length) {
     childError.value = t('events.wizard.subEvidenceTypesRequired')
+    return
+  }
+  if (
+    childOpts.requiereEvidencia &&
+    childForm.permite_varias_evidencias &&
+    (childForm.max_evidencias == null || childForm.max_evidencias < 2 || childForm.max_evidencias > 20)
+  ) {
+    childError.value = t('events.wizard.subMaxEvidenceInvalid')
     return
   }
   if (childOpts.manejaPuntaje && childAssignedCriterioIds.value.length && !childCriteriosSumOk.value) {
@@ -1290,6 +1308,11 @@ async function saveChildSubevent(): Promise<void> {
       cuenta_bancaria_id: childOpts.tieneValor ? (childForm.cuenta_bancaria_ids[0] ?? null) : null,
       requiere_evidencia: childOpts.requiereEvidencia,
       tipos_evidencia: childOpts.requiereEvidencia ? [...childForm.tipos_evidencia] : null,
+      permite_varias_evidencias: childOpts.requiereEvidencia && childForm.permite_varias_evidencias,
+      max_evidencias:
+        childOpts.requiereEvidencia && childForm.permite_varias_evidencias
+          ? childForm.max_evidencias
+          : null,
       juez_ids: [...childForm.juez_ids],
       supervisor_ids: [...childForm.supervisor_ids],
       criterios: childOpts.manejaPuntaje
@@ -1412,6 +1435,8 @@ function resetForm(): void {
   form.precio = null
   form.cuenta_bancaria_ids = inheritedCuentaBancariaIds()
   form.tipos_evidencia = ['link', 'pdf', 'imagen', 'audio', 'video']
+  form.permite_varias_evidencias = false
+  form.max_evidencias = 2
   form.estado = 'publicado'
   assignedCriterioIds.value = []
   for (const key of Object.keys(criterioPoints)) delete criterioPoints[Number(key)]
@@ -1533,6 +1558,10 @@ function openEdit(item: ClubEvent): void {
       tipo === 'audio' ||
       tipo === 'video',
   )
+  form.permite_varias_evidencias = !!item.permite_varias_evidencias
+  form.max_evidencias = item.permite_varias_evidencias
+    ? Math.max(2, Number(item.max_evidencias || 2))
+    : 2
   form.estado = item.estado || 'borrador'
   form.visibilidad = item.visibilidad ?? 'organizacion'
   form.juez_ids = [...(item.juez_ids ?? item.jueces?.map((j) => j.id) ?? [])]
@@ -1677,6 +1706,14 @@ async function saveSubevent(keepDrawerOpen = false): Promise<number | null> {
   }
   if (opts.requiereEvidencia && !form.tipos_evidencia.length) {
     errorMessage.value = t('events.wizard.subEvidenceTypesRequired')
+    return null
+  }
+  if (
+    opts.requiereEvidencia &&
+    form.permite_varias_evidencias &&
+    (form.max_evidencias == null || form.max_evidencias < 2 || form.max_evidencias > 20)
+  ) {
+    errorMessage.value = t('events.wizard.subMaxEvidenceInvalid')
     return null
   }
   if (opts.manejaPuntaje && !opts.puntajeDesdeHijos && assignedCriterioIds.value.length && !criteriosSumOk.value) {
@@ -1853,6 +1890,9 @@ async function saveSubevent(keepDrawerOpen = false): Promise<number | null> {
       cuenta_bancaria_id: opts.tieneValor ? (form.cuenta_bancaria_ids[0] ?? null) : null,
       requiere_evidencia: opts.requiereEvidencia,
       tipos_evidencia: opts.requiereEvidencia ? [...form.tipos_evidencia] : null,
+      permite_varias_evidencias: opts.requiereEvidencia && form.permite_varias_evidencias,
+      max_evidencias:
+        opts.requiereEvidencia && form.permite_varias_evidencias ? form.max_evidencias : null,
       juez_ids: [...form.juez_ids],
       supervisor_ids: [...form.supervisor_ids],
       criterios:
@@ -2452,6 +2492,41 @@ watch(
   (on) => {
     if (on && !form.tipos_evidencia.length) {
       form.tipos_evidencia = ['link', 'pdf', 'imagen', 'audio', 'video']
+    }
+    if (!on) {
+      form.permite_varias_evidencias = false
+      form.max_evidencias = 2
+    }
+  },
+)
+
+watch(
+  () => form.permite_varias_evidencias,
+  (on) => {
+    if (on && (form.max_evidencias == null || form.max_evidencias < 2)) {
+      form.max_evidencias = 2
+    }
+  },
+)
+
+watch(
+  () => childOpts.requiereEvidencia,
+  (on) => {
+    if (on && !childForm.tipos_evidencia.length) {
+      childForm.tipos_evidencia = ['link', 'pdf', 'imagen', 'audio', 'video']
+    }
+    if (!on) {
+      childForm.permite_varias_evidencias = false
+      childForm.max_evidencias = 2
+    }
+  },
+)
+
+watch(
+  () => childForm.permite_varias_evidencias,
+  (on) => {
+    if (on && (childForm.max_evidencias == null || childForm.max_evidencias < 2)) {
+      childForm.max_evidencias = 2
     }
   },
 )

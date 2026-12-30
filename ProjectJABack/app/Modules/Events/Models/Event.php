@@ -52,6 +52,8 @@ class Event extends Model
     /** @var list<string> */
     public const ROLES_CONJUNTO = ['director', 'subdirector', 'secretario', 'tesorero', 'pastor'];
 
+    public const MAX_EVIDENCIAS_CAP = 20;
+
     protected $fillable = [
         'evento_padre_id',
         'orden',
@@ -130,6 +132,8 @@ class Event extends Model
         'puntos_puesto_3',
         'requiere_evidencia',
         'tipos_evidencia',
+        'permite_varias_evidencias',
+        'max_evidencias',
         'requiere_pago',
         'precio',
         'precio_fuera_tiempo',
@@ -226,6 +230,8 @@ class Event extends Model
             'puntos_puesto_3' => 'decimal:2',
             'requiere_evidencia' => 'boolean',
             'tipos_evidencia' => 'array',
+            'permite_varias_evidencias' => 'boolean',
+            'max_evidencias' => 'integer',
             'categoria_ids' => 'array',
             'criterio_disponible_ids' => 'array',
             'orden' => 'integer',
@@ -806,6 +812,17 @@ class Event extends Model
     public static function normalizeIntIdList(mixed $value): array
     {
         return array_values(array_map('intval', self::normalizeJsonArray($value)));
+    }
+
+    public function evidenceLimit(): int
+    {
+        if (! $this->permite_varias_evidencias) {
+            return 1;
+        }
+
+        $max = (int) ($this->max_evidencias ?: 2);
+
+        return max(2, min(self::MAX_EVIDENCIAS_CAP, $max));
     }
 
     /**

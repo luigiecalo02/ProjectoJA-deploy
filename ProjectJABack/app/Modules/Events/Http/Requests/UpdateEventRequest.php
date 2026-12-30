@@ -108,6 +108,8 @@ class UpdateEventRequest extends FormRequest
             'requiere_evidencia' => ['sometimes', 'boolean'],
             'tipos_evidencia' => ['nullable', 'array'],
             'tipos_evidencia.*' => ['string', 'in:link,pdf,imagen,audio,video'],
+            'permite_varias_evidencias' => ['sometimes', 'boolean'],
+            'max_evidencias' => ['nullable', 'integer', 'min:2', 'max:20'],
             'reglas' => ['nullable', 'string'],
             'requiere_pago' => ['sometimes', 'boolean'],
             'precio' => ['nullable', 'numeric', 'min:0'],

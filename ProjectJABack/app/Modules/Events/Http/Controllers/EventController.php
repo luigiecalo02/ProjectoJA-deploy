@@ -442,6 +442,8 @@ final class EventController
             'puntos_puesto_3' => $event->puntos_puesto_3 !== null ? (float) $event->puntos_puesto_3 : null,
             'requiere_evidencia' => (bool) $event->requiere_evidencia,
             'tipos_evidencia' => array_values($event->tipos_evidencia ?? []),
+            'permite_varias_evidencias' => (bool) $event->permite_varias_evidencias,
+            'max_evidencias' => $event->max_evidencias !== null ? (int) $event->max_evidencias : null,
             'requiere_pago' => (bool) $event->requiere_pago,
             'precio' => $event->precio !== null ? (float) $event->precio : null,
             'precio_fuera_tiempo' => $event->precio_fuera_tiempo !== null ? (float) $event->precio_fuera_tiempo : null,

@@ -110,6 +110,8 @@ function toJudgeSubevento(node: ParticipationNode): JudgeSubevento {
     ends_at: node.ends_at,
     puntaje_maximo: node.puntaje_maximo,
     requiere_evidencia: node.requiere_evidencia,
+    permite_varias_evidencias: node.permite_varias_evidencias,
+    max_evidencias: node.max_evidencias,
     tipos_evidencia: node.tipos_evidencia,
     es_calificable: node.es_calificable,
     puntaje_desde_hijos: node.puntaje_desde_hijos,
@@ -208,7 +210,20 @@ function statusMeta(status: ParticipationEvalStatus): { label: string; css: stri
 const nodeStatus = computed(() => participationNodeStatus(props.node))
 const actividad = computed(() => toJudgeSubevento(props.node))
 const childNodes = computed(() => (props.node.hijos || []).map(toJudgeTreeNode))
-const latestEvidence = computed(() => props.node.evidencias?.[0] ?? null)
+const JUDGE_PHOTO_TITLE = 'Foto del juez'
+
+const clubEvidencias = computed(() =>
+  (props.node.evidencias ?? []).filter((item) => item.titulo !== JUDGE_PHOTO_TITLE),
+)
+const latestEvidence = computed(() => clubEvidencias.value[0] ?? null)
+const allowsMultipleEvidencias = computed(() => Boolean(props.node.permite_varias_evidencias))
+const maxEvidencias = computed(() => {
+  if (!allowsMultipleEvidencias.value) return 1
+  return Math.max(2, Number(props.node.max_evidencias || 2))
+})
+const canAddMoreEvidencias = computed(
+  () => clubEvidencias.value.length < maxEvidencias.value,
+)
 
 const directorLocked = computed(() =>
   Boolean(props.modificacionBloqueada || props.node.modificacion_bloqueada),
@@ -622,7 +637,23 @@ const savedPreview = computed<EvidencePreview | null>(() => {
   })
 })
 
+function emptyEvidenceForm(): void {
+  const defaultTipo = props.node.tipos_evidencia?.[0] || 'link'
+  evidenceForm.value = {
+    tipo: defaultTipo,
+    titulo: '',
+    url: '',
+    descripcion: '',
+  }
+  pendingFile.value = null
+}
+
 function hydrateEvidenceForm(): void {
+  if (allowsMultipleEvidencias.value) {
+    emptyEvidenceForm()
+    editingEvidence.value = clubEvidencias.value.length === 0 && !evidenceLocked.value
+    return
+  }
   const latest = latestEvidence.value
   const defaultTipo = props.node.tipos_evidencia?.[0] || 'link'
   evidenceForm.value = {
@@ -633,6 +664,14 @@ function hydrateEvidenceForm(): void {
   }
   pendingFile.value = null
   editingEvidence.value = !latest && !evidenceLocked.value
+}
+
+function previewForEvidence(ev: EventoEvidenciaItem | null): EvidencePreview | null {
+  if (!ev?.url) return null
+  return previewFromEvidenceUrl(ev.url, {
+    preferredTipo: ev.tipo,
+    title: ev.titulo,
+  })
 }
 
 function startDeadlineTicker(): void {
@@ -714,6 +753,12 @@ function startChangeEvidence(): void {
     descripcion: latest?.descripcion || '',
   }
   pendingFile.value = null
+  editingEvidence.value = true
+}
+
+function startAddEvidence(): void {
+  if (evidenceLocked.value || !canAddMoreEvidencias.value) return
+  emptyEvidenceForm()
   editingEvidence.value = true
 }
 
@@ -805,6 +850,15 @@ function requestSaveEvidence(): void {
 
 async function addEvidence(estado: 'enviada' | 'borrador'): Promise<void> {
   if (evidenceLocked.value) return
+  if (allowsMultipleEvidencias.value && !canAddMoreEvidencias.value) {
+    toast.add({
+      severity: 'warn',
+      summary: t('common.error'),
+      detail: t('events.clubEvidenceLimitReached'),
+      life: 3500,
+    })
+    return
+  }
   if (!evidenceFormIsValid()) return
 
   saving.value = true
@@ -822,6 +876,7 @@ async function addEvidence(estado: 'enviada' | 'borrador'): Promise<void> {
     pendingFile.value = null
     editingEvidence.value = false
     confirmSendVisible.value = false
+    if (allowsMultipleEvidencias.value) emptyEvidenceForm()
     toast.add({
       severity: 'success',
       summary: estado === 'borrador' ? t('events.evidenceDraftSaved') : t('events.evidenceSaved'),
@@ -909,6 +964,7 @@ async function saveDirectorObservacion(observaciones: string): Promise<void> {
 function cancelEvidenceEdit(): void {
   pendingFile.value = null
   editingEvidence.value = false
+  if (allowsMultipleEvidencias.value) emptyEvidenceForm()
 }
 </script>
 
@@ -1133,7 +1189,76 @@ function cancelEvidenceEdit(): void {
 
       <section v-if="node.requiere_evidencia" class="detail-section">
         <h3><i class="pi pi-image" /> {{ t('events.clubEvidenceTitle') }}</h3>
-          <div v-if="latestEvidence && !editingEvidence" class="evidence-preview">
+          <p v-if="allowsMultipleEvidencias" class="pj-muted evidence-count">
+            {{ t('events.clubEvidenceCount', { count: clubEvidencias.length, max: maxEvidencias }) }}
+          </p>
+
+          <template v-if="allowsMultipleEvidencias">
+            <div
+              v-for="ev in clubEvidencias"
+              :key="ev.id"
+              class="evidence-preview"
+            >
+              <div class="evidence-preview__top">
+                <div class="evidence-preview__meta">
+                  <div class="evidence-preview__tags">
+                    <span class="tipo-chip">{{ ev.tipo }}</span>
+                    <span v-if="ev.estado === 'borrador'" class="tipo-chip is-draft">
+                      {{ t('events.evidenceDraftBadge') }}
+                    </span>
+                    <span v-else class="tipo-chip is-review">
+                      {{ t('events.statusReview') }}
+                    </span>
+                    <strong>{{ ev.titulo || t('events.evidenceTitle') }}</strong>
+                  </div>
+                  <p v-if="ev.descripcion" class="pj-muted">
+                    {{ ev.descripcion }}
+                  </p>
+                </div>
+                <div v-if="!evidenceLocked" class="evidence-preview__actions">
+                  <Button
+                    type="button"
+                    outlined
+                    severity="danger"
+                    icon="pi pi-trash"
+                    :aria-label="t('common.delete')"
+                    @click="removeEvidence(ev)"
+                  />
+                </div>
+              </div>
+              <EvidenceMediaPreview :preview="previewForEvidence(ev)" />
+            </div>
+            <div
+              v-if="scoredLocked && !evidenceStateLocked && clubEvidencias.length"
+              class="evidence-preview__actions"
+            >
+              <Button
+                type="button"
+                outlined
+                size="small"
+                icon="pi pi-unlock"
+                :label="t('events.allowEvidenceEdit')"
+                :loading="unlockingEvidence"
+                @click="unlockEvidenceEdit"
+              />
+            </div>
+            <p v-if="scoredLocked && !evidenceStateLocked && clubEvidencias.length" class="pj-muted">
+              {{ t('events.evidenceScoredLocked') }}
+            </p>
+            <Button
+              v-if="!evidenceLocked && canAddMoreEvidencias && !editingEvidence && clubEvidencias.length"
+              type="button"
+              outlined
+              icon="pi pi-plus"
+              :label="t('events.evidenceAdd')"
+              @click="startAddEvidence"
+            />
+            <p v-else-if="!canAddMoreEvidencias && clubEvidencias.length" class="pj-muted">
+              {{ t('events.clubEvidenceLimitReached') }}
+            </p>
+          </template>
+
+          <div v-else-if="latestEvidence && !editingEvidence" class="evidence-preview">
             <div class="evidence-preview__top">
               <div class="evidence-preview__meta">
                 <div class="evidence-preview__tags">
@@ -1186,7 +1311,10 @@ function cancelEvidenceEdit(): void {
             <EvidenceMediaPreview :preview="savedPreview" />
           </div>
 
-          <div v-else-if="evidenceLocked" class="evidence-unlock">
+          <div
+            v-if="evidenceLocked && (!allowsMultipleEvidencias ? !latestEvidence || editingEvidence : !clubEvidencias.length)"
+            class="evidence-unlock"
+          >
             <p class="pj-muted">
               {{
                   deadlineLocked
@@ -1208,7 +1336,14 @@ function cancelEvidenceEdit(): void {
             />
           </div>
 
-          <div v-else class="evidence-form">
+          <div
+            v-else-if="
+              !evidenceLocked &&
+              editingEvidence &&
+              (!allowsMultipleEvidencias || canAddMoreEvidencias)
+            "
+            class="evidence-form"
+          >
             <div v-if="tipoOptions.length" class="tipo-chips" role="group">
               <button
                 v-for="opt in tipoOptions"
@@ -1279,7 +1414,7 @@ function cancelEvidenceEdit(): void {
 
             <div class="form-actions">
               <Button
-                v-if="latestEvidence"
+                v-if="allowsMultipleEvidencias ? clubEvidencias.length > 0 : latestEvidence"
                 type="button"
                 text
                 :label="t('common.cancel')"
@@ -1288,7 +1423,7 @@ function cancelEvidenceEdit(): void {
               <Button
                 type="button"
                 icon="pi pi-save"
-                :label="t('events.saveEvidence')"
+                :label="allowsMultipleEvidencias ? t('events.evidenceAdd') : t('events.saveEvidence')"
                 :loading="saving"
                 :disabled="!tipoOptions.length"
                 @click="requestSaveEvidence"
@@ -1296,8 +1431,11 @@ function cancelEvidenceEdit(): void {
             </div>
           </div>
 
-          <ul v-if="(node.evidencias?.length ?? 0) > 1" class="evidence-history">
-            <li v-for="ev in node.evidencias.slice(1)" :key="ev.id">
+          <ul
+            v-if="!allowsMultipleEvidencias && clubEvidencias.length > 1"
+            class="evidence-history"
+          >
+            <li v-for="ev in clubEvidencias.slice(1)" :key="ev.id">
               <span>{{ ev.titulo || ev.tipo }}</span>
               <Button
                 v-if="!evidenceLocked"
@@ -1636,6 +1774,10 @@ function cancelEvidenceEdit(): void {
   color: #991b1b;
 }
 
+.evidence-count {
+  margin: 0 0 0.65rem;
+}
+
 .evidence-preview {
   display: grid;
   gap: 0.75rem;
@@ -1643,6 +1785,10 @@ function cancelEvidenceEdit(): void {
   border-radius: 14px;
   border: 1px solid color-mix(in srgb, var(--pj-border) 75%, transparent);
   background: color-mix(in srgb, var(--pj-bg) 70%, transparent);
+}
+
+.detail-section .evidence-preview + .evidence-preview {
+  margin-top: 0.75rem;
 }
 
 .evidence-preview__top {

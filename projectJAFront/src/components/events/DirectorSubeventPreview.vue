@@ -49,6 +49,8 @@ const actividad = computed<JudgeSubevento>(() => {
     ends_at: event.ends_at,
     puntaje_maximo: event.puntaje_maximo,
     requiere_evidencia: event.requiere_evidencia,
+    permite_varias_evidencias: event.permite_varias_evidencias,
+    max_evidencias: event.max_evidencias,
     tipos_evidencia: event.tipos_evidencia,
     es_calificable: event.es_calificable,
     puntaje_desde_hijos: event.puntaje_desde_hijos,
