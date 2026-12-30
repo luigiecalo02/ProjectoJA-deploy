@@ -18,6 +18,8 @@ import TabPanel from 'primevue/tabpanel'
 import TabPanels from 'primevue/tabpanels'
 import Tabs from 'primevue/tabs'
 import PageLoader from '@/components/PageLoader.vue'
+import ParticipateReadyOverlay from '@/components/events/ParticipateReadyOverlay.vue'
+import EventTutorialGuide from '@/components/events/EventTutorialGuide.vue'
 import AppStackDrawer from '@/components/drawers/AppStackDrawer.vue'
 import MediaDocumentsUpload from '@/components/media/MediaDocumentsUpload.vue'
 import ComprobanteComments from '@/components/events/ComprobanteComments.vue'
@@ -33,8 +35,10 @@ import { buildMovementResumen } from '@/modules/events/movementResumen'
 import { eventsService } from '@/services/eventsService'
 import { personasService } from '@/services/clubsService'
 import { getApiErrorMessage, resolveFileUrl } from '@/services/api'
+import { resolveAssetUrl } from '@/modules/settings/assetUrl'
 import { activityMailNoticeText } from '@/modules/events/activityMailNotice'
 import { useAuthStore } from '@/stores/auth'
+import { useEventTutorial } from '@/composables/useEventTutorial'
 import type {
   EventoDescuentoDirectiva,
   EventoAcompanantePersona,
@@ -108,9 +112,16 @@ const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 const auth = useAuthStore()
+const {
+  visible: enrollGuideVisible,
+  maybeShow: offerEnrollTutorial,
+  close: closeEnrollTutorial,
+  open: openEnrollTutorial,
+} = useEventTutorial('enroll')
 const isMobile = useMediaQuery('(max-width: 900px)')
 
 const loading = ref(true)
+const showEnrollIntro = ref(route.query.intro === '1')
 const saving = ref(false)
 const savingDraft = ref(false)
 const uploading = ref(false)
@@ -183,6 +194,7 @@ const comprobanteForm = reactive({
 })
 
 const eventId = computed(() => Number(route.params.id))
+const eventLogoUrl = computed(() => resolveAssetUrl(roster.value?.evento.image_url))
 const clubOrganizacionId = computed(() => auth.contexto?.organizacion_id ?? null)
 const clubId = computed(() => auth.contexto?.club_id ?? null)
 const clubOrgName = computed(() => auth.contexto?.organizacion_nombre ?? '')
@@ -1445,7 +1457,26 @@ async function loadData(): Promise<void> {
     await router.push(eventListLocation(route.query.from))
   } finally {
     loading.value = false
+    if (showEnrollIntro.value && isEnrollmentModification.value) {
+      finishEnrollIntro()
+    } else {
+      maybeShowEnrollTutorial()
+    }
   }
+}
+
+function finishEnrollIntro(): void {
+  showEnrollIntro.value = false
+  maybeShowEnrollTutorial()
+  if (route.query.intro == null) return
+  const query = { ...route.query }
+  delete query.intro
+  void router.replace({ query })
+}
+
+function maybeShowEnrollTutorial(): void {
+  if (showEnrollIntro.value || loading.value) return
+  offerEnrollTutorial()
 }
 
 function preparePaymentStep(): void {
@@ -1790,7 +1821,23 @@ onMounted(() => void loadData())
 
 <template>
   <section class="pj-page enroll-page" :class="{ 'enroll-page--dock': isMobile && currentStep === 'participantes' }">
-    <header class="enroll-header">
+    <ParticipateReadyOverlay
+      :show="showEnrollIntro"
+      variant="enroll"
+      :event-name="roster?.evento.name"
+      :event-logo-url="eventLogoUrl"
+      @done="finishEnrollIntro"
+    />
+    <EventTutorialGuide
+      :visible="enrollGuideVisible"
+      variant="enroll"
+      @close="closeEnrollTutorial"
+    />
+    <header v-if="!showEnrollIntro" class="enroll-header">
+      <button type="button" class="enroll-guide-btn" @click="openEnrollTutorial">
+        <i class="pi pi-question-circle" />
+        {{ t('events.tutorialOpen') }}
+      </button>
       <nav class="enroll-stepper">
         <button
           v-for="(step, index) in steps"
@@ -1806,9 +1853,9 @@ onMounted(() => void loadData())
       </nav>
     </header>
 
-    <PageLoader v-if="loading" :label="t('common.loading')" />
+    <PageLoader v-if="loading && !showEnrollIntro" :label="t('common.loading')" />
 
-    <template v-else>
+    <template v-else-if="!loading && !showEnrollIntro">
       <Message
         v-if="pendingMovementNotice"
         severity="info"
@@ -2988,7 +3035,9 @@ onMounted(() => void loadData())
 
 <style scoped>
 .enroll-page { max-width: 100%; }
-.enroll-header { margin-bottom: 1rem; }
+.enroll-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem; margin-bottom: 1rem; }
+.enroll-guide-btn { display: inline-flex; align-items: center; gap: .4rem; margin-left: auto; padding: .45rem .75rem; border: 0; border-radius: 999px; background: #ffcc00; color: #071e48; font-weight: 800; cursor: pointer; }
+.enroll-guide-btn i { color: #071e48; }
 .enroll-stepper { display: flex; flex-wrap: wrap; gap: .35rem; }
 .enroll-stepper button { display: flex; align-items: center; gap: .35rem; border: 0; background: transparent; color: var(--pj-text-muted); cursor: pointer; }
 .enroll-stepper button span { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--pj-bg-elevated); border: 1px solid var(--pj-border); }

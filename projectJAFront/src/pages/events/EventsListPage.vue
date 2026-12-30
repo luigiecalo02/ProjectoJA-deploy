@@ -305,6 +305,7 @@ function goEnroll(event: ClubEvent): void {
   const query: Record<string, string> = {}
   if (isCampamentos.value) query.from = 'campamentos'
   if (event.inscripcion_id) query.inscripcion_id = String(event.inscripcion_id)
+  if (event.inscripcion_estado !== 'aprobada') query.intro = '1'
   router.push({
     name: 'events.enroll',
     params: { id: event.id },

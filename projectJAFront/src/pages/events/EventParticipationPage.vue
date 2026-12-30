@@ -5,6 +5,8 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
 import PageLoader from '@/components/PageLoader.vue'
+import ParticipateReadyOverlay from '@/components/events/ParticipateReadyOverlay.vue'
+import EventTutorialGuide from '@/components/events/EventTutorialGuide.vue'
 import ParticipateDetailPanel from '@/components/events/ParticipateDetailPanel.vue'
 import EventJudgeTreeNodes from '@/components/events/EventJudgeTreeNodes.vue'
 import EventMaterialsViewer from '@/components/events/EventMaterialsViewer.vue'
@@ -16,6 +18,7 @@ import { isSubeventPreparation } from '@/modules/events/subeventEstado'
 import { getApiErrorMessage } from '@/services/api'
 import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
 import { extractBannerHeroVars } from '@/utils/dominantColor'
+import { useEventTutorial } from '@/composables/useEventTutorial'
 import type {
   EventParticipation,
   ParticipationNode,
@@ -29,6 +32,12 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
+const {
+  visible: evidenceGuideVisible,
+  maybeShow: offerEvidenceTutorial,
+  close: closeEvidenceTutorial,
+  open: openEvidenceTutorial,
+} = useEventTutorial('evidence')
 
 const isMobile = useMediaQuery('(max-width: 900px)')
 const detailSheetVisible = ref(false)
@@ -39,6 +48,7 @@ let sheetCloseToken = 0
 const sheetTimers = new Set<number>()
 
 const loading = ref(true)
+const showReadyIntro = ref(true)
 const data = ref<EventParticipation | null>(null)
 const selectedId = ref<number | null>(null)
 const expandedEvalIds = ref<Set<number>>(new Set())
@@ -49,6 +59,18 @@ const eventLogoUrl = computed(() => resolveAssetUrl(data.value?.evento.image_url
 const clubLogoUrl = computed(() => resolveAssetUrl(data.value?.organizacion.logo_url))
 const heroCoverUrl = computed(() => bannerUrl.value || eventLogoUrl.value)
 const showClubLogo = computed(() => Boolean(clubLogoUrl.value && heroCoverUrl.value))
+const clubEnrolled = computed(() => Boolean(data.value?.inscripcion))
+const canEnrollLater = computed(() => {
+  const event = data.value?.evento
+  if (!event || clubEnrolled.value) return false
+  if (event.permite_inscripcion_club === false) return false
+  if (event.estado && event.estado !== 'publicado') return false
+  if (!event.starts_at) return true
+  const start = new Date(event.starts_at)
+  if (Number.isNaN(start.getTime())) return true
+  const closeAt = new Date(start.getFullYear(), start.getMonth(), start.getDate(), 23, 59, 59, 999)
+  return Date.now() <= closeAt.getTime()
+})
 const heroTheme = ref<Record<string, string>>({})
 let heroThemeSequence = 0
 const clubHeroStyle = computed(() => {
@@ -352,6 +374,22 @@ async function load(keepSelection = false): Promise<void> {
   }
 }
 
+function goEnrollLater(): void {
+  const query: Record<string, string> = {}
+  if (typeof route.query.from === 'string' && route.query.from) {
+    query.from = route.query.from
+  }
+  if (data.value?.inscripcion?.id) {
+    query.inscripcion_id = String(data.value.inscripcion.id)
+  }
+  query.intro = '1'
+  void router.push({
+    name: 'events.enroll',
+    params: { id: eventId.value },
+    query: Object.keys(query).length ? query : undefined,
+  })
+}
+
 function later(fn: () => void, ms: number): void {
   const id = window.setTimeout(() => {
     sheetTimers.delete(id)
@@ -429,8 +467,17 @@ function applyRosterSavedFor(nodeId: number, payload: { count: number }): void {
   node.inscrito = payload.count > 0
 }
 
+function maybeShowEvidenceTutorial(): void {
+  if (showReadyIntro.value || loading.value || !data.value) return
+  offerEvidenceTutorial()
+}
+
 onMounted(() => {
   void load()
+})
+
+watch([showReadyIntro, loading, data], () => {
+  maybeShowEvidenceTutorial()
 })
 
 watch(isMobile, (mobile) => {
@@ -450,9 +497,26 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="pj-page participate-page">
-    <PageLoader v-if="loading" :label="t('common.loading')" />
+    <ParticipateReadyOverlay
+      :show="showReadyIntro"
+      :event-name="data?.evento.name"
+      :event-logo-url="eventLogoUrl"
+      @done="showReadyIntro = false"
+    />
+    <EventTutorialGuide
+      :visible="evidenceGuideVisible"
+      variant="evidence"
+      @close="closeEvidenceTutorial"
+    />
+    <PageLoader v-if="loading && !showReadyIntro" :label="t('common.loading')" />
 
-    <template v-else-if="data">
+    <template v-else-if="data && !showReadyIntro">
+      <div class="participate-guide-bar">
+        <button type="button" class="participate-guide-btn" @click="openEvidenceTutorial">
+          <i class="pi pi-question-circle" />
+          {{ t('events.tutorialOpen') }}
+        </button>
+      </div>
       <div class="summary-row">
         <article
           class="summary-card summary-card--club"
@@ -535,6 +599,21 @@ onBeforeUnmount(() => {
           </div>
         </article>
       </div>
+
+      <aside v-if="!clubEnrolled" class="participate-enroll-note" role="status">
+        <div>
+          <strong>{{ t('events.participateNotEnrollTitle') }}</strong>
+          <p>{{ t('events.participateNotEnrollLead') }}</p>
+        </div>
+        <button
+          v-if="canEnrollLater"
+          type="button"
+          class="participate-enroll-note__btn"
+          @click="goEnrollLater"
+        >
+          {{ t('events.enroll') }}
+        </button>
+      </aside>
 
       <div class="participate-layout">
         <div class="participate-side">
@@ -633,10 +712,74 @@ html.dark .participate-page {
   color: var(--participate-muted);
 }
 
+.participate-guide-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.participate-guide-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.75rem;
+  border: 0;
+  border-radius: 999px;
+  background: #ffcc00;
+  color: #071e48;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.participate-guide-btn i {
+  color: #071e48;
+}
+
 .summary-row {
   display: grid;
   grid-template-columns: 1.1fr 1fr 1fr;
   gap: 0.85rem;
+}
+
+.participate-enroll-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  margin: 0.85rem 0 0;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  background: #fff8db;
+  border: 1px solid #f5c518;
+  color: #071e48;
+}
+
+.participate-enroll-note strong {
+  display: block;
+  font-size: 0.95rem;
+}
+
+.participate-enroll-note p {
+  margin: 0.2rem 0 0;
+  font-size: 0.84rem;
+  color: #5b6b82;
+}
+
+.participate-enroll-note__btn {
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.5rem 0.95rem;
+  background: #071e48;
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (max-width: 720px) {
+  .participate-enroll-note {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 
 .summary-card {
@@ -695,6 +838,12 @@ html.dark .participate-page {
 
 .club-hero__copy {
   min-width: 0;
+  text-align: left;
+}
+
+.club-hero__copy h2,
+.club-hero__copy .pj-muted {
+  text-align: left;
 }
 
 .club-hero__score {
@@ -756,8 +905,9 @@ html.dark .participate-page {
   align-items: flex-end;
 }
 
-.summary-card--club.has-cover.has-logo .club-hero__copy {
-  padding-left: calc(4.5rem + 0.85rem);
+.summary-card--club.has-cover.has-logo .club-hero__copy .chip-enrolled,
+.summary-card--club.has-cover.has-logo .club-hero__copy .chip-open {
+  margin-left: calc(4.5rem + 0.85rem);
 }
 
 .summary-card--club.has-cover.has-logo .club-hero__logo {

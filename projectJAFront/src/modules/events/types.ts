@@ -193,6 +193,7 @@ export interface ParticipationNode {
   descripcion?: string | null
   reglas?: string | null
   estado?: string | null
+  permite_inscripcion_club?: boolean
   image_url?: string | null
   icono?: string | null
   color?: string | null
@@ -1149,6 +1150,7 @@ export interface RosterCobertura {
   evento: {
     id: number
     name: string
+    image_url?: string | null
     requiere_pago: boolean
     precio?: number | null
     precio_fuera_tiempo?: number | null

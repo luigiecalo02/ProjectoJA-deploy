@@ -391,6 +391,7 @@ final class EventInscripcionService
             'evento' => [
                 'id' => $root->id,
                 'name' => $root->name,
+                'image_url' => $root->image_url,
                 'requiere_pago' => (bool) $root->requiere_pago,
                 'precio' => $root->precio,
                 'precio_fuera_tiempo' => $root->precio_fuera_tiempo,

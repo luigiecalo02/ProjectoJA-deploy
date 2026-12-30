@@ -708,6 +708,7 @@ final class EventParticipationService
             'descripcion' => $event->descripcion,
             'reglas' => $event->reglas,
             'estado' => $event->estado,
+            'permite_inscripcion_club' => (bool) $event->permite_inscripcion_club,
             'image_url' => $event->image_url,
             'icono' => $event->icono,
             'color' => $event->color,
