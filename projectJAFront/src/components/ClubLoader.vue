@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import {
-  DEFAULT_LOADER_LOGOS,
   mergeLoaderPreset,
   type ClubLoaderKey,
 } from '@/modules/auth/clubLogin'
+import { resolveLoaderMarkSrc } from '@/modules/media/loaderMarks'
 import type { LoaderPreset } from '@/modules/settings/types'
 import { colorToCss, parseMapColor, serializeMapColor } from '@/utils/color'
 
@@ -25,7 +25,7 @@ const theme = computed(() =>
   mergeLoaderPreset(props.variant, props.preset ? { ...props.preset } : null),
 )
 
-const logoSrc = computed(() => props.preset?.logo_url || DEFAULT_LOADER_LOGOS[props.variant])
+const logoSrc = computed(() => resolveLoaderMarkSrc(props.variant, props.preset?.logo_url))
 
 const duration = computed(() => {
   if (theme.value.speed === 'slow') return '1.9s'
@@ -59,6 +59,9 @@ const glowShadow = computed(() => {
         :src="logoSrc"
         alt=""
         draggable="false"
+        decoding="async"
+        fetchpriority="high"
+        loading="eager"
         :style="{
           filter: `drop-shadow(0 10px 16px ${glowShadow})`,
           animationDuration: duration,

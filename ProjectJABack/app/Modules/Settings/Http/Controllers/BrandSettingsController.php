@@ -20,9 +20,14 @@ final class BrandSettingsController
             ->header('Cache-Control', 'no-store, no-cache, must-revalidate');
     }
 
-    public function file(string $path): StreamedResponse
+    public function file(Request $request, string $path): StreamedResponse
     {
-        return $this->brandSettingsService->streamPublicBrandFile($path);
+        $quality = $request->query('q');
+
+        return $this->brandSettingsService->streamPublicBrandFile(
+            $path,
+            is_string($quality) ? $quality : null,
+        );
     }
 
     public function updateHeroFit(Request $request): JsonResponse

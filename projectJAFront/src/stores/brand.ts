@@ -11,6 +11,7 @@ import {
 } from '@/modules/auth/clubLogin'
 import type { BrandSettings, LoaderPreset } from '@/modules/settings/types'
 import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
+import { rememberLoaderLogos } from '@/modules/media/loaderMarks'
 import { DEFAULT_LOGIN_HERO_FIT, normalizeLoginHeroFit } from '@/modules/settings/loginHeroFit'
 import { defaultLoginHeroCopy, normalizeLoginHeroCopy } from '@/modules/settings/loginHeroCopy'
 
@@ -106,6 +107,7 @@ export const useBrandStore = defineStore('brand', () => {
 
   function apply(next: BrandSettings): void {
     settings.value = normalizeSettings(next)
+    rememberLoaderLogos(settings.value.loaders)
     loaded.value = true
   }
 

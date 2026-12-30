@@ -35,10 +35,10 @@ import { buildMovementResumen } from '@/modules/events/movementResumen'
 import { eventsService } from '@/services/eventsService'
 import { personasService } from '@/services/clubsService'
 import { getApiErrorMessage, resolveFileUrl } from '@/services/api'
-import { resolveAssetUrl } from '@/modules/settings/assetUrl'
 import { activityMailNoticeText } from '@/modules/events/activityMailNotice'
 import { useAuthStore } from '@/stores/auth'
 import { useEventTutorial } from '@/composables/useEventTutorial'
+import { useEventIntroBrand } from '@/composables/useEventIntroBrand'
 import type {
   EventoDescuentoDirectiva,
   EventoAcompanantePersona,
@@ -194,7 +194,13 @@ const comprobanteForm = reactive({
 })
 
 const eventId = computed(() => Number(route.params.id))
-const eventLogoUrl = computed(() => resolveAssetUrl(roster.value?.evento.image_url))
+const {
+  name: introEventName,
+  logoUrl: introLogoUrl,
+  prepared: introBrandPrepared,
+  applyLive: applyIntroBrand,
+  markSourceSettled: markIntroSourceSettled,
+} = useEventIntroBrand(eventId)
 const clubOrganizacionId = computed(() => auth.contexto?.organizacion_id ?? null)
 const clubId = computed(() => auth.contexto?.club_id ?? null)
 const clubOrgName = computed(() => auth.contexto?.organizacion_nombre ?? '')
@@ -1426,6 +1432,7 @@ async function loadData(): Promise<void> {
       eventsService.eventProductosServicios(eventId.value),
     ])
     roster.value = rosterData
+    applyIntroBrand(rosterData.evento.name, rosterData.evento.image_url)
     offers.value = offersData
     members.value = rosterData.miembros.map((member) => memberFromRoster(member))
 
@@ -1457,6 +1464,7 @@ async function loadData(): Promise<void> {
     await router.push(eventListLocation(route.query.from))
   } finally {
     loading.value = false
+    markIntroSourceSettled()
     if (showEnrollIntro.value && isEnrollmentModification.value) {
       finishEnrollIntro()
     } else {
@@ -1822,10 +1830,10 @@ onMounted(() => void loadData())
 <template>
   <section class="pj-page enroll-page" :class="{ 'enroll-page--dock': isMobile && currentStep === 'participantes' }">
     <ParticipateReadyOverlay
-      :show="showEnrollIntro"
+      :show="showEnrollIntro && introBrandPrepared"
       variant="enroll"
-      :event-name="roster?.evento.name"
-      :event-logo-url="eventLogoUrl"
+      :event-name="introEventName"
+      :event-logo-url="introLogoUrl"
       @done="finishEnrollIntro"
     />
     <EventTutorialGuide
@@ -1853,7 +1861,10 @@ onMounted(() => void loadData())
       </nav>
     </header>
 
-    <PageLoader v-if="loading && !showEnrollIntro" :label="t('common.loading')" />
+    <PageLoader
+      v-if="(loading && !showEnrollIntro) || (showEnrollIntro && !introBrandPrepared)"
+      :label="t('common.loading')"
+    />
 
     <template v-else-if="!loading && !showEnrollIntro">
       <Message

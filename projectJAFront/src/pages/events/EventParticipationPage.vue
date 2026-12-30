@@ -19,6 +19,7 @@ import { getApiErrorMessage } from '@/services/api'
 import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
 import { extractBannerHeroVars } from '@/utils/dominantColor'
 import { useEventTutorial } from '@/composables/useEventTutorial'
+import { useEventIntroBrand } from '@/composables/useEventIntroBrand'
 import type {
   EventParticipation,
   ParticipationNode,
@@ -54,8 +55,15 @@ const selectedId = ref<number | null>(null)
 const expandedEvalIds = ref<Set<number>>(new Set())
 
 const eventId = computed(() => Number(route.params.id))
+const {
+  name: introEventName,
+  logoUrl: introLogoUrl,
+  prepared: introBrandPrepared,
+  applyLive: applyIntroBrand,
+  markSourceSettled: markIntroSourceSettled,
+} = useEventIntroBrand(eventId)
 const bannerUrl = computed(() => resolveAssetUrl(data.value?.evento.banner_url))
-const eventLogoUrl = computed(() => resolveAssetUrl(data.value?.evento.image_url))
+const eventLogoUrl = computed(() => resolveAssetUrl(data.value?.evento.image_url) || introLogoUrl.value)
 const clubLogoUrl = computed(() => resolveAssetUrl(data.value?.organizacion.logo_url))
 const heroCoverUrl = computed(() => bannerUrl.value || eventLogoUrl.value)
 const showClubLogo = computed(() => Boolean(clubLogoUrl.value && heroCoverUrl.value))
@@ -333,6 +341,7 @@ async function load(keepSelection = false): Promise<void> {
   if (!data.value) loading.value = true
   try {
     data.value = await eventsService.participation(eventId.value)
+    applyIntroBrand(data.value.evento.name, data.value.evento.image_url)
     const nodes = flatNodes.value
     const qEvent = route.query.evento_id ?? route.query.subevento_id
     let preferred: number | null = null
@@ -371,6 +380,7 @@ async function load(keepSelection = false): Promise<void> {
     router.push(eventListLocation(route.query.from))
   } finally {
     loading.value = false
+    markIntroSourceSettled()
   }
 }
 
@@ -498,9 +508,9 @@ onBeforeUnmount(() => {
 <template>
   <section class="pj-page participate-page">
     <ParticipateReadyOverlay
-      :show="showReadyIntro"
-      :event-name="data?.evento.name"
-      :event-logo-url="eventLogoUrl"
+      :show="showReadyIntro && introBrandPrepared"
+      :event-name="introEventName"
+      :event-logo-url="introLogoUrl"
       @done="showReadyIntro = false"
     />
     <EventTutorialGuide
@@ -508,7 +518,10 @@ onBeforeUnmount(() => {
       variant="evidence"
       @close="closeEvidenceTutorial"
     />
-    <PageLoader v-if="loading && !showReadyIntro" :label="t('common.loading')" />
+    <PageLoader
+      v-if="(loading && !showReadyIntro) || (showReadyIntro && !introBrandPrepared)"
+      :label="t('common.loading')"
+    />
 
     <template v-else-if="data && !showReadyIntro">
       <div class="participate-guide-bar">

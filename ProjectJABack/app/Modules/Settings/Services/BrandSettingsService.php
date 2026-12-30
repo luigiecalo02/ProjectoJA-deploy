@@ -7,6 +7,7 @@ use App\Modules\Settings\Models\AppSetting;
 use App\Modules\Shared\Models\StoredFile;
 use App\Modules\Shared\Services\AuditLogger;
 use App\Modules\Shared\Services\ImageOptimizer;
+use App\Modules\Shared\Services\ImageVariantService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
@@ -17,6 +18,7 @@ final class BrandSettingsService
     public function __construct(
         private readonly AuditLogger $auditLogger,
         private readonly ImageOptimizer $imageOptimizer,
+        private readonly ImageVariantService $imageVariants,
     ) {}
 
     public function current(): AppSetting
@@ -367,7 +369,7 @@ final class BrandSettingsService
         return AppSetting::ASSET_COLUMNS[$asset];
     }
 
-    public function streamPublicBrandFile(string $path): StreamedResponse
+    public function streamPublicBrandFile(string $path, ?string $quality = null): StreamedResponse
     {
         $normalized = str_replace('\\', '/', ltrim($path, '/'));
 
@@ -378,7 +380,12 @@ final class BrandSettingsService
             404
         );
 
-        return Storage::disk('public')->response($normalized);
+        $serve = $this->imageVariants->resolveServePath($normalized, $quality);
+        abort_unless(Storage::disk('public')->exists($serve), 404);
+
+        return Storage::disk('public')->response($serve, null, [
+            'Cache-Control' => 'public, max-age=604800',
+        ]);
     }
 
     private function publicUrl(?string $path): ?string

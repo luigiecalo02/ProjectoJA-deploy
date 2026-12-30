@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { withImageQuality } from '@/modules/media/progressiveImages'
 
 const INTRO_MS = 4200
 
@@ -30,7 +31,10 @@ const logoFailed = ref(false)
 let timer: number | null = null
 
 const particles = Array.from({ length: 16 }, (_, index) => index)
-const showLogo = computed(() => Boolean(props.eventLogoUrl) && !logoFailed.value)
+const fastLogoUrl = computed(() =>
+  props.eventLogoUrl ? withImageQuality(props.eventLogoUrl, 'fast') : '',
+)
+const showLogo = computed(() => Boolean(fastLogoUrl.value) && !logoFailed.value)
 const isEnroll = computed(() => props.variant === 'enroll')
 const ariaLabel = computed(() => t(isEnroll.value ? 'events.enrollReady' : 'events.participateReady'))
 const leadLabel = computed(() => t(isEnroll.value ? 'events.enrollReadyLead' : 'events.participateReadyLead'))
@@ -78,12 +82,9 @@ watch(
   },
 )
 
-watch(
-  () => props.eventLogoUrl,
-  () => {
-    logoFailed.value = false
-  },
-)
+watch(fastLogoUrl, () => {
+  logoFailed.value = false
+})
 
 onMounted(() => {
   if (props.show) start()
@@ -121,19 +122,23 @@ onBeforeUnmount(() => {
 
           <div class="participate-ready__badge">
             <span class="participate-ready__ring" aria-hidden="true" />
-            <img
-              v-if="showLogo"
-              class="participate-ready__logo"
-              :src="eventLogoUrl || ''"
-              :alt="eventName || ariaLabel"
-              @error="logoFailed = true"
-            />
-            <i
-              v-else
-              class="participate-ready__flag"
-              :class="isEnroll ? 'pi pi-users' : 'pi pi-flag'"
-              aria-hidden="true"
-            />
+            <span class="participate-ready__disc">
+              <img
+                v-if="showLogo"
+                class="participate-ready__logo"
+                :src="fastLogoUrl"
+                :alt="eventName || ariaLabel"
+                decoding="async"
+                fetchpriority="high"
+                @error="logoFailed = true"
+              />
+              <i
+                v-else
+                class="participate-ready__flag"
+                :class="isEnroll ? 'pi pi-users' : 'pi pi-flag'"
+                aria-hidden="true"
+              />
+            </span>
           </div>
 
           <h2 class="participate-ready__title">
@@ -260,12 +265,24 @@ onBeforeUnmount(() => {
   animation: participate-ready-ring 1.6s 0.4s ease-out infinite;
 }
 
+.participate-ready__disc {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 8.7rem;
+  height: 8.7rem;
+  overflow: hidden;
+  border-radius: 50%;
+  background: transparent;
+}
+
 .participate-ready__logo,
 .participate-ready__flag {
-  width: 9.2rem;
-  height: 9.2rem;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 10px 18px rgba(7, 30, 72, 0.4));
+  background: transparent;
 }
 
 .participate-ready__flag {
@@ -503,10 +520,9 @@ onBeforeUnmount(() => {
     height: 9.2rem;
   }
 
-  .participate-ready__logo,
-  .participate-ready__flag {
-    width: 7.4rem;
-    height: 7.4rem;
+  .participate-ready__disc {
+    width: 7.1rem;
+    height: 7.1rem;
   }
 }
 

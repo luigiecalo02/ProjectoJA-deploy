@@ -31,6 +31,7 @@ import { audienceKeyFromTipo } from '@/modules/events/audienceTipo'
 import { cssColor } from '@/utils/color'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
 import { summarizeEventPack, type FieldEventSummary } from '@/modules/fieldMode/packSummary'
+import { rememberEventIntro, rememberEventIntros } from '@/modules/events/eventIntroLogo'
 const ESTADOS_ACTIVOS = ['publicado', 'en_proceso'] as const
 
 const { t } = useI18n()
@@ -302,6 +303,7 @@ function canAccessAlojamiento(event: ClubEvent): boolean {
 }
 
 function goEnroll(event: ClubEvent): void {
+  rememberEventIntro(event.id, event.name, event.image_url)
   const query: Record<string, string> = {}
   if (isCampamentos.value) query.from = 'campamentos'
   if (event.inscripcion_id) query.inscripcion_id = String(event.inscripcion_id)
@@ -379,6 +381,7 @@ function goJudge(event: ClubEvent, subeventoId?: number): void {
 }
 
 function goParticipate(event: ClubEvent, subeventoId?: number): void {
+  rememberEventIntro(event.id, event.name, event.image_url)
   const query: Record<string, string> = {}
   if (isCampamentos.value) query.from = 'campamentos'
   if (subeventoId) query.evento_id = String(subeventoId)
@@ -633,6 +636,7 @@ async function applyCachedEvents(): Promise<boolean> {
   const cached = await fieldMode.cachedEvents()
   usingOfflinePack.value = true
   events.value = cached
+  rememberEventIntros(cached)
   pagination.value = null
   expandedChildren.value = new Set()
   await refreshPackSummaries()
@@ -667,6 +671,7 @@ async function loadEvents(): Promise<void> {
           },
     )
     events.value = result.items
+    rememberEventIntros(result.items)
     pagination.value = result.pagination
     expandedChildren.value = new Set()
     await refreshPackSummaries()

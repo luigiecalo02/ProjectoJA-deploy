@@ -12,6 +12,7 @@ import { useBrandStore } from '@/stores/brand'
 import { hasUsableNetwork } from '@/utils/network'
 import '@/composables/usePwaInstall'
 import { installProgressiveImages } from '@/modules/media/progressiveImages'
+import { preloadLoaderMarks } from '@/modules/media/loaderMarks'
 import App from '@/App.vue'
 import '@fontsource/plus-jakarta-sans/400.css'
 import '@fontsource/plus-jakarta-sans/400-italic.css'
@@ -29,6 +30,7 @@ import 'primeicons/primeicons.css'
 import '@/assets/main.css'
 
 registerSW({ immediate: true })
+preloadLoaderMarks()
 
 const app = createApp(App)
 const pinia = createPinia()
