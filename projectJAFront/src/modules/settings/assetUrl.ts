@@ -1,3 +1,5 @@
+import { withImageQuality } from '@/modules/media/progressiveImages'
+
 const API_ORIGIN = String(import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
 
 export function resolveAssetUrl(url?: string | null): string | null {
@@ -43,5 +45,6 @@ export function resolveAssetUrl(url?: string | null): string | null {
 }
 
 export function toCssImageUrl(url: string): string {
-  return `url("${url.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}")`
+  const display = withImageQuality(url, 'fast')
+  return `url("${display.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}")`
 }

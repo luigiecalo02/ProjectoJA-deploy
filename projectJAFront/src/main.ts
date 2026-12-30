@@ -11,6 +11,7 @@ import { useThemeStore } from '@/stores/theme'
 import { useBrandStore } from '@/stores/brand'
 import { hasUsableNetwork } from '@/utils/network'
 import '@/composables/usePwaInstall'
+import { installProgressiveImages } from '@/modules/media/progressiveImages'
 import App from '@/App.vue'
 import '@fontsource/plus-jakarta-sans/400.css'
 import '@fontsource/plus-jakarta-sans/400-italic.css'
@@ -68,6 +69,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 const brand = useBrandStore(pinia)
 app.mount('#app')
+installProgressiveImages()
 if (hasUsableNetwork()) {
   void withTimeout(brand.load(), 2000).catch(() => undefined)
 }

@@ -15,21 +15,23 @@ final class ImageOptimizer
 
     public const JPEG_QUALITY = 82;
 
+    public function __construct(private readonly ImageVariantService $variants) {}
+
     public function store(UploadedFile $file, string $directory, string $prefix = 'img'): OptimizedStoredFile
     {
         if (! $this->isOptimizable($file)) {
-            return $this->storeOriginal($file, $directory);
+            return $this->rememberVariants($this->storeOriginal($file, $directory));
         }
 
         $realPath = $file->getRealPath();
         if (! $realPath || ! function_exists('imagecreatefromstring')) {
-            return $this->storeOriginal($file, $directory);
+            return $this->rememberVariants($this->storeOriginal($file, $directory));
         }
 
         $raw = file_get_contents($realPath);
         $source = $raw !== false ? @imagecreatefromstring($raw) : false;
         if ($source === false) {
-            return $this->storeOriginal($file, $directory);
+            return $this->rememberVariants($this->storeOriginal($file, $directory));
         }
 
         $width = imagesx($source);
@@ -47,7 +49,7 @@ final class ImageOptimizer
         imagejpeg($canvas, $absolute, self::JPEG_QUALITY);
         imagedestroy($canvas);
 
-        return $this->describe($relative, 'image/jpeg');
+        return $this->rememberVariants($this->describe($relative, 'image/jpeg'));
     }
 
     public function storeCompact(UploadedFile $file, string $directory, string $prefix = 'abono'): OptimizedStoredFile
@@ -73,7 +75,7 @@ final class ImageOptimizer
         imagejpeg($canvas, Storage::disk('public')->path($relative), 38);
         imagedestroy($canvas);
 
-        return $this->describe($relative, 'image/jpeg');
+        return $this->rememberVariants($this->describe($relative, 'image/jpeg'));
     }
 
     public function isOptimizable(UploadedFile $file): bool
@@ -89,6 +91,13 @@ final class ImageOptimizer
         $path = $file->store($directory, 'public');
 
         return $this->describe($path, $file->getMimeType() ?: 'application/octet-stream');
+    }
+
+    private function rememberVariants(OptimizedStoredFile $stored): OptimizedStoredFile
+    {
+        $this->variants->ensure($stored->path);
+
+        return $stored;
     }
 
     private function describe(string $path, string $mime): OptimizedStoredFile

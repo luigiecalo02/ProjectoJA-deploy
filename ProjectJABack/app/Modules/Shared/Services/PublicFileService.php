@@ -11,6 +11,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 final class PublicFileService
 {
+    public function __construct(private readonly ImageVariantService $variants) {}
+
     public function url(?string $value): ?string
     {
         if (! is_string($value) || $value === '') {
@@ -55,12 +57,17 @@ final class PublicFileService
         return is_file($diskPath) ? $diskPath : null;
     }
 
-    public function stream(string $path): StreamedResponse
+    public function stream(string $path, ?string $quality = null): StreamedResponse
     {
         $normalized = $this->normalizeRelative($path);
         abort_unless($normalized !== null && Storage::disk('public')->exists($normalized), 404);
 
-        return Storage::disk('public')->response($normalized);
+        $serve = $this->variants->resolveServePath($normalized, $quality);
+        abort_unless(Storage::disk('public')->exists($serve), 404);
+
+        return Storage::disk('public')->response($serve, null, [
+            'Cache-Control' => 'public, max-age=604800',
+        ]);
     }
 
     private function storedPathFromUrlPath(string $path): ?string
