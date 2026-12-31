@@ -20,6 +20,7 @@ use App\Modules\Organizations\Services\OrganizationAccessService;
 use App\Modules\Settings\Services\CuentaBancariaService;
 use App\Modules\Shared\Models\StoredFile;
 use App\Modules\Shared\Services\ImageOptimizer;
+use App\Modules\Shared\Services\PublicFileService;
 use App\Modules\Users\Models\Role;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -50,6 +51,7 @@ final class EventParticipationService
         private readonly ImageOptimizer $imageOptimizer,
         private readonly EventConjuntoShareService $conjuntoShare,
         private readonly CuentaBancariaService $cuentasBancarias,
+        private readonly PublicFileService $publicFiles,
     ) {}
 
     /**
@@ -309,7 +311,7 @@ final class EventParticipationService
             'organizacion' => [
                 'id' => $ctx['organizacion']->id,
                 'nombre' => $ctx['organizacion']->nombre,
-                'logo_url' => $clubLogo ?: null,
+                'logo_url' => $this->publicFiles->url($clubLogo) ?? ($clubLogo ?: null),
             ],
             'progreso' => $progreso,
             'modificacion_bloqueada' => $locked,
@@ -709,11 +711,11 @@ final class EventParticipationService
             'reglas' => $event->reglas,
             'estado' => $event->estado,
             'permite_inscripcion_club' => (bool) $event->permite_inscripcion_club,
-            'image_url' => $event->image_url,
+            'image_url' => $this->publicFiles->url($event->image_url) ?? $event->image_url,
             'icono' => $event->icono,
             'color' => $event->color,
             'icono_tamano' => $event->icono_tamano !== null ? (int) $event->icono_tamano : null,
-            'banner_url' => $event->banner_url,
+            'banner_url' => $this->publicFiles->url($event->banner_url) ?? $event->banner_url,
             'archivos' => app(EventArchivoService::class)->list($event),
             'evento_padre_id' => $event->evento_padre_id,
             'es_calificable' => (bool) $event->es_calificable,

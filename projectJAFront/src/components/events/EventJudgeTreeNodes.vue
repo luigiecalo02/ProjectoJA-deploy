@@ -5,6 +5,7 @@ import type { JudgeNodeStatus, JudgeTreeNode } from '@/modules/events/types'
 import { directorCanSee } from '@/modules/events/directorInfoVisibility'
 import { isSubeventPreparation } from '@/modules/events/subeventEstado'
 import { iconBoxStyle } from '@/utils/iconVisual'
+import { fastImageUrl } from '@/modules/settings/assetUrl'
 
 const props = withDefaults(
   defineProps<{
@@ -112,7 +113,13 @@ function scoreLabel(node: JudgeTreeNode): string | null {
           class="judge-tree__thumb"
           :style="!node.image_url ? iconBoxStyle(node.color) : undefined"
         >
-          <img v-if="node.image_url" :src="node.image_url" :alt="node.name" />
+          <img
+            v-if="fastImageUrl(node.image_url)"
+            class="pj-fast-img"
+            :src="fastImageUrl(node.image_url) || ''"
+            :alt="node.name"
+            decoding="async"
+          />
           <i v-else :class="iconFor(node)" />
         </span>
 

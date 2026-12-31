@@ -1643,6 +1643,49 @@ class EventsApiTest extends TestCase
         );
     }
 
+    public function test_judge_tree_keeps_assigned_children_under_disabled_parent(): void
+    {
+        [$admin, $root] = $this->clubEnrollmentContext('PadreDeshabilitadoJuez');
+        $asociacionId = (int) $root->organizacion_id;
+        Sanctum::actingAs($admin);
+
+        $parent = Event::query()->create([
+            'name' => 'Carpeta deshabilitada',
+            'evento_padre_id' => $root->id,
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addDay(),
+            'created_by' => $admin->id,
+            'is_active' => true,
+            'estado' => Event::ESTADO_DESHABILITADO,
+            'es_calificable' => true,
+            'puntaje_desde_hijos' => true,
+            'puntaje_maximo' => 1000,
+        ]);
+        $assigned = $this->makeScoreableChild($root, $admin, 'Actividad asignada', Event::ESTADO_PUBLICADO, $parent->id);
+
+        $judge = $this->associationAdmin(
+            Organizacion::query()->findOrFail($asociacionId),
+            'juez-padre-off@test.local',
+        );
+        \Illuminate\Support\Facades\DB::table('evento_juez')->insert([
+            'evento_id' => $assigned->id,
+            'user_id' => $judge->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        Sanctum::actingAs($judge);
+
+        $arbol = $this->getJson('/api/v1/events/'.$root->id.'/judge')
+            ->assertOk()
+            ->json('data.arbol');
+
+        $this->assertCount(1, $arbol);
+        $this->assertSame('Carpeta deshabilitada', $arbol[0]['name'] ?? null);
+        $this->assertFalse((bool) ($arbol[0]['puede_calificar'] ?? true));
+        $this->assertSame('Actividad asignada', $arbol[0]['hijos'][0]['name'] ?? null);
+        $this->assertTrue((bool) ($arbol[0]['hijos'][0]['puede_calificar'] ?? false));
+    }
+
     public function test_judge_tree_follows_configured_subevent_orden(): void
     {
         [$admin, $root] = $this->clubEnrollmentContext('OrdenArbolJuez');

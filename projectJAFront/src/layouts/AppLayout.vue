@@ -46,6 +46,12 @@ const chromeBackTo = computed(() => {
   if (name === 'events.participate' || name === 'events.enroll') {
     return eventListLocation(route.query.from)
   }
+  if (
+    (name === 'events.judge' || name === 'events.judge.evaluaciones')
+    && route.query.from === 'campamentos'
+  ) {
+    return eventListLocation('campamentos')
+  }
   return route.meta.backTo ?? null
 })
 const chromeActions = computed(() => chrome.actions)

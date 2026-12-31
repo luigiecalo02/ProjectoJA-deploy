@@ -48,3 +48,9 @@ export function toCssImageUrl(url: string): string {
   const display = withImageQuality(url, 'fast')
   return `url("${display.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}")`
 }
+
+export function fastImageUrl(url?: string | null): string | null {
+  const resolved = resolveAssetUrl(url)
+  if (!resolved) return null
+  return withImageQuality(resolved, 'fast')
+}

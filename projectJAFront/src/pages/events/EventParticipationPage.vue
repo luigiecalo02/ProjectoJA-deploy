@@ -16,7 +16,7 @@ import { eventsService } from '@/services/eventsService'
 import { directorCanSee } from '@/modules/events/directorInfoVisibility'
 import { isSubeventPreparation } from '@/modules/events/subeventEstado'
 import { getApiErrorMessage } from '@/services/api'
-import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
+import { fastImageUrl, resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
 import { extractBannerHeroVars } from '@/utils/dominantColor'
 import { useEventTutorial } from '@/composables/useEventTutorial'
 import { useEventIntroBrand } from '@/composables/useEventIntroBrand'
@@ -64,7 +64,7 @@ const {
 } = useEventIntroBrand(eventId)
 const bannerUrl = computed(() => resolveAssetUrl(data.value?.evento.banner_url))
 const eventLogoUrl = computed(() => resolveAssetUrl(data.value?.evento.image_url) || introLogoUrl.value)
-const clubLogoUrl = computed(() => resolveAssetUrl(data.value?.organizacion.logo_url))
+const clubLogoUrl = computed(() => fastImageUrl(data.value?.organizacion.logo_url))
 const heroCoverUrl = computed(() => bannerUrl.value || eventLogoUrl.value)
 const showClubLogo = computed(() => Boolean(clubLogoUrl.value && heroCoverUrl.value))
 const clubEnrolled = computed(() => Boolean(data.value?.inscripcion))
@@ -524,12 +524,6 @@ onBeforeUnmount(() => {
     />
 
     <template v-else-if="data && !showReadyIntro">
-      <div class="participate-guide-bar">
-        <button type="button" class="participate-guide-btn" @click="openEvidenceTutorial">
-          <i class="pi pi-question-circle" />
-          {{ t('events.tutorialOpen') }}
-        </button>
-      </div>
       <div class="summary-row">
         <article
           class="summary-card summary-card--club"
@@ -539,18 +533,30 @@ onBeforeUnmount(() => {
           }"
           :style="clubHeroStyle"
         >
+          <button
+            type="button"
+            class="participate-guide-btn"
+            :aria-label="t('events.tutorialOpen')"
+            :title="t('events.tutorialOpen')"
+            @click="openEvidenceTutorial"
+          >
+            <i class="pi pi-question-circle" />
+          </button>
           <div class="club-hero__intro">
             <img
               v-if="showClubLogo && clubLogoUrl"
-              class="club-hero__logo"
+              class="club-hero__logo pj-fast-img"
               :src="clubLogoUrl"
               :alt="data.organizacion.nombre"
+              decoding="async"
             />
             <div v-else class="club-avatar">
               <img
-                v-if="data.organizacion.logo_url"
-                :src="data.organizacion.logo_url"
+                v-if="fastImageUrl(data.organizacion.logo_url)"
+                class="pj-fast-img"
+                :src="fastImageUrl(data.organizacion.logo_url) || ''"
                 :alt="data.organizacion.nombre"
+                decoding="async"
               />
               <i v-else class="pi pi-flag" />
             </div>
@@ -725,26 +731,28 @@ html.dark .participate-page {
   color: var(--participate-muted);
 }
 
-.participate-guide-bar {
-  display: flex;
-  justify-content: flex-end;
-}
-
 .participate-guide-btn {
+  position: absolute;
+  top: 0.55rem;
+  right: 0.55rem;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.45rem 0.75rem;
+  justify-content: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  padding: 0;
   border: 0;
   border-radius: 999px;
   background: #ffcc00;
   color: #071e48;
-  font-weight: 800;
   cursor: pointer;
+  box-shadow: 0 6px 16px rgba(7, 18, 42, 0.22);
 }
 
 .participate-guide-btn i {
   color: #071e48;
+  font-size: 1.05rem;
 }
 
 .summary-row {
@@ -809,9 +817,11 @@ html.dark .participate-page {
 }
 
 .summary-card--club {
+  position: relative;
   justify-content: space-between;
   overflow: visible;
   isolation: isolate;
+  padding-right: 2.85rem;
 }
 
 .summary-card--club.has-cover {

@@ -17,6 +17,7 @@ import CampamentoBannerCard from '@/components/events/CampamentoBannerCard.vue'
 import EventEstadoSelect from '@/components/events/EventEstadoSelect.vue'
 import { eventsService } from '@/services/eventsService'
 import { getApiErrorMessage, isNetworkError, resolveFileUrl } from '@/services/api'
+import { fastImageUrl } from '@/modules/settings/assetUrl'
 import { usePermission } from '@/composables/usePermission'
 import { usePageChrome, type PageChromeAction } from '@/composables/usePageChrome'
 import { useAuthStore } from '@/stores/auth'
@@ -348,6 +349,25 @@ function canParticipate(event: ClubEvent): boolean {
   return isClubDirectorContext.value && (event.estado === 'publicado' || event.estado === 'en_proceso')
 }
 
+const isJudgeContext = computed(() => {
+  const role = (auth.contexto?.rol_name || '').toLowerCase()
+  return role === 'juez' && can('events.evaluate')
+})
+
+function judgeHasAssignedEvents(event: ClubEvent): boolean {
+  if (event.progreso_juez) return true
+  const walk = (nodes?: ClubEvent[] | null): boolean =>
+    Boolean(nodes?.some((node) => Boolean(node.progreso_juez) || walk(node.hijos)))
+  return walk(event.hijos)
+}
+
+function canJudgeCampamento(event: ClubEvent): boolean {
+  if (!isCampamentos.value || !isJudgeContext.value) return false
+  if (!eventHasScoring(event)) return false
+  if (event.estado !== 'publicado' && event.estado !== 'en_proceso') return false
+  return judgeHasAssignedEvents(event)
+}
+
 function eventHasScoring(event: ClubEvent): boolean {
   if (event.es_calificable || event.puntaje_maximo != null || event.puntaje_desde_hijos) {
     return true
@@ -373,10 +393,21 @@ function canViewStandings(event: ClubEvent): boolean {
 }
 
 function goJudge(event: ClubEvent, subeventoId?: number): void {
+  const query: Record<string, string> = {}
+  if (isCampamentos.value) query.from = 'campamentos'
+  if (subeventoId) query.subevento_id = String(subeventoId)
   router.push({
     name: 'events.judge',
     params: { id: event.id },
-    query: subeventoId ? { subevento_id: String(subeventoId) } : undefined,
+    query: Object.keys(query).length ? query : undefined,
+  })
+}
+
+function goJudgeEvaluaciones(event: ClubEvent): void {
+  router.push({
+    name: 'events.judge.evaluaciones',
+    params: { id: event.id },
+    query: isCampamentos.value ? { from: 'campamentos' } : undefined,
   })
 }
 
@@ -597,7 +628,11 @@ function isCamporeeActivo(event: ClubEvent): boolean {
 const visibleEvents = computed(() =>
   events.value.filter((e) => {
     if (e.evento_padre_id) return false
-    if (isCampamentos.value) return isCamporeeActivo(e)
+    if (isCampamentos.value) {
+      if (!isCamporeeActivo(e)) return false
+      if (isJudgeContext.value) return judgeHasAssignedEvents(e)
+      return true
+    }
     return matchesTipo(e) && matchesAudiencia(e) && matchesFecha(e)
   }),
 )
@@ -1138,6 +1173,10 @@ async function loadTiposEvento(): Promise<void> {
           :enroll-label="enrollButtonLabel(event)"
           :show-participate="canParticipate(event)"
           :participate-label="t('events.participate')"
+          :show-judge="canJudgeCampamento(event)"
+          :judge-label="t('events.judge')"
+          :show-my-scores="canJudgeCampamento(event)"
+          :my-scores-label="t('events.judgeMyScores')"
           :show-lot-select="showLotSelect(event)"
           :lot-select-label="t('terrenos.seleccionarLote')"
           :lot-opens-at="lotOpensAt(event)"
@@ -1151,6 +1190,8 @@ async function loadTiposEvento(): Promise<void> {
           :lot-waiting="waitingLotTurn(event)"
           @enroll="goEnroll(event)"
           @participate="goParticipate(event)"
+          @judge="goJudge(event)"
+          @my-scores="goJudgeEvaluaciones(event)"
           @select-lot="goSelectLot(event)"
         >
           <template v-if="canChangeEstado()" #status>
@@ -1297,7 +1338,13 @@ async function loadTiposEvento(): Promise<void> {
           </div>
         </EventBannerCard>
           <div v-if="listView === 'tree'" class="event-card__media">
-            <img v-if="event.image_url" :src="event.image_url" :alt="event.name" />
+            <img
+              v-if="fastImageUrl(event.image_url)"
+              class="pj-fast-img"
+              :src="fastImageUrl(event.image_url) || ''"
+              :alt="event.name"
+              decoding="async"
+            />
             <div v-else class="event-card__media-empty">
               <i class="pi pi-image" />
             </div>

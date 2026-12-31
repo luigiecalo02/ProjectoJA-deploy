@@ -34,6 +34,10 @@ const props = defineProps<{
   enrollLabel?: string
   showParticipate?: boolean
   participateLabel?: string
+  showJudge?: boolean
+  judgeLabel?: string
+  showMyScores?: boolean
+  myScoresLabel?: string
   showLotSelect?: boolean
   lotSelectLabel?: string
   lotOpensAt?: Date | string | null
@@ -94,8 +98,14 @@ function updateWave(): void {
 defineEmits<{
   enroll: []
   participate: []
+  judge: []
+  myScores: []
   selectLot: []
 }>()
+
+const showCardActions = computed(() =>
+  Boolean(props.showEnroll || props.showParticipate || props.showJudge || props.showMyScores),
+)
 
 const { t } = useI18n()
 const { state: countdown } = useEventCountdown(toRef(props, 'startsAt'), toRef(props, 'endsAt'))
@@ -357,7 +367,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="showEnroll || showParticipate" class="campamento-card__actions">
+      <div v-if="showCardActions" class="campamento-card__actions">
         <button
           v-if="showEnroll"
           type="button"
@@ -375,6 +385,24 @@ onBeforeUnmount(() => {
         >
           <i class="pi pi-play" />
           {{ participateLabel }}
+        </button>
+        <button
+          v-if="showJudge"
+          type="button"
+          class="campamento-card__btn campamento-card__btn--solid"
+          @click="$emit('judge')"
+        >
+          <i class="pi pi-star" />
+          {{ judgeLabel }}
+        </button>
+        <button
+          v-if="showMyScores"
+          type="button"
+          class="campamento-card__btn campamento-card__btn--outline"
+          @click="$emit('myScores')"
+        >
+          <i class="pi pi-list" />
+          {{ myScoresLabel }}
         </button>
       </div>
     </div>

@@ -14,6 +14,7 @@ import { dateTimeOnly, formatDateOnly, formatDateTimeOnly } from '@/modules/even
 import { directorCanSee } from '@/modules/events/directorInfoVisibility'
 import { cssColor } from '@/utils/color'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
+import { fastImageUrl } from '@/modules/settings/assetUrl'
 import RichTextView from '@/components/RichTextView.vue'
 import EventMaterialsViewer from '@/components/events/EventMaterialsViewer.vue'
 
@@ -243,6 +244,15 @@ const moreTabActive = computed(
 function selectDetailTab(id: JudgeDetailTab): void {
   detailTab.value = id
   moreOpen.value = false
+}
+
+function tabHasScoreNotice(id: JudgeDetailTab): boolean {
+  return (id === 'resultado' || id === 'calificacion') && Boolean(props.showResultado && props.resultado)
+}
+
+function tabAriaLabel(tab: { id: JudgeDetailTab; label: string }): string {
+  if (!tabHasScoreNotice(tab.id)) return tab.label
+  return `${tab.label}. ${t('events.judgeTabScoreNotice')}`
 }
 
 const conversation = computed<ObsMessage[]>(() => {
@@ -533,7 +543,7 @@ const subeventoRows = computed(() =>
 <template>
   <article class="judge-activity" :class="{ 'judge-activity--compact': compactJudge }">
     <div v-if="actividad.image_url && !hideMedia" class="judge-activity__media">
-      <img :src="actividad.image_url" :alt="actividad.name" />
+      <img :src="fastImageUrl(actividad.image_url) || ''" :alt="actividad.name" decoding="async" />
     </div>
 
     <div v-if="!hideHead" class="judge-activity__head">
@@ -568,12 +578,14 @@ const subeventoRows = computed(() =>
         :key="tab.id"
         type="button"
         role="tab"
-        :class="{ 'is-active': detailTab === tab.id }"
+        :class="{ 'is-active': detailTab === tab.id, 'has-score-notice': tabHasScoreNotice(tab.id) }"
         :aria-selected="detailTab === tab.id"
+        :aria-label="tabAriaLabel(tab)"
         @click="selectDetailTab(tab.id)"
       >
         <i v-if="tab.icon" :class="tab.icon" />
         {{ compactMobile && tab.id === 'info' ? t('events.judgeTabInfoShort') : tab.label }}
+        <span v-if="tabHasScoreNotice(tab.id)" class="tab-score-notice" aria-hidden="true" />
       </button>
       <div v-if="overflowTabs.length" class="judge-activity__more">
         <button
@@ -592,11 +604,12 @@ const subeventoRows = computed(() =>
             :key="tab.id"
             type="button"
             role="menuitem"
-            :class="{ 'is-active': detailTab === tab.id }"
+            :class="{ 'is-active': detailTab === tab.id, 'has-score-notice': tabHasScoreNotice(tab.id) }"
             @click="selectDetailTab(tab.id)"
           >
             <i v-if="tab.icon" :class="tab.icon" />
             {{ tab.label }}
+            <span v-if="tabHasScoreNotice(tab.id)" class="tab-score-notice" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -812,7 +825,13 @@ const subeventoRows = computed(() =>
               class="subevents-item__thumb"
               :style="!child.image_url ? iconBoxStyle(resolveEventIconColor(child)) : undefined"
             >
-              <img v-if="child.image_url" :src="child.image_url" :alt="child.name" />
+              <img
+                v-if="fastImageUrl(child.image_url)"
+                class="pj-fast-img"
+                :src="fastImageUrl(child.image_url) || ''"
+                :alt="child.name"
+                decoding="async"
+              />
               <i v-else :class="iconFor(child)" />
             </span>
             <div class="subevents-item__body">
@@ -1190,6 +1209,22 @@ html.dark .judge-activity__titles h3 {
 
 .judge-activity__tabs {
   margin-bottom: 0.35rem;
+}
+
+.judge-activity__tabs > button,
+.judge-activity__more-menu > button {
+  position: relative;
+}
+
+.tab-score-notice {
+  position: absolute;
+  top: 0.18rem;
+  right: 0.18rem;
+  width: 0.52rem;
+  height: 0.52rem;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px #fff;
 }
 
 .judge-activity__body.is-embedded-subevents {

@@ -604,7 +604,7 @@ final class EventJudgeService
             $desglose[] = [
                 'evento_id' => $eventoId,
                 'name' => $name,
-                'image_url' => $imageUrl,
+                'image_url' => $this->publicFiles->url($imageUrl) ?? $imageUrl,
                 'puntaje_obtenido' => $score,
                 'puntaje_maximo' => $max,
                 'porcentaje' => $pct,
@@ -1332,7 +1332,7 @@ final class EventJudgeService
                 $out[] = [
                     'id' => $hijo->id,
                     'name' => $hijo->name,
-                    'image_url' => $hijo->image_url,
+                    'image_url' => $this->publicFiles->url($hijo->image_url) ?? $hijo->image_url,
                     'puntaje_maximo' => $hijo->puntaje_maximo !== null ? (float) $hijo->puntaje_maximo : null,
                     'requiere_evidencia' => (bool) $hijo->requiere_evidencia,
                     'es_calificable' => true,
@@ -1371,7 +1371,7 @@ final class EventJudgeService
             'descripcion' => $sub->descripcion,
             'reglas' => $sub->reglas,
             'estado' => $sub->estado,
-            'image_url' => $sub->image_url,
+            'image_url' => $this->publicFiles->url($sub->image_url) ?? $sub->image_url,
             'icono' => $sub->icono,
             'color' => $sub->color,
             'icono_tamano' => $sub->icono_tamano !== null ? (int) $sub->icono_tamano : null,
@@ -1890,10 +1890,6 @@ final class EventJudgeService
      */
     private function mapJudgeTreeNode(Event $node, array $scope): ?array
     {
-        if ($node->isHiddenFromParticipants()) {
-            return null;
-        }
-
         $hijos = [];
         foreach ($node->hijos ?? [] as $hijo) {
             $mapped = $this->mapJudgeTreeNode($hijo, $scope);
@@ -1902,11 +1898,16 @@ final class EventJudgeService
             }
         }
 
+        // Un padre deshabilitado no debe ocultar actividades publicadas asignadas al juez.
+        if ($node->isHiddenFromParticipants() && $hijos === []) {
+            return null;
+        }
+
         if (! $this->isVisibleInScope((int) $node->id, $scope)) {
             return null;
         }
 
-        $puedeCalificar = $this->canScoreInScope($node, $scope);
+        $puedeCalificar = ! $node->isHiddenFromParticipants() && $this->canScoreInScope($node, $scope);
         $asignado = $scope['open'] || isset($scope['assigned_ids'][(int) $node->id]);
 
         // En modo abierto se ocultan hojas no calificables sin hijos útiles.
@@ -1929,7 +1930,7 @@ final class EventJudgeService
             'id' => (int) $node->id,
             'name' => $node->name,
             'orden' => (int) ($node->orden ?? 0),
-            'image_url' => $node->image_url,
+            'image_url' => $this->publicFiles->url($node->image_url) ?? $node->image_url,
             'puntaje_maximo' => $node->puntaje_maximo !== null ? (float) $node->puntaje_maximo : null,
             'es_calificable' => (bool) $node->es_calificable,
             'requiere_evidencia' => (bool) $node->requiere_evidencia,
@@ -2488,8 +2489,8 @@ final class EventJudgeService
             'starts_at' => $root->starts_at?->toIso8601String() ?? '',
             'ends_at' => $root->ends_at?->toIso8601String() ?? '',
             'estado' => $root->estado,
-            'image_url' => $root->image_url,
-            'banner_url' => $root->banner_url,
+            'image_url' => $this->publicFiles->url($root->image_url) ?? $root->image_url,
+            'banner_url' => $this->publicFiles->url($root->banner_url) ?? $root->banner_url,
             'es_en_sitio' => (bool) $root->es_en_sitio,
             'es_calificable' => (bool) $root->es_calificable,
             'puntaje_maximo' => $root->puntaje_maximo !== null ? (float) $root->puntaje_maximo : null,
@@ -2527,7 +2528,7 @@ final class EventJudgeService
                 'es_calificable' => (bool) $hijo->es_calificable,
                 'puntaje_maximo' => $hijo->puntaje_maximo !== null ? (float) $hijo->puntaje_maximo : null,
                 'puntaje_desde_hijos' => (bool) $hijo->puntaje_desde_hijos,
-                'image_url' => $hijo->image_url,
+                'image_url' => $this->publicFiles->url($hijo->image_url) ?? $hijo->image_url,
                 'starts_at' => $hijo->starts_at?->toIso8601String() ?? '',
                 'ends_at' => $hijo->ends_at?->toIso8601String() ?? '',
                 'juez_ids' => $hijo->ownJueces()->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
@@ -2639,8 +2640,8 @@ final class EventJudgeService
         return [
             'id' => $root->id,
             'name' => $root->name,
-            'image_url' => $root->image_url,
-            'banner_url' => $root->banner_url,
+            'image_url' => $this->publicFiles->url($root->image_url) ?? $root->image_url,
+            'banner_url' => $this->publicFiles->url($root->banner_url) ?? $root->banner_url,
             'estado' => $root->estado,
         ];
     }

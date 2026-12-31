@@ -28,6 +28,7 @@ import { isSubeventPreparation } from '@/modules/events/subeventEstado'
 import { activityMailNoticeText } from '@/modules/events/activityMailNotice'
 import { getApiErrorMessage, resolveFileUrl } from '@/services/api'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
+import { fastImageUrl } from '@/modules/settings/assetUrl'
 import type {
   EventoEvidenciaItem,
   EventoValorComprobante,
@@ -249,6 +250,28 @@ const evidenceStateLocked = computed(() => {
 })
 
 const evidenceLocked = computed(() => evidenceStateLocked.value || scoredLocked.value)
+
+const showEvidenceAddAction = computed(
+  () =>
+    Boolean(props.node.requiere_evidencia) &&
+    allowsMultipleEvidencias.value &&
+    !evidenceLocked.value &&
+    canAddMoreEvidencias.value &&
+    !editingEvidence.value &&
+    clubEvidencias.value.length > 0,
+)
+
+const showEvidenceSaveAction = computed(
+  () =>
+    Boolean(props.node.requiere_evidencia) &&
+    !evidenceLocked.value &&
+    editingEvidence.value &&
+    (!allowsMultipleEvidencias.value || canAddMoreEvidencias.value),
+)
+
+const showEvidenceFooter = computed(
+  () => showEvidenceAddAction.value || showEvidenceSaveAction.value,
+)
 
 const RECEIPT_ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf,.jpg,.jpeg,.png,.webp,.pdf'
 const RECEIPT_MAX_BYTES = 10 * 1024 * 1024
@@ -522,11 +545,7 @@ const hasJudgeObservation = computed(() => {
   return Boolean(texto && !cal.es_agregado && !cal.es_promedio)
 })
 
-const directorDefaultTab = computed(() => {
-  if (hasJudgeScore.value) return 'resultado'
-  if (showParticipantesTab.value) return 'participantes'
-  return 'info'
-})
+const directorDefaultTab = computed(() => 'info')
 
 const tipoOptions = computed(() => {
   const tipos = props.node.tipos_evidencia || []
@@ -994,7 +1013,13 @@ function cancelEvidenceEdit(): void {
           class="detail-avatar"
           :style="node.image_url ? undefined : iconBoxStyle(resolveEventIconColor(node))"
         >
-          <img v-if="node.image_url" :src="node.image_url" :alt="node.name" />
+          <img
+            v-if="fastImageUrl(node.image_url)"
+            class="pj-fast-img"
+            :src="fastImageUrl(node.image_url) || ''"
+            :alt="node.name"
+            decoding="async"
+          />
           <i v-else :class="nodeIcon(node)" />
         </div>
         <div class="detail-head__copy">
@@ -1245,15 +1270,7 @@ function cancelEvidenceEdit(): void {
             <p v-if="scoredLocked && !evidenceStateLocked && clubEvidencias.length" class="pj-muted">
               {{ t('events.evidenceScoredLocked') }}
             </p>
-            <Button
-              v-if="!evidenceLocked && canAddMoreEvidencias && !editingEvidence && clubEvidencias.length"
-              type="button"
-              outlined
-              icon="pi pi-plus"
-              :label="t('events.evidenceAdd')"
-              @click="startAddEvidence"
-            />
-            <p v-else-if="!canAddMoreEvidencias && clubEvidencias.length" class="pj-muted">
+            <p v-if="!canAddMoreEvidencias && clubEvidencias.length" class="pj-muted">
               {{ t('events.clubEvidenceLimitReached') }}
             </p>
           </template>
@@ -1411,24 +1428,6 @@ function cancelEvidenceEdit(): void {
             </div>
 
             <EvidenceMediaPreview :preview="livePreview" live />
-
-            <div class="form-actions">
-              <Button
-                v-if="allowsMultipleEvidencias ? clubEvidencias.length > 0 : latestEvidence"
-                type="button"
-                text
-                :label="t('common.cancel')"
-                @click="cancelEvidenceEdit"
-              />
-              <Button
-                type="button"
-                icon="pi pi-save"
-                :label="allowsMultipleEvidencias ? t('events.evidenceAdd') : t('events.saveEvidence')"
-                :loading="saving"
-                :disabled="!tipoOptions.length"
-                @click="requestSaveEvidence"
-              />
-            </div>
           </div>
 
           <ul
@@ -1450,6 +1449,36 @@ function cancelEvidenceEdit(): void {
             </li>
           </ul>
       </section>
+    </div>
+
+    <div v-if="showEvidenceFooter" class="evidence-footer">
+      <div v-if="showEvidenceAddAction" class="evidence-float">
+        <Button
+          type="button"
+          icon="pi pi-plus"
+          :label="t('events.evidenceAdd')"
+          :aria-label="t('events.evidenceAdd')"
+          @click="startAddEvidence"
+        />
+      </div>
+      <div v-else class="form-actions evidence-float">
+        <Button
+          v-if="allowsMultipleEvidencias ? clubEvidencias.length > 0 : latestEvidence"
+          type="button"
+          text
+          :label="t('common.cancel')"
+          @click="cancelEvidenceEdit"
+        />
+        <Button
+          type="button"
+          icon="pi pi-save"
+          :label="allowsMultipleEvidencias ? t('events.evidenceAdd') : t('events.saveEvidence')"
+          :aria-label="allowsMultipleEvidencias ? t('events.evidenceAdd') : t('events.saveEvidence')"
+          :loading="saving"
+          :disabled="!tipoOptions.length"
+          @click="requestSaveEvidence"
+        />
+      </div>
     </div>
   </main>
 
@@ -1499,7 +1528,14 @@ function cancelEvidenceEdit(): void {
 }
 
 .panel--detail {
+  display: flex;
+  flex-direction: column;
   padding: 1.1rem 1.2rem 1.25rem;
+}
+
+.detail-sheet__body {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .pj-muted {
@@ -1986,6 +2022,27 @@ function cancelEvidenceEdit(): void {
   gap: 0.45rem;
 }
 
+.evidence-footer {
+  flex: 0 0 auto;
+  position: sticky;
+  bottom: 0;
+  z-index: 8;
+  margin-top: auto;
+  padding: 0.55rem 0 0.15rem;
+  background: var(--pj-bg-elevated, #fff);
+  box-shadow: 0 -12px 18px -16px rgb(15 23 42 / 0.35);
+}
+
+.evidence-float {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.45rem;
+}
+
+.evidence-float :deep(.p-button) {
+  box-shadow: 0 10px 24px rgb(15 23 42 / 0.18);
+}
+
 .evidence-history {
   list-style: none;
   margin: 0.85rem 0 0;
@@ -2244,11 +2301,20 @@ function cancelEvidenceEdit(): void {
     color: #7c3aed;
   }
 
-  .panel--detail.is-sheet .form-actions {
-    display: block;
+  .panel--detail.is-sheet .evidence-footer {
+    position: static;
+    padding: 0.45rem 0 0;
+    background: var(--pj-bg-elevated, #fff);
   }
 
-  .panel--detail.is-sheet .form-actions :deep(.p-button) {
+  .panel--detail.is-sheet .form-actions,
+  .panel--detail.is-sheet .evidence-float {
+    display: flex;
+    justify-content: stretch;
+  }
+
+  .panel--detail.is-sheet .form-actions :deep(.p-button),
+  .panel--detail.is-sheet .evidence-float :deep(.p-button) {
     width: 100%;
   }
 
@@ -2266,6 +2332,7 @@ function cancelEvidenceEdit(): void {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    padding-bottom: 0.75rem;
     -webkit-overflow-scrolling: touch;
   }
 

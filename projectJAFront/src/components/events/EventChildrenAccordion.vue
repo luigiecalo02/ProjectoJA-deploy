@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ClubEvent } from '@/modules/events/types'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
+import { fastImageUrl } from '@/modules/settings/assetUrl'
 
 const props = withDefaults(
   defineProps<{
@@ -77,7 +78,12 @@ function onOpen(node: ClubEvent): void {
         </span>
 
         <span v-if="node.image_url" class="evt-tree__thumb">
-          <img :src="node.image_url" :alt="node.name" />
+          <img
+            class="pj-fast-img"
+            :src="fastImageUrl(node.image_url) || ''"
+            :alt="node.name"
+            decoding="async"
+          />
         </span>
         <span
           v-else

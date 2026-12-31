@@ -20,6 +20,7 @@ import EventSubeventTreeNodes from '@/components/events/EventSubeventTreeNodes.v
 import { eventsService } from '@/services/eventsService'
 import { cuentasBancariasService } from '@/services/cuentasBancariasService'
 import { getApiErrorMessage } from '@/services/api'
+import { fastImageUrl } from '@/modules/settings/assetUrl'
 import MediaCoverUpload from '@/components/media/MediaCoverUpload.vue'
 import EventSubeventConfigTabs from '@/components/events/EventSubeventConfigTabs.vue'
 import DirectorSubeventPreview from '@/components/events/DirectorSubeventPreview.vue'
@@ -2708,7 +2709,12 @@ onBeforeUnmount(() => {
                           v-if="showsImage(item)"
                           class="sub-name__thumb"
                         >
-                          <img :src="item.image_url" :alt="item.name" />
+                          <img
+                            class="pj-fast-img"
+                            :src="fastImageUrl(item.image_url) || ''"
+                            :alt="item.name"
+                            decoding="async"
+                          />
                         </span>
                         <span
                           v-else

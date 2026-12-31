@@ -5,6 +5,7 @@ import EventJudgeActivityCard from '@/components/events/EventJudgeActivityCard.v
 import DeadlineCountdownBox from '@/components/events/DeadlineCountdownBox.vue'
 import { directorCanSee } from '@/modules/events/directorInfoVisibility'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
+import { fastImageUrl } from '@/modules/settings/assetUrl'
 import type { ClubEvent, JudgeSubevento, JudgeTreeNode } from '@/modules/events/types'
 
 const props = defineProps<{
@@ -147,7 +148,13 @@ const showEnrollment = computed(() => Boolean(props.event.fecha_limite_inscripci
             class="detail-avatar"
             :style="event.image_url ? undefined : iconBoxStyle(resolveEventIconColor(event))"
           >
-            <img v-if="event.image_url" :src="event.image_url" :alt="event.name" />
+            <img
+              v-if="fastImageUrl(event.image_url)"
+              class="pj-fast-img"
+              :src="fastImageUrl(event.image_url) || ''"
+              :alt="event.name"
+              decoding="async"
+            />
             <i v-else :class="nodeIcon(event)" />
           </div>
           <div class="detail-head__copy">

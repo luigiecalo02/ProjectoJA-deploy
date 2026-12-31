@@ -6,6 +6,7 @@ import Menu from 'primevue/menu'
 import type { MenuItem } from 'primevue/menuitem'
 import type { ClubEvent } from '@/modules/events/types'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
+import { fastImageUrl } from '@/modules/settings/assetUrl'
 import { subeventEstadoLabelKey, subeventEstadoPillClass } from '@/modules/events/subeventEstado'
 import IconMark from '@/components/IconMark.vue'
 
@@ -147,7 +148,12 @@ async function toggleRowMenu(item: ClubEvent, event: Event): Promise<void> {
         <span v-else class="sub-tree__spacer" />
 
         <span v-if="showsImage(node)" class="sub-tree__thumb">
-          <img :src="node.image_url" :alt="node.name" />
+          <img
+            class="pj-fast-img"
+            :src="fastImageUrl(node.image_url) || ''"
+            :alt="node.name"
+            decoding="async"
+          />
         </span>
         <span
           v-else

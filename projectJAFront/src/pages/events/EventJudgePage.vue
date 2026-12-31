@@ -17,7 +17,7 @@ import EventJudgeTreeNodes from '@/components/events/EventJudgeTreeNodes.vue'
 import EventJudgeActivityCard from '@/components/events/EventJudgeActivityCard.vue'
 import EvidenceMediaPreview from '@/components/events/EvidenceMediaPreview.vue'
 import { eventsService } from '@/services/eventsService'
-import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
+import { fastImageUrl, resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
 import { extractBannerHeroVars } from '@/utils/dominantColor'
 import { cssColor } from '@/utils/color'
 import { iconBoxStyle, resolveEventIconColor } from '@/utils/iconVisual'
@@ -1204,7 +1204,13 @@ async function load(keepClub = false): Promise<void> {
           : getApiErrorMessage(error),
       life: 4000,
     })
-    router.push({ name: isCampo.value ? 'campo' : 'events' })
+    router.push(
+      isCampo.value
+        ? { name: 'campo' }
+        : route.query.from === 'campamentos'
+          ? { name: 'campamentos' }
+          : { name: 'events' },
+    )
   } finally {
     loading.value = false
   }
@@ -1988,7 +1994,12 @@ onBeforeUnmount(() => {
                 v-if="actividad.image_url"
                 class="grade-head__thumb"
               >
-                <img :src="actividad.image_url" :alt="actividad.name" />
+                <img
+                  class="pj-fast-img"
+                  :src="fastImageUrl(actividad.image_url) || ''"
+                  :alt="actividad.name"
+                  decoding="async"
+                />
               </span>
               <span
                 v-else

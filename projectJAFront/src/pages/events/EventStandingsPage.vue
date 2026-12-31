@@ -3,10 +3,12 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { useToast } from 'primevue/usetoast'
+import Button from 'primevue/button'
 import Select from 'primevue/select'
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
 import PageLoader from '@/components/PageLoader.vue'
+import AppStackDrawer from '@/components/drawers/AppStackDrawer.vue'
 import EventSearchPanel from '@/components/events/EventSearchPanel.vue'
 import { eventsService } from '@/services/eventsService'
 import { resolveAssetUrl, toCssImageUrl } from '@/modules/settings/assetUrl'
@@ -24,6 +26,9 @@ const selectedScopeId = ref<number | null>(null)
 const sort = ref<EventStandingsSort>('puesto')
 const search = ref('')
 const bootstrapped = ref(false)
+const filtersOpen = ref(false)
+const first = ref(0)
+const pageRows = ref(10)
 
 const eventId = computed(() => Number(route.params.id))
 const bannerUrl = computed(() => resolveAssetUrl(data.value?.evento.banner_url))
@@ -115,19 +120,27 @@ async function load(): Promise<void> {
 
 function onScopeChange(id: number | null): void {
   selectedScopeId.value = id
+  first.value = 0
   if (!bootstrapped.value) return
   void load()
 }
 
 function onSortChange(value: EventStandingsSort): void {
   sort.value = value
+  first.value = 0
   if (!bootstrapped.value) return
   void load()
+}
+
+function onPage(event: { first: number; rows: number }): void {
+  first.value = event.first
+  pageRows.value = event.rows
 }
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 watch(search, () => {
   if (!bootstrapped.value) return
+  first.value = 0
   clearTimeout(searchTimer)
   searchTimer = setTimeout(() => {
     void load()
@@ -188,47 +201,80 @@ onMounted(() => {
     <PageLoader v-if="loading && !data" />
 
     <template v-else-if="data">
-      <section class="pj-toolbar standings-toolbar">
-        <div class="field">
-          <label>{{ t('events.standingsScope') }}</label>
-          <Select
-            :model-value="selectedScopeId"
-            :options="scopeOptions"
-            option-label="label"
-            option-value="id"
-            class="w-full"
-            @update:model-value="onScopeChange"
-          />
-        </div>
-        <div class="field">
-          <label>{{ t('events.standingsSort') }}</label>
-          <Select
-            :model-value="sort"
-            :options="sortOptions"
-            option-label="label"
-            option-value="value"
-            class="w-full"
-            @update:model-value="onSortChange"
-          />
-        </div>
-      </section>
+      <div class="standings-filters-bar">
+        <Button
+          type="button"
+          icon="pi pi-filter"
+          :label="t('events.standingsFilters')"
+          @click="filtersOpen = true"
+        />
+        <p v-if="search.trim()" class="pj-muted standings-filters-bar__hint">
+          {{ t('events.standingsSearchActive', { q: search.trim() }) }}
+        </p>
+      </div>
 
-      <EventSearchPanel
-        v-model="search"
-        input-id="standings-search"
-        icon="pi pi-users"
-        :label="t('events.standingsSearchLabel')"
-        :placeholder="t('events.standingsSearch')"
-        :hint="t('segurosConsulta.liveSearchHint')"
-      />
+      <AppStackDrawer
+        v-model:visible="filtersOpen"
+        :title="t('events.standingsFilters')"
+        :subtitle="t('events.standingsFiltersHint')"
+      >
+        <div class="standings-filters">
+          <div class="field">
+            <label>{{ t('events.standingsScope') }}</label>
+            <Select
+              :model-value="selectedScopeId"
+              :options="scopeOptions"
+              option-label="label"
+              option-value="id"
+              class="w-full"
+              append-to="body"
+              @update:model-value="onScopeChange"
+            />
+          </div>
+          <div class="field">
+            <label>{{ t('events.standingsSort') }}</label>
+            <Select
+              :model-value="sort"
+              :options="sortOptions"
+              option-label="label"
+              option-value="value"
+              class="w-full"
+              append-to="body"
+              @update:model-value="onSortChange"
+            />
+          </div>
+          <EventSearchPanel
+            v-model="search"
+            input-id="standings-search"
+            icon="pi pi-users"
+            :label="t('events.standingsSearchLabel')"
+            :placeholder="t('events.standingsSearch')"
+            :hint="t('segurosConsulta.liveSearchHint')"
+          />
+        </div>
+        <template #footer>
+          <Button
+            type="button"
+            :label="t('common.close')"
+            @click="filtersOpen = false"
+          />
+        </template>
+      </AppStackDrawer>
 
       <section class="pj-panel standings-panel">
         <DataTable
           :value="data.standings"
           data-key="organizacion_id"
           striped-rows
+          paginator
+          :rows="pageRows"
+          v-model:first="first"
+          :rows-per-page-options="[10, 20, 50]"
+          paginator-template="FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink RowsPerPageDropdown CurrentPageReport"
+          :current-page-report-template="t('events.standingsPageReport')"
           class="standings-table"
           :empty-message="t('events.standingsEmpty')"
+          @page="onPage"
         >
           <Column :header="t('events.standingsPlace')" style="width: 5rem">
             <template #body="{ data: row }">
@@ -435,27 +481,44 @@ onMounted(() => {
   }
 }
 
-.standings-toolbar {
-  display: grid;
-  grid-template-columns: minmax(14rem, 1.4fr) minmax(10rem, 0.8fr);
-  gap: 0.85rem;
-  align-items: end;
+.standings-filters-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
 }
 
-.standings-toolbar .field {
+.standings-filters-bar__hint {
+  margin: 0;
+}
+
+.standings-filters {
+  display: grid;
+  gap: 1rem;
+}
+
+.standings-filters .field {
   display: grid;
   gap: 0.35rem;
 }
 
-.standings-toolbar label {
+.standings-filters label {
   font-size: 0.78rem;
   font-weight: 650;
-  color: var(--pj-text-muted, #64748b);
+  color: #5b6b82;
 }
 
 .standings-panel {
   padding: 0.35rem;
   overflow: auto;
+}
+
+.standings-table :deep(.p-datatable-tbody > tr > td) {
+  color: #071e48;
+}
+
+.standings-table :deep(.p-paginator) {
+  color: #071e48;
 }
 
 .club-cell {
@@ -525,10 +588,6 @@ onMounted(() => {
 }
 
 @media (max-width: 900px) {
-  .standings-toolbar {
-    grid-template-columns: 1fr;
-  }
-
   .club-cell__meta {
     display: none;
   }

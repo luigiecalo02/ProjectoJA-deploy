@@ -52,7 +52,11 @@ function upgradeImage(img: HTMLImageElement, better: string): void {
 }
 
 function enhanceImage(img: HTMLImageElement): void {
-  if (img.classList.contains('club-loader__mark') || img.classList.contains('participate-ready__logo')) return
+  if (
+    img.classList.contains('club-loader__mark')
+    || img.classList.contains('participate-ready__logo')
+    || img.classList.contains('pj-fast-img')
+  ) return
   const current = img.getAttribute('src') || ''
   if (!isProgressiveFileUrl(current)) return
 
